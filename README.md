@@ -54,14 +54,14 @@ For matched training runs, pass the same `+data.split.seed=0` to reserve the sam
 
 A study file under `configs/study/` lists every model of a comparison with its overrides, frozen recipe and seeds; each experiment's base config names the measure configs of its splits. `scripts/study.py` turns a cell and seed into a train run followed by one measure run per split, skipping finished steps, so a new arm is a new entry. W&B is only the scheduler.
 
-Give each checkout its own environment (`uv sync --frozen`), then reproduce a study with a grid sweep over its cells and seeds and start an agent per GPU with the command it prints:
+Give each checkout its own environment (`uv sync --frozen`), then reproduce a study with a grid sweep over its runs (cells x seeds) and start an agent per GPU with the command it prints:
 
 ```bash
 uv run scripts/study.py sweep sobal_dot --cells 'msl_*' --seeds 0,1 paths.runs=...
 CUDA_VISIBLE_DEVICES=0 uv run --project . wandb agent <entity>/<project>/<sweep id>
 ```
 
-A single run by hand, without W&B: `uv run scripts/study.py run sobal_dot cell=msl_dot_clean seed=0`. Hyperparameter tuning is a native W&B sweep whose command runs `study.py run ... --trial`, scored on a validation metric: `wandb sweep -e <entity> -p <project> configs/sweep/sobal_rssm_screen.yaml`. Trials are named `<cell>_<W&B run id>`.
+A single run by hand, without W&B: `uv run scripts/study.py run sobal_dot cell=msl_dot_clean seed=0`. Hyperparameter tuning is a native W&B sweep whose command runs `study.py run ... --trial` for one cell, scored on a validation metric (copy the file to tune another cell): `wandb sweep -e <entity> -p <project> configs/sweep/sobal_lr.yaml`. Trials are named `<cell>_<W&B run id>`.
 
 ## Layout
 
