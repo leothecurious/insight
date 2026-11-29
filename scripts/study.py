@@ -9,12 +9,13 @@ one run (resuming a partial one), records the final weights' sha256 and the code
 the weights on each split; finished steps are skipped, so repeating a command resumes it and a finished
 run is a no-op. Trailing Hydra overrides go to every train.py and measure.py call
 (``paths.data=... paths.runs=...``; ``++trainer.max_steps=30`` for a smoke run). The scripts start with
-this interpreter, so run it under the environment that trains.
+this interpreter, so ``jobs`` must run in the environment that trains.
 """
 
 import argparse
 import fnmatch
 import hashlib
+import os
 import shlex
 import subprocess
 import sys
@@ -25,13 +26,18 @@ import stable_worldmodel as swm
 from hydra import compose, initialize_config_dir
 from omegaconf import OmegaConf
 
-from insight.checkpoints import filename
-
 ROOT = Path(__file__).resolve().parents[1]
+# A venv shared between checkouts can carry another checkout's editable install of insight; this
+# checkout must win in this process and in the scripts it starts.
+sys.path.insert(0, str(ROOT))
+PYTHONPATH = [str(ROOT), *filter(None, [os.environ.get("PYTHONPATH")])]
+ENV = {**os.environ, "PYTHONPATH": os.pathsep.join(PYTHONPATH)}
 
 
 def plan(study, name, seed, extra):
     """The train config of a run, its directory, and the commands of its train and measure steps."""
+    from insight.checkpoints import filename
+
     cell = study.cells[name]
     run = f"{name}_s{seed}"
     train = [
@@ -67,9 +73,9 @@ def finished(run_dir, measure):
     )
 
 
-def call(script, args, limit, hydra_dir):
+def call(script, args, limit):
     cmd = ["timeout", "-k", "1m", limit, sys.executable, str(ROOT / "scripts" / script), *args]
-    subprocess.run([*cmd, f"hydra.run.dir=outputs/{hydra_dir}"], check=True, cwd=ROOT)
+    subprocess.run(cmd, check=True, cwd=ROOT, env=ENV)
 
 
 def run(study, name, seed, extra):
@@ -87,7 +93,7 @@ def run(study, name, seed, extra):
                 run_dir.rename(aside)
         # Read before training: a failure after it would leave a finished run without train.ok.
         revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True)
-        call("train.py", [*train, *resume], study.timeout.train, f"{tag}_train")
+        call("train.py", [*train, *resume], study.timeout.train)
         digest = hashlib.sha256((run_dir / weights).read_bytes()).hexdigest()
         (run_dir / "weights.sha256").write_text(f"{digest}  {run_dir / weights}\n")
         (run_dir / "revision").write_text(revision)
@@ -103,7 +109,7 @@ def run(study, name, seed, extra):
             continue
         # measure.py appends to measure_results.jsonl.
         (run_dir / "measure_results.jsonl").unlink(missing_ok=True)
-        call("measure.py", args, study.timeout.measure, f"{tag}_measure_{split}")
+        call("measure.py", args, study.timeout.measure)
         (run_dir / "measure_results.jsonl").rename(result)
         for latents in run_dir.glob("*_latents.pt"):
             latents.unlink()
