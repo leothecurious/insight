@@ -1,0 +1,112 @@
+# The Sobal et al. dot study on LeWM: every model under every condition on the dot and 3-dots data, each
+# with its frozen training recipe, trained once per seed and measured on the test and validation files.
+#
+#   uv run scripts/study.py jobs sobal_dot    # the pending runs as a gpu_lane.sh job file
+#   uv run scripts/study.py run sobal_dot <cell> <seed>
+#
+# A cell is one model under one condition and trains as run <cell>_s<seed>. Its training overrides are
+# `overrides` (the condition) followed by `recipe` (hyperparameters chosen once on validation and frozen).
+# Existing cells are never edited: a changed arm is a new study file. To add an arm, append cells under
+# `cells`; a cell compared against another reuses its recipe with `recipe: ${cells.<cell>.recipe}`.
+
+seeds: [0]
+timeout: {train: 4h, measure: 40m}
+
+# Each split is scored with <group>/<config> and kept as measure_<split>.jsonl in the run's directory.
+measure:
+  group: sobal_dot
+  splits: {test: measure, val: measure_val}
+  overrides: [windows.batch_size=256, wandb=false]
+
+conditions:
+  fixed15: [+nuisance=noise_episode, data.frames.nuisance.noise.alpha=1.5]
+  chg15: [+nuisance=noise_frame]
+  chg30: [+nuisance=noise_frame, data.frames.nuisance.noise.alpha=3.0]
+
+cells:
+  rssm_dot_clean:
+    experiment: sobal_dot/rssm_repaired
+    recipe: [loss.forward.free_nats=6.0]
+  msl_dot_clean:
+    experiment: sobal_dot/lewm_multistep
+    recipe: [loss.forward.sigreg_weight=0.3]
+  mse_dot_clean:
+    experiment: sobal_dot/reconstruction_clean
+    recipe: [optimizer.lr=1e-4]
+  obs_dot_clean:
+    experiment: sobal_dot/lewm_observed
+    recipe: ${cells.msl_dot_clean.recipe}
+
+  msl_dot_fixed15:
+    experiment: sobal_dot/lewm_multistep
+    overrides: ${conditions.fixed15}
+    recipe: [optimizer.lr=2e-4]
+  mse_dot_fixed15:
+    experiment: sobal_dot/reconstruction_clean
+    overrides: ${conditions.fixed15}
+    recipe: [optimizer.lr=1e-4]
+  rssm_dot_fixed15:
+    experiment: sobal_dot/rssm_repaired
+    overrides: ${conditions.fixed15}
+    recipe: [loss.forward.free_nats=6.0]
+  obs_dot_fixed15:
+    experiment: sobal_dot/lewm_observed
+    overrides: ${conditions.fixed15}
+    recipe: ${cells.msl_dot_fixed15.recipe}
+  nat_dot_fixed15:
+    experiment: sobal_dot/lewm_clean
+    overrides: ${conditions.fixed15}
+
+  msl_dot_chg15:
+    experiment: sobal_dot/lewm_multistep
+    overrides: ${conditions.chg15}
+    recipe: [optimizer.lr=2e-4]
+  mse_dot_chg15:
+    experiment: sobal_dot/reconstruction_clean
+    overrides: ${conditions.chg15}
+    recipe: [optimizer.lr=1e-4]
+  rssm_dot_chg15:
+    experiment: sobal_dot/rssm_repaired
+    overrides: ${conditions.chg15}
+    recipe: [loss.forward.free_nats=6.0]
+  obs_dot_chg15:
+    experiment: sobal_dot/lewm_observed
+    overrides: ${conditions.chg15}
+    recipe: ${cells.msl_dot_chg15.recipe}
+
+  # chg30 cells use recipes selected under that condition, chg30frozen cells the clean condition's.
+  msl_dot_chg30:
+    experiment: sobal_dot/lewm_multistep
+    overrides: ${conditions.chg30}
+    recipe: [optimizer.lr=2e-4]
+  mse_dot_chg30:
+    experiment: sobal_dot/reconstruction_clean
+    overrides: ${conditions.chg30}
+  rssm_dot_chg30:
+    experiment: sobal_dot/rssm_repaired
+    overrides: ${conditions.chg30}
+    recipe: [loss.forward.free_nats=6.0]
+  msl_dot_chg30frozen:
+    experiment: sobal_dot/lewm_multistep
+    overrides: ${conditions.chg30}
+    recipe: ${cells.msl_dot_clean.recipe}
+  mse_dot_chg30frozen:
+    experiment: sobal_dot/reconstruction_clean
+    overrides: ${conditions.chg30}
+    recipe: ${cells.mse_dot_clean.recipe}
+  rssm_dot_chg30frozen:
+    experiment: sobal_dot/rssm_repaired
+    overrides: ${conditions.chg30}
+    recipe: ${cells.rssm_dot_clean.recipe}
+
+  msl_threedots:
+    experiment: sobal_threedots/lewm_multistep
+    measure_group: sobal_threedots
+    recipe: [loss.forward.sigreg_weight=0.3]
+  mse_threedots:
+    experiment: sobal_threedots/reconstruction
+    measure_group: sobal_threedots
+  rssm_threedots:
+    experiment: sobal_threedots/rssm_repaired
+    measure_group: sobal_threedots
+    recipe: [loss.forward.free_nats=6.0]
