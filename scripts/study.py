@@ -1,6 +1,6 @@
 """Run a study: every cell of ``configs/study/<study>.yaml`` as train.py and measure.py runs.
 
-    uv run scripts/study.py run <study> cell=<cell> seed=<n> [overrides...]
+    uv run scripts/study.py run <study> cell=<cell> seed=<n> [overrides...]  # or run=<cell>_<seed>
     uv run scripts/study.py sweep <study> [--cells 'msl_*,mse_*'] [--seeds 0,1] [overrides...]
 
 ``run`` trains one run (resuming a partial one), records the final weights' sha256 and the code revision,
@@ -11,8 +11,8 @@ reads everything else from the run's saved config. Runs are named ``<cell>_<seed
 run is a tuning trial named ``<cell>_<W&B run id>``. The scripts start with the interpreter that runs this
 one.
 
-``sweep`` creates a W&B grid sweep over the study's cells and seeds and prints the agent command; the
-agents only schedule ``run`` and log it. Under an agent (``WANDB_SWEEP_ID`` set) training logs to W&B.
+``sweep`` creates a W&B grid sweep over the study's runs (cells x their seeds) and prints the agent
+command; the agents only schedule ``run`` and log it. Under an agent (``WANDB_SWEEP_ID`` set) training logs to W&B.
 """
 
 import argparse
@@ -25,6 +25,7 @@ import time
 from pathlib import Path
 
 import stable_worldmodel as swm
+import wandb
 from hydra import compose, initialize_config_dir
 from omegaconf import OmegaConf
 
@@ -36,6 +37,8 @@ ROOT = Path(__file__).resolve().parents[1]
 def plan(study, name, seed, trial, extra):
     """The run's name and directory, the weights' file name, and the train and measure arguments."""
     cell = study.cells[name]
+    if trial and "WANDB_RUN_ID" not in os.environ:
+        raise SystemExit("--trial names the run by WANDB_RUN_ID: run it under a W&B sweep agent")
     run = f"{name}_{os.environ['WANDB_RUN_ID']}" if trial else f"{name}_{seed}"
     train = [
         f"run={run}",
@@ -112,17 +115,19 @@ def run(study, name, seed, trial, extra):
 
 
 def sweep(study_name, study, cells, seeds, extra):
-    import wandb
-
-    names = [n for n in study.cells if any(fnmatch.fnmatch(n, pattern) for pattern in cells)]
+    # One parameter enumerates the runs, since a cell x seed grid cannot give cells their own seeds.
+    runs = [
+        f"{name}_{seed}"
+        for name, cell in study.cells.items()
+        if any(fnmatch.fnmatch(name, pattern) for pattern in cells)
+        for seed in cell.get("seeds", study.seeds)
+        if not seeds or seed in seeds
+    ]
     target = OmegaConf.load(ROOT / "configs" / "train.yaml").wandb.config
     config = {
         "name": study_name,
         "method": "grid",
-        "parameters": {
-            "cell": {"values": names},
-            "seed": {"values": seeds or list(study.seeds)},
-        },
+        "parameters": {"run": {"values": runs}},
         "command": [
             "${env}",
             f"WANDB_RUN_GROUP={study_name}",
@@ -159,9 +164,13 @@ def main():
     if args.command == "sweep":
         sweep(args.study, study, args.cells, args.seeds, overrides)
         return
-    # W&B passes a sweep's parameters as key=value, so the run's cell and seed are given that way too.
-    ids = dict(o.split("=", 1) for o in overrides if o.startswith(("cell=", "seed=")))
-    extra = [o for o in overrides if not o.startswith(("cell=", "seed="))]
+    # W&B passes a sweep's parameters as key=value, so the run is given that way: run=<cell>_<seed> from
+    # a study sweep, cell=<cell> [seed=<n>] from a tuning sweep or by hand.
+    keys = ("cell=", "seed=", "run=")
+    ids = dict(o.split("=", 1) for o in overrides if o.startswith(keys))
+    extra = [o for o in overrides if not o.startswith(keys)]
+    if "run" in ids:
+        ids["cell"], ids["seed"] = ids["run"].rsplit("_", 1)
     run(study, ids["cell"], int(ids.get("seed", 0)), args.trial, extra)
 
 
