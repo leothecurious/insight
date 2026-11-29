@@ -61,7 +61,7 @@ uv run scripts/study.py sweep sobal_dot --cells 'msl_*' --seeds 0,1 paths.runs=.
 CUDA_VISIBLE_DEVICES=0 uv run --project . wandb agent <entity>/<project>/<sweep id>
 ```
 
-A single run by hand, without W&B: `uv run scripts/study.py run sobal_dot cell=msl_dot_clean seed=0`. Hyperparameter tuning is a native W&B sweep whose command runs `study.py run ... --trial` for one cell, scored on a validation metric (copy the file to tune another cell): `wandb sweep -e <entity> -p <project> configs/sweep/sobal_lr.yaml`. Trials are named `<cell>_<W&B run id>`.
+A single run by hand, without W&B: `uv run scripts/study.py run sobal_dot cell=msl_dot_clean seed=0`. Hyperparameter tuning is a native W&B sweep whose command runs `study.py run ... --trial` for one cell, scored on a validation metric such as `measure/val/rollout_probe.r` (change `cell` in the file to tune another cell): `wandb sweep -e <entity> -p <project> configs/sweep/sobal_lr.yaml`. Trials are named `<cell>_<W&B run id>`.
 
 ## Layout
 

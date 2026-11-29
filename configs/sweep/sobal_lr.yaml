@@ -1,9 +1,8 @@
 # Learning-rate sweep of one study cell, scored on the validation file; lower r is better (r is the
 # rollout probe's RMSE over that of a predictor that always says the centre, so 1 is no better than it).
-# The cell and the metric key are per cell: copy this file and change `cell=` and the metric's
-# `<cell>_epoch_<N>` weights stem to tune another cell. The metric is the W&B summary key
-# measure/<split>/<weights stem>.<path of the value in the measure results>; a one-dot experiment has
-# rollout_probe.r where the 3-dots experiments have rollout_probe.average.r.
+# To tune another cell, change `cell`; the 3-dots experiments report rollout_probe.average.r where the
+# one-dot experiments report rollout_probe.r, so the metric also changes with the family. The metric is
+# the W&B summary key measure/<split>/<path of the value in the measure results>.
 #
 #   wandb sweep -e leothecurious-none -p insight configs/sweep/sobal_lr.yaml
 #   CUDA_VISIBLE_DEVICES=<i> uv run --project . wandb agent <entity>/<project>/<sweep id>
@@ -13,9 +12,10 @@
 name: sobal_lr
 method: grid
 metric:
-  name: measure/val/mse_threedots_epoch_1.rollout_probe.average.r
+  name: measure/val/rollout_probe.average.r
   goal: minimize
 parameters:
+  cell: {value: mse_threedots}
   optimizer.lr: {values: [1e-4, 3e-4, 1e-3, 3e-3]}
 command:
   - ${env}
@@ -27,6 +27,5 @@ command:
   - scripts/study.py
   - run
   - sobal_dot
-  - cell=mse_threedots
   - --trial
   - ${args_no_hyphens}
