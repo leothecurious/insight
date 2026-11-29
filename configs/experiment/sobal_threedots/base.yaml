@@ -3,3 +3,5 @@
 defaults:
   - /experiment/sobal_dot/base
   - override /data: threedots
+
+measure: {test: sobal_threedots/measure, val: sobal_threedots/measure_val}
