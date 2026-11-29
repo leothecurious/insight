@@ -134,7 +134,12 @@ def run(cfg):
         import wandb
 
         with wandb.init(**OmegaConf.to_container(train.wandb.config, resolve=True)) as wb:
-            wb.summary[f"{cfg.summary}/{stem}"] = metrics
+            if cfg.summary:
+                wb.summary.update(
+                    {f"{cfg.summary}/{name}": value for name, value in metrics.items()}
+                )
+            else:
+                wb.summary[f"measure/{stem}"] = metrics
 
 
 if __name__ == "__main__":

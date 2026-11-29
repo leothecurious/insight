@@ -11,6 +11,8 @@ reads everything else from the run's saved config. Runs are named ``<cell>_<seed
 run is a tuning trial named ``<cell>_<W&B run id>``. The scripts start with the interpreter that runs this
 one.
 
+Measure results land in the W&B summary as ``measure/<split>/<metric>`` (``measure/val/rollout_probe.r``).
+
 ``sweep`` creates a W&B grid sweep over the study's runs (cells x their seeds) and prints the agent
 command; the agents only schedule ``run`` and log it. Under an agent (``WANDB_SWEEP_ID`` set) training logs to W&B.
 """
