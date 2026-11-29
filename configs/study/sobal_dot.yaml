@@ -8,12 +8,14 @@
 # `overrides` (the condition) followed by `recipe` (hyperparameters chosen once on validation and frozen).
 # Existing cells are never edited: a changed arm is a new study file. To add an arm, append cells under
 # `cells`, writing each recipe out in full so no cell depends on another. Overrides shared by several
-# cells are one `conditions` entry.
+# cells are one `conditions` entry. recon_* cells keep the first stage's reconstruction at the default
+# learning rate; mse_* cells use the recipe selected afterwards.
 
 seeds: [0, 1, 2]
 
 conditions:
   clean: []
+  fixed125: [+nuisance=noise_episode, data.frames.nuisance.noise.alpha=1.25]
   fixed15: [+nuisance=noise_episode, data.frames.nuisance.noise.alpha=1.5]
   chg15: [+nuisance=noise_frame]
   chg30: [+nuisance=noise_frame, data.frames.nuisance.noise.alpha=3.0]
@@ -110,3 +112,28 @@ cells:
     experiment: sobal_threedots/rssm_repaired
     overrides: ${conditions.clean}
     recipe: [loss.forward.free_nats=6.0]
+
+  nat_dot_clean:
+    experiment: sobal_dot/lewm_clean
+    overrides: ${conditions.clean}
+    recipe: []
+  nat_dot_fixed125:
+    experiment: sobal_dot/lewm_clean
+    overrides: ${conditions.fixed125}
+    recipe: []
+  nat_dot_chg15:
+    experiment: sobal_dot/lewm_clean
+    overrides: ${conditions.chg15}
+    recipe: []
+  recon_dot_clean:
+    experiment: sobal_dot/reconstruction_clean
+    overrides: ${conditions.clean}
+    recipe: []
+  recon_dot_fixed125:
+    experiment: sobal_dot/reconstruction_clean
+    overrides: ${conditions.fixed125}
+    recipe: []
+  recon_dot_chg15:
+    experiment: sobal_dot/reconstruction_clean
+    overrides: ${conditions.chg15}
+    recipe: []
