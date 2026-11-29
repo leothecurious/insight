@@ -50,12 +50,21 @@ Evaluation writes `eval_results.jsonl`. Measurement fits state probes on trainin
 
 For matched training runs, pass the same `+data.split.seed=0` to reserve the same episodes and use the same dataset and measurement window settings. Measurement uses the checkpoint's saved split. Select `embedding=backbone_cls` to read pre-projector CLS features. For example, measure effective rank on up to 4,000 held-out frames with `'metrics=[{name:rank_spectrum,validation_only:true,max_frames:4000}]'`.
 
+## Run a study
+
+A study file under `configs/study/` lists every model of a comparison with its overrides, frozen recipe and seeds. `scripts/study.py` turns it into train and measure runs, so one command reproduces the study and a new arm is a new entry. `jobs` prints the unfinished runs as a job file for `gpu_lane.sh`; `run` trains and measures one run, skipping finished steps.
+
+```bash
+uv run scripts/study.py jobs sobal_dot --cells 'msl_*' --seeds 0,1 > jobs.txt
+uv run scripts/study.py run sobal_dot msl_dot_clean 0
+```
+
 ## Layout
 
 ```
 insight/     data and frames, losses, planning adapter, representation metrics
-scripts/     Hydra entry points: train, eval, measure
-configs/     one config root for every script
+scripts/     Hydra entry points: train, eval, measure, and study.py for study files
+configs/     one config root for every script, studies in study/
 tests/       regression tests for silent failures
 ```
 
