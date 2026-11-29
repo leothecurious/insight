@@ -2,7 +2,7 @@
 
 ## Runs
 
-A run is named `<model>_<data>[_<arm>]_<seed>`, in lowercase, with parts joined by `_`. The name is both the run directory under `checkpoints/` and the W&B run ID.
+A run is named `<model>_<data>[_<arm>]_<seed>`, in lowercase, with parts joined by `_`. The name is both the run directory under `checkpoints/` and the W&B run name; the W&B run ID is the name outside a sweep and the agent's run id inside one.
 
 - `model`: the model or method, e.g. `lewm`, `motion`.
 - `data`: the `data` config, e.g. `pusht`, `tworoom`.
@@ -10,6 +10,8 @@ A run is named `<model>_<data>[_<arm>]_<seed>`, in lowercase, with parts joined 
 - `<seed>`: the seed.
 
 Runs recorded earlier keep their `_s<seed>` names.
+
+A tuning trial of a W&B sweep is named `<cell>_<W&B run id>`, a study cell's ablation run `<cell>_<seed>`.
 
 Record hyperparameters in the run's `config.yaml`. Include a hyperparameter in the arm only when the experiment varies it. For a training-length sweep, use `ep<epochs>` for `trainer.max_epochs`.
 
