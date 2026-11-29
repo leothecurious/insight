@@ -10,7 +10,7 @@ defaults:
 run: ???
 resume: false
 # The run name without its seed: W&B groups a series' seeds by it (docs/naming.md).
-series: ${eval:'"${run}".rsplit("_s", 1)[0]'}
+series: ${eval:'"${run}".rsplit("_", 1)[0]'}
 
 # null: STABLEWM_HOME, else ~/.stable_worldmodel. Set in local/local.yaml.
 paths:

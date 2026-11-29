@@ -1,4 +1,4 @@
-"""Train a world model: ``uv run scripts/train.py run=lewm_pusht_s0 data=pusht seed=0``.
+"""Train a world model: ``uv run scripts/train.py run=lewm_pusht_0 data=pusht seed=0``.
 
 Follows stable-worldmodel ``scripts/train/lewm.py``. The model comes from the ``model`` group, the
 objective and its training-only modules from the ``loss`` group.

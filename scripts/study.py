@@ -39,7 +39,7 @@ def plan(study, name, seed, extra):
     from insight.checkpoints import filename
 
     cell = study.cells[name]
-    run = f"{name}_s{seed}"
+    run = f"{name}_{seed}"
     train = [
         f"run={run}",
         f"seed={seed}",
@@ -80,7 +80,7 @@ def call(script, args, limit):
 
 def run(study, name, seed, extra):
     run_dir, weights, train, measure = plan(study, name, seed, extra)
-    tag = f"{name}_s{seed}"
+    tag = f"{name}_{seed}"
     if not (run_dir / "train.ok").exists():
         resume = []
         if run_dir.exists():
@@ -133,7 +133,7 @@ def jobs(study_name, study, cells, seeds, extra):
                         *extra,
                     ]
                 )
-                print(f"{name}_s{seed}_train {command}")
+                print(f"{name}_{seed}_train {command}")
 
 
 def main():
