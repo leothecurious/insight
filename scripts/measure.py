@@ -105,7 +105,9 @@ def run(cfg):
     latents_path = run_dir / f"{stem}_latents.pt"
 
     start = time.perf_counter()
-    train_set, val_set = build(train.data, train.seed, train.data.measure.get("files"))
+    # a measure config may score other files than the run was trained to be measured on (validation)
+    files = OmegaConf.select(cfg, "data.measure.files") or train.data.measure.get("files")
+    train_set, val_set = build(train.data, train.seed, files)
     lat = get_latents(cfg, train, model, latents_path, train_set, val_set)
     metrics = suite.run(lat, OmegaConf.to_container(cfg.metrics, resolve=True))
     if cfg.get("pred_copy"):
