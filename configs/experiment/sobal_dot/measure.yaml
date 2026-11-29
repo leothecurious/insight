@@ -1,7 +1,8 @@
 # @package _global_
 # Sobal et al.'s protocol: whole 17-frame episodes of the probe file fit the readout and those of the
 # test file score it. rollout_probe reads the position from predictions made from the first frame alone.
-# The readout is fit on 30,000 probe sequences where Sobal et al. use 300,000, because r agrees within 1e-4.
+# The readout is fit on 30,000 probe sequences where Sobal et al. use 300,000: at 100,000, r moves by
+# at most 0.002.
 windows:
   frames: 17
   min_frames: 17
