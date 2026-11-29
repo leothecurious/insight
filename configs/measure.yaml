@@ -9,6 +9,7 @@ run: ???
 weights: ???
 latents_path: null # reuse saved latents instead of encoding
 wandb: true # write the results to the run's W&B summary when the run used W&B
+summary: measure # the summary key is <summary>/<weights stem>
 
 paths:
   data: null # holds datasets/

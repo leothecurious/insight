@@ -75,14 +75,15 @@ pairs:
   every_n_steps: 100
   tag_size: 5
 
-# The keys under config are WandbLogger arguments. W&B is opened before work starts.
+# The keys under config are WandbLogger arguments. W&B is opened before work starts. Under a sweep agent the
+# run id is the agent's WANDB_RUN_ID; the run name stays the run directory's.
 wandb:
   enabled: false
   config:
     entity: leothecurious-none
     project: insight
     name: ${run}
-    id: ${run}
+    id: ${oc.env:WANDB_RUN_ID,${run}}
     job_type: train
     resume: allow
     save_code: true

@@ -134,7 +134,7 @@ def run(cfg):
         import wandb
 
         with wandb.init(**OmegaConf.to_container(train.wandb.config, resolve=True)) as wb:
-            wb.summary[f"measure/{stem}"] = metrics
+            wb.summary[f"{cfg.summary}/{stem}"] = metrics
 
 
 if __name__ == "__main__":
