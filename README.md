@@ -52,19 +52,23 @@ For matched training runs, pass the same `+data.split.seed=0` to reserve the sam
 
 ## Run a study
 
-A study file under `configs/study/` lists every model of a comparison with its overrides, frozen recipe and seeds. `scripts/study.py` turns it into train and measure runs, so one command reproduces the study and a new arm is a new entry. `jobs` prints the unfinished runs as a job file for `gpu_lane.sh`; `run` trains and measures one run, skipping finished steps.
+A study file under `configs/study/` lists every model of a comparison with its overrides, frozen recipe and seeds; each experiment's base config names the measure configs of its splits. `scripts/study.py` turns a cell and seed into a train run followed by one measure run per split, skipping finished steps, so a new arm is a new entry. W&B is only the scheduler.
+
+Give each checkout its own environment (`uv sync --frozen`), then reproduce a study with a grid sweep over its cells and seeds and start an agent per GPU with the command it prints:
 
 ```bash
-uv run scripts/study.py jobs sobal_dot --cells 'msl_*' --seeds 0,1 > jobs.txt
-uv run scripts/study.py run sobal_dot msl_dot_clean 0
+uv run scripts/study.py sweep sobal_dot --cells 'msl_*' --seeds 0,1 paths.runs=...
+CUDA_VISIBLE_DEVICES=0 uv run --project . wandb agent <entity>/<project>/<sweep id>
 ```
+
+A single run by hand, without W&B: `uv run scripts/study.py run sobal_dot cell=msl_dot_clean seed=0`. Hyperparameter tuning is a native W&B sweep whose command runs `study.py run ... --trial`, scored on a validation metric: `wandb sweep -e <entity> -p <project> configs/sweep/sobal_rssm_screen.yaml`. Trials are named `<cell>_<W&B run id>`.
 
 ## Layout
 
 ```
 insight/     data and frames, losses, planning adapter, representation metrics
 scripts/     Hydra entry points: train, eval, measure, and study.py for study files
-configs/     one config root for every script, studies in study/
+configs/     one config root for every script, studies in study/ and W&B tuning sweeps in sweep/
 tests/       regression tests for silent failures
 ```
 
