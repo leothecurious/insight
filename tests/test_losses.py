@@ -79,7 +79,9 @@ def rssm_module(zero_init_z=False):
     )
 
 
-def rssm_posterior_grad(free_nats, kl_floor_over="dims_mean", kl_direction="prior_posterior"):
+def rssm_posterior_grad(
+    free_nats, kl_floor_over="dims_mean", kl_direction="prior_posterior", reparameterize=True
+):
     from insight.losses.reconstruction_rssm import reconstruction_rssm
 
     torch.manual_seed(0)
@@ -92,17 +94,21 @@ def rssm_posterior_grad(free_nats, kl_floor_over="dims_mean", kl_direction="prio
         free_nats=free_nats,
         kl_floor_over=kl_floor_over,
         kl_direction=kl_direction,
+        reparameterize=reparameterize,
     )
     output["loss"].backward()
-    grads = [p.grad for p in module.model.posterior_mu.parameters()]
+    params = module.model.posterior_mu.parameters()
+    grads = [torch.zeros_like(p) if p.grad is None else p.grad for p in params]
     return torch.cat([g.flatten() for g in grads]), output["kl_loss"]
 
 
 def test_rssm_reconstruction_reaches_the_posterior_heads():
-    """A floor above the KL removes its gradient. With ``.sample()`` the posterior would then get none
-    at all and stay at its initialization."""
+    """A floor above the KL removes its gradient, so the posterior learns only through reparameterized
+    samples; with ``.sample()``, as in Sobal et al.'s code, it gets no gradient and keeps its initialization."""
     grad, _ = rssm_posterior_grad(free_nats=1e6)
     assert grad.abs().sum() > 0
+    grad, _ = rssm_posterior_grad(free_nats=1e6, reparameterize=False)
+    assert grad.abs().sum() == 0
 
 
 def test_rssm_floor_over_dims_sum_leaves_the_floor_below_the_summed_kl():

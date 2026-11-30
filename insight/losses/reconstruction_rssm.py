@@ -11,8 +11,9 @@ floored at ``free_nats``. The latent terms are logged on validation only.
   their code (rssm.py:270-271); ``dims_sum`` is the sum over latent dimensions and mean over the batch, the free
   bits of Dreamer.
 
-Samples are reparameterized (``rsample()``), so the reconstruction error reaches the prior and posterior heads;
-their ``.sample()`` (rssm.py:264) passes no gradient.
+- ``reparameterize``: draw samples with ``rsample()``, so the reconstruction error reaches the prior and
+  posterior heads, as in a standard RSSM; off, they are drawn with ``.sample()`` as in their code (rssm.py:264),
+  which passes no gradient.
 """
 
 import torch
@@ -22,7 +23,14 @@ from insight.losses.common import log_step
 
 
 def reconstruction_rssm(
-    self, batch, stage, *, free_nats, kl_floor_over="dims_mean", kl_direction="prior_posterior"
+    self,
+    batch,
+    stage,
+    *,
+    free_nats,
+    kl_floor_over="dims_mean",
+    kl_direction="prior_posterior",
+    reparameterize=False,
 ):
     """Pixel error of every frame decoded from ``(z, h)``, plus the floored KL of each later step."""
     batch["action"] = torch.nan_to_num(batch["action"], 0.0)
@@ -32,8 +40,9 @@ def reconstruction_rssm(
     assert kl_floor_over in ("dims_mean", "dims_sum"), kl_floor_over
     assert kl_direction in ("prior_posterior", "posterior_prior"), kl_direction
 
+    draw = (lambda d: d.rsample()) if reparameterize else (lambda d: d.sample())
     h = emb[:, 0]
-    z = self.model.prior(h).rsample()
+    z = draw(self.model.prior(h))
     beliefs, states, kls = [h], [z], []
     for t in range(n_frames - 1):
         h = self.model.step(h, act_emb[:, t], z)
@@ -43,8 +52,8 @@ def reconstruction_rssm(
         kl = kl_divergence(*pair)
         kls.append(kl.mean() if kl_floor_over == "dims_mean" else kl.sum(-1).mean())
         beliefs.append(h)
-        states.append(prior.rsample())
-        z = posterior.rsample()
+        states.append(draw(prior))
+        z = draw(posterior)
     beliefs = torch.stack(beliefs, 1)
     kls = torch.stack(kls)
 
