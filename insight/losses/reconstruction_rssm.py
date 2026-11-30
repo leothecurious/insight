@@ -4,9 +4,9 @@
 Every frame of the window is encoded. ``h`` starts as the first frame's embedding and is unrolled over the
 window's actions, taking the previous step's ``z``: the first ``z`` is a prior sample, later ones are posterior
 samples of the frame just seen. Each frame is decoded from a prior sample and ``h``. The loss adds the KL
-of each step, floored at ``free_nats``. ``kl_direction`` ``prior_posterior`` is their KL(prior || posterior)
-(rssm.py:270); ``posterior_prior`` is the KL(posterior || prior) of the variational bound, as in PlaNet and
-Dreamer (Hafner et al.), which charges a posterior sharper than the prior far less. ``kl_floor_over`` sets
+of each step, floored at ``free_nats``. ``kl_direction`` ``prior_posterior`` is their KL(prior || posterior), the
+forward KL (rssm.py:270); ``posterior_prior`` is the reverse KL(posterior || prior) of the variational bound, as in
+PlaNet and Dreamer (Hafner et al.), which charges a posterior sharper than the prior far less. ``kl_floor_over`` sets
 what the floor applies to: ``dims_mean`` is the mean over batch and latent dimensions (their rssm.py:270-271), ``dims_sum`` the sum
 over latent dimensions and mean over the batch, as the free bits of Dreamer (Hafner et al.).
 Their code draws samples with ``.sample()`` (rssm.py:264), which carries no gradient; here they are the
