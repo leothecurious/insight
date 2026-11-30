@@ -79,14 +79,19 @@ def rssm_module(zero_init_z=False):
     )
 
 
-def rssm_posterior_grad(free_nats, kl_floor_over="dims_mean"):
+def rssm_posterior_grad(free_nats, kl_floor_over="dims_mean", kl_direction="prior_posterior"):
     from insight.losses.reconstruction_rssm import reconstruction_rssm
 
     torch.manual_seed(0)
     module = rssm_module()
     batch = {"pixels": torch.randn(B, 4, 3, 2, 2), "action": torch.randn(B, 4, 2)}
     output = reconstruction_rssm(
-        module, batch, "fit", free_nats=free_nats, kl_floor_over=kl_floor_over
+        module,
+        batch,
+        "fit",
+        free_nats=free_nats,
+        kl_floor_over=kl_floor_over,
+        kl_direction=kl_direction,
     )
     output["loss"].backward()
     grads = [p.grad for p in module.model.posterior_mu.parameters()]
@@ -114,6 +119,14 @@ def test_rssm_floor_over_dims_sum_leaves_the_floor_below_the_summed_kl():
 
     assert kl_grad("dims_mean") == 0
     assert kl_grad("dims_sum") > 0
+
+
+def test_rssm_kl_direction_reaches_the_kl():
+    """The KL is asymmetric, so the two directions give different values on the same prior and
+    posterior; equal values would mean ``kl_direction`` is ignored and its arm repeats the baseline."""
+    _, kl_prior_posterior = rssm_posterior_grad(free_nats=0.0)
+    _, kl_posterior_prior = rssm_posterior_grad(free_nats=0.0, kl_direction="posterior_prior")
+    assert not torch.isclose(kl_prior_posterior, kl_posterior_prior)
 
 
 def test_rssm_zero_init_z_adds_nothing_to_the_conditioning():

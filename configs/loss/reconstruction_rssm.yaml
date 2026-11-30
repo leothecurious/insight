@@ -3,6 +3,7 @@ forward:
   _partial_: true
   free_nats: 3.0
   kl_floor_over: dims_mean
+  kl_direction: prior_posterior
 regularizers:
   sigreg:
     _target_: stable_worldmodel.wm.loss.SIGReg
