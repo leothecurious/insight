@@ -110,11 +110,10 @@ def test_first_frame_rollout_joint_position_rmse():
 
 
 def test_rollout_probe_reads_each_dot_from_its_own_targets():
-    """A dot read through another dot's target columns, or an average over the wrong dots, would score
-    the readable dot as unreadable. The predictions hold the action dot's position exactly and nothing
-    of the fixed dot, whose targets are listed first and out of order. The training windows cross the
-    four coordinates in a full factorial, so the readout's weights from the action features onto the
-    fixed targets are exactly zero and the fixed dot is predicted by its training mean, 0.5."""
+    """A dot read through another dot's target columns, or averaged over the wrong dots, scores the
+    readable dot as unreadable. The predictions hold the action dot's position and nothing of the fixed
+    dot, whose targets come first and out of order; the full factorial training windows make the fixed
+    dot's prediction exactly its training mean, 0.5."""
     rng = np.random.default_rng(0)
     steps = 2
     grid = np.array(np.meshgrid(*[[0.3, 0.7]] * 4)).reshape(4, -1).T  # 16 training windows

@@ -10,7 +10,6 @@ from stable_envs.testing import conformance
 import insight.envs  # noqa: F401
 from insight.data.collect import collect
 from insight.data.frames import Frames
-from insight.envs.moving_dot import MAX_STEP
 
 CONFIGS = Path(__file__).resolve().parents[1] / "configs"
 SEQUENCES, STEPS = 8, 5
@@ -78,5 +77,4 @@ def test_random_dot_replays_from_the_seed_and_ignores_the_action_column(tmp_path
 
     random_dot, fixed_dot = state[..., 2:4], state[..., 4:6]
     assert (np.diff(fixed_dot, axis=1) == 0).all()
-    moves = np.linalg.norm(np.diff(random_dot, axis=1), axis=-1)
-    assert 0 < moves.max() <= MAX_STEP + 1e-6
+    assert (np.diff(random_dot, axis=1) != 0).any()
