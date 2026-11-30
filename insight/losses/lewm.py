@@ -44,6 +44,7 @@ def lewm_sequence(
     num_preds: int,
     sigreg_weight: float,
     rollout: bool,
+    reset_schedule: list[list[float]] | None = None,
 ) -> dict[str, Any]:
     """LeWM's loss over every transition of a window, from its own rollout or from the observed frames.
 
@@ -53,20 +54,37 @@ def lewm_sequence(
     Without it, each frame's embedding predicts the next one from a context of one frame, which is native
     LeWM's one-step loss on the same windows and updates. SIGReg is computed on every frame's embedding in
     both cases.
+
+    ``reset_schedule`` lists [fraction of training steps, k] pairs and restarts the rollout from the observed
+    embedding of every k-th frame, so each prediction is at most k steps from an encoded frame: k = 1 is the
+    observed-frame loss and k = ``num_preds`` the full rollout. k is that of the last pair whose fraction
+    the current step has reached; without a schedule the rollout is never restarted.
     """
     batch["action"] = torch.nan_to_num(batch["action"], 0.0)
     output = self.model.encode(batch)
     emb = output["emb"]
     if emb.shape[1] != 1 + num_preds:
         raise ValueError("the window holds the first frame and one frame per prediction")
+    k = num_preds
+    if reset_schedule is not None:
+        progress = self.trainer.global_step / max(1, self.trainer.estimated_stepping_batches)
+        k = next(int(every) for start, every in reversed(reset_schedule) if progress >= start)
+        if rollout and num_preds % k:
+            raise ValueError("every k of the reset schedule must divide num_preds")
     if rollout:
-        # Passing the first embedding keeps the encoder in the graph; rollout detaches one it encodes itself.
-        info = {"pixels": batch["pixels"][:, None, :1], "emb": emb[:, None, :1]}
+        b, n = emb.shape[0], num_preds // k
+        # Each chunk of k transitions is rolled out from the observed embedding of its first frame. Passing
+        # that embedding keeps the encoder in the graph; rollout detaches one it encodes itself.
+        info = {
+            "pixels": batch["pixels"][:, :num_preds:k].reshape(
+                b * n, 1, 1, *batch["pixels"].shape[2:]
+            ),
+            "emb": emb[:, :num_preds:k].reshape(b * n, 1, 1, -1),
+        }
         # The last action leaves the window.
-        pred_emb = self.model.rollout(
-            info, batch["action"][:, None, :-1], history_size=history_size
-        )
-        pred_emb = pred_emb["predicted_emb"][:, 0, 1:]
+        actions = batch["action"][:, :-1].reshape(b * n, 1, k, -1)
+        pred_emb = self.model.rollout(info, actions, history_size=history_size)
+        pred_emb = pred_emb["predicted_emb"][:, 0, 1:].reshape(b, num_preds, -1)
     else:
         if history_size != 1:
             raise ValueError("the observed-frame loss predicts from one frame")
