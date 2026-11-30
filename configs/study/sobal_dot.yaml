@@ -143,17 +143,17 @@ cells:
     recipe: []
     seeds: [0, 1, 2]
 
-  relrssm_dot_clean:
+  sobalrssm_dot_clean:
     experiment: sobal_dot/reconstruction_rssm_clean
     overrides: ${conditions.clean}
     recipe: []
     seeds: [0, 1, 2]
-  relrssm_dot_fixed125:
+  sobalrssm_dot_fixed125:
     experiment: sobal_dot/reconstruction_rssm_noise_episode
     overrides: ${conditions.clean}
     recipe: [loader.batch_size=32, accumulation=8]
     seeds: [0, 1, 2]
-  relrssm_dot_chg15:
+  sobalrssm_dot_chg15:
     experiment: sobal_dot/reconstruction_rssm_noise_frame
     overrides: ${conditions.clean}
     recipe: []
