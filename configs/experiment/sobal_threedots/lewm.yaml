@@ -1,3 +1,4 @@
 # @package _global_
 # Compared with sobal_dot/lewm_clean: the same model and budget on 3-dots frames instead of the single dot.
+defaults:
   - sobal_threedots/base
