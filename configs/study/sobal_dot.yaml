@@ -27,7 +27,7 @@ cells:
   msl_dot_clean:
     experiment: sobal_dot/lewm_multistep
     overrides: ${conditions.clean}
-    recipe: [loss.forward.sigreg_weight=0.3]
+    recipe: ['loss.forward.reset_schedule=[[0,1],[0.4,2],[0.5,4],[0.6,8],[0.7,16]]', loss.forward.sigreg_weight=0.03]
   mse_dot_clean:
     experiment: sobal_dot/reconstruction_clean
     overrides: ${conditions.clean}
@@ -39,7 +39,7 @@ cells:
   msl_dot_fixed15:
     experiment: sobal_dot/lewm_multistep
     overrides: ${conditions.fixed15}
-    recipe: [optimizer.lr=2e-4]
+    recipe: ['loss.forward.reset_schedule=[[0,1],[0.4,2],[0.5,4],[0.6,8],[0.7,16]]', loss.forward.sigreg_weight=0.03, optimizer.lr=2e-4]
   mse_dot_fixed15:
     experiment: sobal_dot/reconstruction_clean
     overrides: ${conditions.fixed15}
@@ -59,7 +59,7 @@ cells:
   msl_dot_chg15:
     experiment: sobal_dot/lewm_multistep
     overrides: ${conditions.chg15}
-    recipe: [optimizer.lr=2e-4]
+    recipe: ['loss.forward.reset_schedule=[[0,1],[0.4,2],[0.5,4],[0.6,8],[0.7,16]]', loss.forward.sigreg_weight=0.03, optimizer.lr=2e-4]
   mse_dot_chg15:
     experiment: sobal_dot/reconstruction_clean
     overrides: ${conditions.chg15}
@@ -77,7 +77,7 @@ cells:
   msl_dot_chg30:
     experiment: sobal_dot/lewm_multistep
     overrides: ${conditions.chg30}
-    recipe: [optimizer.lr=2e-4]
+    recipe: ['loss.forward.reset_schedule=[[0,1],[0.4,2],[0.5,4],[0.6,8],[0.7,16]]', loss.forward.sigreg_weight=0.03, optimizer.lr=2e-4]
   mse_dot_chg30:
     experiment: sobal_dot/reconstruction_clean
     overrides: ${conditions.chg30}
@@ -89,7 +89,7 @@ cells:
   msl_dot_chg30frozen:
     experiment: sobal_dot/lewm_multistep
     overrides: ${conditions.chg30}
-    recipe: [loss.forward.sigreg_weight=0.3]
+    recipe: ['loss.forward.reset_schedule=[[0,1],[0.4,2],[0.5,4],[0.6,8],[0.7,16]]', loss.forward.sigreg_weight=0.03]
   mse_dot_chg30frozen:
     experiment: sobal_dot/reconstruction_clean
     overrides: ${conditions.chg30}
@@ -102,7 +102,7 @@ cells:
   msl_threedots:
     experiment: sobal_threedots/lewm_multistep
     overrides: ${conditions.clean}
-    recipe: [loss.forward.sigreg_weight=0.3]
+    recipe: ['loss.forward.reset_schedule=[[0,1],[0.4,2],[0.5,4],[0.6,8],[0.7,16]]', loss.forward.sigreg_weight=0.03]
   mse_threedots:
     experiment: sobal_threedots/reconstruction
     overrides: ${conditions.clean}
