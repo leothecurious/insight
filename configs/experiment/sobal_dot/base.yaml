@@ -1,9 +1,7 @@
 # @package _global_
-# The dot of Sobal et al. on LeWM's encoder and predictor, with the data and budget of their code
-# (vladisai/JEPA_SSL_NeurIPS_2022 at 03eb1730): about 1M 17-frame sequences per run, drawn fresh each of 100
-# epochs of 9,984 (data/single.py:85-87, train.py:139), on 28 px frames (data/single.py:30). Here 1M
-# recorded sequences are seen once, in 125,000 steps of 16 transitions at batch 128; 4 px patches tile the
-# 28 px frame. Weights are also kept at half the steps.
+# The dot of Sobal et al. on LeWM's encoder and predictor (vladisai/JEPA_SSL_NeurIPS_2022 at 03eb1730):
+# 1M recorded 17-frame sequences seen once, in 125,000 steps of 16 transitions at batch 128, on 28 px
+# frames tiled by 4 px patches. Weights are also kept at half the steps.
 defaults:
   - override /data: dot
 

@@ -1,5 +1,5 @@
 # @package _global_
-# Compared with reconstruction_rssm_clean: the RSSM with a trained stochastic state (R4a). The KL floor of
+# Compared with reconstruction_rssm_clean: the RSSM with a trained stochastic state. The KL floor of
 # 3 nats is on the sum over latent dimensions, z enters the predictor through a zero-initialised
 # projection, and Adam runs at 5e-5 with the warmup-cosine schedule.
 defaults:
