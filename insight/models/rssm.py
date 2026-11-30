@@ -24,8 +24,8 @@ def head(n_in, n_out, layers):
 class RSSMLeWM(LeWM):
     """``min_var`` is added to the scale of the prior and posterior while training (rssm.py:262, 268).
 
-    ``zero_init_z`` starts ``z_proj`` at zero, so ``z`` enters the conditioning gradually, as the predictor's own
-    AdaLN-zero modulation starts at zero (stable_worldmodel/wm/lewm/module.py:88-89).
+    ``zero_init_z`` starts ``z_proj`` at zero, so ``z`` enters the conditioning gradually, like the predictor's
+    AdaLN-zero modulation.
     """
 
     def __init__(self, *, embed_dim, min_var, zero_init_z=False, **kwargs):

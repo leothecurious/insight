@@ -1,17 +1,18 @@
-"""The reconstruction objective of Sobal et al.'s RSSM, arXiv 2211.10831 code (vladisai/JEPA_SSL_NeurIPS_2022 at
-03eb1730, rssm.py:240-290).
+"""The reconstruction objective of Sobal et al.'s RSSM (vladisai/JEPA_SSL_NeurIPS_2022 at 03eb1730, rssm.py:240-290).
 
 Every frame of the window is encoded. ``h`` starts as the first frame's embedding and is unrolled over the
-window's actions, taking the previous step's ``z``: the first ``z`` is a prior sample, later ones are posterior
-samples of the frame just seen. Each frame is decoded from a prior sample and ``h``. The loss adds the KL
-of each step, floored at ``free_nats``. ``kl_direction`` ``prior_posterior`` is their KL(prior || posterior), the
-forward KL (rssm.py:270); ``posterior_prior`` is the reverse KL(posterior || prior) of the variational bound, as in
-PlaNet and Dreamer (Hafner et al.), which charges a posterior sharper than the prior far less. ``kl_floor_over`` sets
-what the floor applies to: ``dims_mean`` is the mean over batch and latent dimensions (their rssm.py:270-271), ``dims_sum`` the sum
-over latent dimensions and mean over the batch, as the free bits of Dreamer (Hafner et al.).
-Their code draws samples with ``.sample()`` (rssm.py:264), which carries no gradient; here they are the
-reparameterized samples (``rsample()``) of a standard RSSM, so the reconstruction error reaches the heads.
-The latent terms are logged on validation only.
+window's actions with the previous step's ``z``: the first ``z`` is a prior sample, later ones posterior samples
+of the frame just seen. Each frame is decoded from a prior sample and ``h``. The loss adds each step's KL,
+floored at ``free_nats``. The latent terms are logged on validation only.
+
+- ``kl_direction``: ``prior_posterior`` is KL(prior || posterior), the forward KL of their code (rssm.py:270);
+  ``posterior_prior`` is the reverse KL of the variational bound (PlaNet, Dreamer).
+- ``kl_floor_over``: what the floor applies to. ``dims_mean`` is the mean over batch and latent dimensions, as
+  their code (rssm.py:270-271); ``dims_sum`` is the sum over latent dimensions and mean over the batch, the free
+  bits of Dreamer.
+
+Samples are reparameterized (``rsample()``), so the reconstruction error reaches the prior and posterior heads;
+their ``.sample()`` (rssm.py:264) passes no gradient.
 """
 
 import torch
