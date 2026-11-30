@@ -8,8 +8,7 @@
 # `overrides` (the condition) followed by `recipe` (hyperparameters chosen once on validation and frozen).
 # Existing cells are never edited: a changed arm is a new study file. To add an arm, append cells under
 # `cells`, writing each recipe out in full so no cell depends on another. Overrides shared by several
-# cells are one `conditions` entry. `seeds` is the study's default; a cell may set its own. recon_* cells keep
-# the first stage's reconstruction at the default learning rate; mse_* cells use the recipe selected afterwards.
+# cells are one `conditions` entry. `seeds` is the study's default; a cell may set its own.
 
 seeds: [0]
 
