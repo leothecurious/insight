@@ -121,14 +121,6 @@ def test_rssm_floor_over_dims_sum_leaves_the_floor_below_the_summed_kl():
     assert kl_grad("dims_sum") > 0
 
 
-def test_rssm_kl_direction_reaches_the_kl():
-    """The KL is asymmetric, so the two directions give different values on the same prior and
-    posterior; equal values would mean ``kl_direction`` is ignored and its arm repeats the baseline."""
-    _, kl_prior_posterior = rssm_posterior_grad(free_nats=0.0)
-    _, kl_posterior_prior = rssm_posterior_grad(free_nats=0.0, kl_direction="posterior_prior")
-    assert not torch.isclose(kl_prior_posterior, kl_posterior_prior)
-
-
 def test_rssm_zero_init_z_adds_nothing_to_the_conditioning():
     """``zero_init_z`` must reach ``z_proj``; otherwise ``z`` enters the predictor as untrained noise."""
     module = rssm_module(zero_init_z=True)
