@@ -9,7 +9,6 @@ A run is named `<model>_<data>[_<arm>]_<seed>`, in lowercase, with parts joined 
 - `arm`: what this run ablates against its experiment's baseline, in shorthand: a hyperparameter's short name followed by its value (`lr3e-4`, `bs64`, `wd0.05`), or a component change (`nobn`). A baseline run has no arm.
 - `<seed>`: the seed.
 
-Runs recorded earlier keep their `_s<seed>` names.
 
 A tuning trial of a W&B sweep is named `<cell>_<W&B run id>`, a study cell's ablation run `<cell>_<seed>`.
 
@@ -23,7 +22,7 @@ Portable model and loss-module checkpoints use the run's `series` as a globally 
 | `lewm_tworoom_nobn_1` | LeWM on TwoRoom without the projector's BatchNorm |
 | `lewm_pusht_lr3e-4_0` | Learning-rate sweep arm at 3e-4 |
 | `lewm_pusht_ep10_0` | Training-length sweep arm at 10 epochs; final file `lewm_pusht_ep10.pt` |
-| `lewm_dot_episodenoise_1` | LeWM on the moving dot with noise fixed per episode |
+| `nat_dot_fixed125_1` | Study cell `nat_dot_fixed125` (native LeWM on the moving dot, noise fixed per sequence at α 1.25), seed 1 |
 
 W&B never reuses a deleted run id, so a run that is retrained after its W&B run was deleted takes a new name.
 
