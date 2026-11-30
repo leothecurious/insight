@@ -1,0 +1,13 @@
+# @package _global_
+# Compared with rssm_base: the RSSM as in Sobal et al.'s code. Samples carry no gradient (.sample()), the
+# KL floor of 3 nats is on the mean over batch and latent dimensions, and z_proj has the default initialization.
+defaults:
+  - /experiment/sobal_dot/rssm_base
+
+model:
+  zero_init_z: false
+loss:
+  forward:
+    free_nats: 3.0
+    kl_floor_over: dims_mean
+    reparameterize: false

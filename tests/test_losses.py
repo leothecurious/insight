@@ -1,12 +1,16 @@
+from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
 import torch
+from hydra import compose, initialize_config_dir
 from stable_worldmodel.wm.lewm import LeWM
 from stable_worldmodel.wm.loss import SIGReg
 
 from insight.losses.reconstruction import reconstruction
 
 B, T, D = 6, 5, 4
+CONFIGS = Path(__file__).parents[1] / "configs"
 
 
 def test_reconstruction_trains_the_encoder_through_the_rollout_of_the_first_frame():
@@ -131,3 +135,19 @@ def test_rssm_zero_init_z_adds_nothing_to_the_conditioning():
     """``zero_init_z`` must reach ``z_proj``; otherwise ``z`` enters the predictor as untrained noise."""
     module = rssm_module(zero_init_z=True)
     assert module.model.z_proj(torch.randn(B, D)).abs().sum() == 0
+
+
+@pytest.mark.parametrize("condition", ["clean", "noise_episode", "noise_frame"])
+def test_sobal_rssm_experiments_keep_the_settings_of_their_code(condition):
+    """The RSSM defaults are the repaired ones, so each experiment that reproduces their code must pin
+    its own; one that inherited the defaults would no longer run their RSSM."""
+    with initialize_config_dir(str(CONFIGS), version_base=None):
+        cfg = compose("train", overrides=[f"+experiment=sobal_dot/reconstruction_rssm_{condition}"])
+    forward = cfg.loss.forward
+    assert (forward.free_nats, forward.kl_floor_over, forward.reparameterize) == (
+        3.0,
+        "dims_mean",
+        False,
+    )
+    assert forward.kl_direction == "prior_posterior"
+    assert cfg.model.zero_init_z is False

@@ -1,10 +1,10 @@
 forward:
   _target_: insight.losses.reconstruction_rssm.reconstruction_rssm
   _partial_: true
-  free_nats: 3.0
-  kl_floor_over: dims_mean
-  reparameterize: false
-  # prior_posterior is Sobal et al.'s code, the forward KL; posterior_prior is the reverse KL of the variational
+  free_nats: 6.0
+  kl_floor_over: dims_sum
+  reparameterize: true
+  # prior_posterior is the forward KL of Sobal et al.'s code; posterior_prior is the reverse KL of the variational
   # bound (PlaNet, Dreamer).
   kl_direction: prior_posterior
 regularizers:

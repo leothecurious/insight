@@ -7,10 +7,9 @@ floored at ``free_nats``. The latent terms are logged on validation only.
 
 - ``kl_direction``: ``prior_posterior`` is KL(prior || posterior), the forward KL of their code (rssm.py:270);
   ``posterior_prior`` is the reverse KL of the variational bound (PlaNet, Dreamer).
-- ``kl_floor_over``: what the floor applies to. ``dims_mean`` is the mean over batch and latent dimensions, as
-  their code (rssm.py:270-271); ``dims_sum`` is the sum over latent dimensions and mean over the batch, the free
-  bits of Dreamer.
-
+- ``kl_floor_over``: what the floor applies to. ``dims_sum`` is the sum over latent dimensions and mean over
+  the batch, the free bits of Dreamer; ``dims_mean`` is the mean over batch and latent dimensions, as their code
+  (rssm.py:270-271).
 - ``reparameterize``: draw samples with ``rsample()``, so the reconstruction error reaches the prior and
   posterior heads, as in a standard RSSM; off, they are drawn with ``.sample()`` as in their code (rssm.py:264),
   which passes no gradient.
@@ -28,9 +27,9 @@ def reconstruction_rssm(
     stage,
     *,
     free_nats,
-    kl_floor_over="dims_mean",
+    kl_floor_over="dims_sum",
     kl_direction="prior_posterior",
-    reparameterize=False,
+    reparameterize=True,
 ):
     """Pixel error of every frame decoded from ``(z, h)``, plus the floored KL of each later step."""
     batch["action"] = torch.nan_to_num(batch["action"], 0.0)

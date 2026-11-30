@@ -25,10 +25,10 @@ class RSSMLeWM(LeWM):
     """``min_var`` is added to the scale of the prior and posterior while training (rssm.py:262, 268).
 
     ``zero_init_z`` starts ``z_proj`` at zero, so ``z`` enters the conditioning gradually, like the predictor's
-    AdaLN-zero modulation.
+    AdaLN-zero modulation; off, it has the default initialization of their code.
     """
 
-    def __init__(self, *, embed_dim, min_var, zero_init_z=False, **kwargs):
+    def __init__(self, *, embed_dim, min_var, zero_init_z=True, **kwargs):
         super().__init__(**kwargs)
         self.min_var = min_var
         self.z_proj = nn.Linear(embed_dim, embed_dim)
