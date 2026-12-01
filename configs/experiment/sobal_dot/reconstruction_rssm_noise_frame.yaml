@@ -2,7 +2,7 @@
 # Compared with reconstruction_noise_frame: the RSSM loss. Learning rate and min_var are those of their
 # changing-noise config at 1.5 (sweep_changing_uniform.(1.5).rssm.best.yaml).
 defaults:
-  - sobal_dot/rssm_base
+  - sobal_dot/sobal_rssm_base
   - /nuisance: noise_frame
 
 optimizer:

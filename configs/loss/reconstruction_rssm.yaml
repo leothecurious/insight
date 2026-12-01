@@ -1,7 +1,12 @@
 forward:
   _target_: insight.losses.reconstruction_rssm.reconstruction_rssm
   _partial_: true
-  free_nats: 3.0
+  free_nats: 6.0
+  kl_floor_over: dims_sum
+  reparameterize: true
+  # posterior_prior is the reverse KL of the variational bound (PlaNet, Dreamer); prior_posterior is the forward
+  # KL of Sobal et al.'s code.
+  kl_direction: posterior_prior
 regularizers:
   sigreg:
     _target_: stable_worldmodel.wm.loss.SIGReg
