@@ -5,8 +5,8 @@ window's actions with the previous step's ``z``: the first ``z`` is a prior samp
 of the frame just seen. Each frame is decoded from a prior sample and ``h``. The loss adds each step's KL,
 floored at ``free_nats``. The latent terms are logged on validation only.
 
-- ``kl_direction``: ``prior_posterior`` is KL(prior || posterior), the forward KL of their code (rssm.py:270);
-  ``posterior_prior`` is the reverse KL of the variational bound (PlaNet, Dreamer).
+- ``kl_direction``: ``posterior_prior`` is KL(posterior || prior), the reverse KL of the variational bound
+  (PlaNet, Dreamer); ``prior_posterior`` is the forward KL of their code (rssm.py:270).
 - ``kl_floor_over``: what the floor applies to. ``dims_sum`` is the sum over latent dimensions and mean over
   the batch, the free bits of Dreamer; ``dims_mean`` is the mean over batch and latent dimensions, as their code
   (rssm.py:270-271).
@@ -28,7 +28,7 @@ def reconstruction_rssm(
     *,
     free_nats,
     kl_floor_over="dims_sum",
-    kl_direction="prior_posterior",
+    kl_direction="posterior_prior",
     reparameterize=True,
 ):
     """Pixel error of every frame decoded from ``(z, h)``, plus the floored KL of each later step."""

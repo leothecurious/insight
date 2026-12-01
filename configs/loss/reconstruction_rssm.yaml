@@ -4,9 +4,9 @@ forward:
   free_nats: 6.0
   kl_floor_over: dims_sum
   reparameterize: true
-  # prior_posterior is the forward KL of Sobal et al.'s code; posterior_prior is the reverse KL of the variational
-  # bound (PlaNet, Dreamer).
-  kl_direction: prior_posterior
+  # posterior_prior is the reverse KL of the variational bound (PlaNet, Dreamer); prior_posterior is the forward
+  # KL of Sobal et al.'s code.
+  kl_direction: posterior_prior
 regularizers:
   sigreg:
     _target_: stable_worldmodel.wm.loss.SIGReg
