@@ -9,7 +9,6 @@ A run is named `<model>_<data>[_<arm>]_<seed>`, in lowercase, with parts joined 
 - `arm`: what this run ablates against its experiment's baseline, in shorthand: a hyperparameter's short name followed by its value (`lr3e-4`, `bs64`, `wd0.05`), or a component change (`nobn`). A baseline run has no arm.
 - `<seed>`: the seed.
 
-
 A tuning trial of a W&B sweep is named `<cell>_<W&B run id>`, a study cell's ablation run `<cell>_<seed>`.
 
 Record hyperparameters in the run's `config.yaml`. Include a hyperparameter in the arm only when the experiment varies it. For a training-length sweep, use `ep<epochs>` for `trainer.max_epochs`.
