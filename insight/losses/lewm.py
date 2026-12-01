@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 import torch
+from einops import rearrange
 
 from insight.losses.common import log_step
 
@@ -30,7 +31,7 @@ def lewm(
     pred_emb = self.model.predict(emb[:, :history_size], act_emb[:, :history_size])
 
     output["pred_loss"] = (pred_emb - emb[:, num_preds:]).pow(2).mean()
-    output["sigreg_loss"] = self.sigreg(emb.transpose(0, 1))
+    output["sigreg_loss"] = self.sigreg(rearrange(emb, "b t d -> t b d"))
     output["loss"] = output["pred_loss"] + sigreg_weight * output["sigreg_loss"]
     return log_step(self, stage, output, emb)
 
@@ -84,30 +85,32 @@ def lewm_sequence(
         if stage == "fit":
             self.log("train/reset_every", float(k), on_step=True)
     if rollout:
-        b, n = emb.shape[0], num_preds // k
+        b = emb.shape[0]
         # Each chunk of k transitions is rolled out from the observed embedding of its first frame. Passing
         # that embedding keeps the encoder in the graph; rollout detaches one it encodes itself.
         info = {
-            "pixels": batch["pixels"][:, :num_preds:k].reshape(
-                b * n, 1, 1, *batch["pixels"].shape[2:]
-            ),
-            "emb": emb[:, :num_preds:k].reshape(b * n, 1, 1, -1),
+            "pixels": rearrange(batch["pixels"][:, :num_preds:k], "b n ... -> (b n) 1 1 ..."),
+            "emb": rearrange(emb[:, :num_preds:k], "b n d -> (b n) 1 1 d"),
         }
         # The last action leaves the window.
-        actions = batch["action"][:, :-1].reshape(b * n, 1, k, -1)
+        actions = rearrange(batch["action"][:, :-1], "b (n k) a -> (b n) 1 k a", k=k)
         pred_emb = self.model.rollout(info, actions, history_size=history_size)
-        pred_emb = pred_emb["predicted_emb"][:, 0, 1:].reshape(b, num_preds, -1)
+        pred_emb = rearrange(pred_emb["predicted_emb"][:, 0, 1:], "(b n) k d -> b (n k) d", b=b)
     else:
         if history_size != 1:
             raise ValueError("the observed-frame loss predicts from one frame")
-        b, t = emb.shape[:2]
+        b = emb.shape[0]
         # Each transition becomes its own one-frame context, so no prediction sees earlier frames.
-        pred_emb = self.model.predict(
-            emb[:, :-1].reshape(b * (t - 1), 1, -1),
-            output["act_emb"][:, :-1].reshape(b * (t - 1), 1, -1),
-        ).reshape(b, t - 1, -1)
+        pred_emb = rearrange(
+            self.model.predict(
+                rearrange(emb[:, :-1], "b t d -> (b t) 1 d"),
+                rearrange(output["act_emb"][:, :-1], "b t d -> (b t) 1 d"),
+            ),
+            "(b t) 1 d -> b t d",
+            b=b,
+        )
 
     output["pred_loss"] = (pred_emb - emb[:, 1:]).pow(2).mean()
-    output["sigreg_loss"] = self.sigreg(emb.transpose(0, 1))
+    output["sigreg_loss"] = self.sigreg(rearrange(emb, "b t d -> t b d"))
     output["loss"] = output["pred_loss"] + sigreg_weight * output["sigreg_loss"]
     return log_step(self, stage, output, emb)

@@ -7,6 +7,7 @@ the loss config, beside the model.
 """
 
 import torch
+from einops import rearrange
 
 from insight.losses.common import log_step
 
@@ -30,7 +31,7 @@ def reconstruction(self, batch, stage):
 
     if validating:
         output["pred_loss"] = (pred_emb - emb[:, 1:]).pow(2).mean()
-        output["sigreg_loss"] = self.sigreg(emb.transpose(0, 1))
+        output["sigreg_loss"] = self.sigreg(rearrange(emb, "b t d -> t b d"))
     pred_pixels = self.decoder(pred_emb.flatten(0, 1)).float()
     output["pixel_loss"] = (
         (pred_pixels - batch["pixels"][:, 1:].flatten(0, 1).float()).pow(2).mean()

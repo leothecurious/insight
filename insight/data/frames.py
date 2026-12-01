@@ -9,6 +9,7 @@ after batch transfer; the overlays of ``spec["nuisance"]`` are drawn on the rend
 import hydra
 import stable_envs as snv
 import torch
+from einops import rearrange
 from stable_envs import get_field
 from torch import nn
 
@@ -65,7 +66,7 @@ class Frames(nn.Module):
         for leaf in self.spec.get("zero") or ():
             get_field(state, leaf).zero_()
         frames = env.render(state, size=self.spec["size"])
-        frames = frames.reshape(b, t, *frames.shape[-3:])
+        frames = rearrange(frames, "(b t) h w c -> b t h w c", b=b)
         for overlay in self.nuisance:
             frames = overlay(frames, batch[self.ids["episode"]], batch[self.ids["step"]])
         return frames
@@ -82,5 +83,5 @@ class Frames(nn.Module):
         return out
 
     def forward(self, batch):
-        batch["pixels"] = self.draw(batch).permute(0, 1, 4, 2, 3).float().div_(255)
+        batch["pixels"] = rearrange(self.draw(batch), "b t h w c -> b t c h w").float().div_(255)
         return batch
