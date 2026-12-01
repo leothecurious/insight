@@ -31,7 +31,7 @@ def test_episode_tag_is_constant_within_an_episode(tmp_path, monkeypatch):
     colours = corner_colours(batch["pixels"])
     assert (colours == colours[:, :1]).all()
     by_episode = {}
-    for e, c in zip(batch["episode_idx"][:, 0].tolist(), colours[:, 0].tolist()):
+    for e, c in zip(batch["episode_idx"][:, 0].tolist(), colours[:, 0].tolist(), strict=True):
         assert by_episode.setdefault(e, c) == c
     assert len({tuple(c) for c in by_episode.values()}) == len(by_episode) > 1
 
@@ -42,7 +42,10 @@ def test_frame_tag_follows_the_dataset_row(tmp_path, monkeypatch):
     colours = corner_colours(batch["pixels"])
     by_row = {}
     for e, s, c in zip(
-        batch["episode_idx"].flatten(), batch["step_idx"].flatten(), colours.flatten(0, 1)
+        batch["episode_idx"].flatten(),
+        batch["step_idx"].flatten(),
+        colours.flatten(0, 1),
+        strict=True,
     ):
         assert by_row.setdefault((int(e), int(s)), tuple(c.tolist())) == tuple(c.tolist())
     assert len(set(by_row.values())) == len(by_row)
