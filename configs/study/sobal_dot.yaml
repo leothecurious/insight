@@ -35,7 +35,7 @@ cells:
   obs_dot_clean:
     experiment: sobal_dot/lewm_observed
     overrides: ${conditions.clean}
-    recipe: [loss.forward.sigreg_weight=0.3]
+    recipe: [loss.forward.sigreg_weight=0.03]
   msl_dot_fixed15:
     experiment: sobal_dot/lewm_multistep
     overrides: ${conditions.fixed15}
@@ -51,7 +51,7 @@ cells:
   obs_dot_fixed15:
     experiment: sobal_dot/lewm_observed
     overrides: ${conditions.fixed15}
-    recipe: [optimizer.lr=2e-4]
+    recipe: [loss.forward.sigreg_weight=0.03, optimizer.lr=2e-4]
   nat_dot_fixed15:
     experiment: sobal_dot/lewm_clean
     overrides: ${conditions.fixed15}
@@ -71,7 +71,7 @@ cells:
   obs_dot_chg15:
     experiment: sobal_dot/lewm_observed
     overrides: ${conditions.chg15}
-    recipe: [optimizer.lr=2e-4]
+    recipe: [loss.forward.sigreg_weight=0.03, optimizer.lr=2e-4]
 
   # chg30 cells use recipes selected under that condition, chg30frozen cells the clean condition's.
   msl_dot_chg30:
