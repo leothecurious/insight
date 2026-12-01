@@ -83,9 +83,7 @@ def rssm_module(zero_init_z=False):
     )
 
 
-def rssm_posterior_grad(
-    free_nats, kl_floor_over="dims_mean", kl_direction="prior_posterior", reparameterize=True
-):
+def rssm_posterior_grad(free_nats, kl_floor_over="dims_mean", reparameterize=True):
     from insight.losses.reconstruction_rssm import reconstruction_rssm
 
     torch.manual_seed(0)
@@ -97,7 +95,6 @@ def rssm_posterior_grad(
         "fit",
         free_nats=free_nats,
         kl_floor_over=kl_floor_over,
-        kl_direction=kl_direction,
         reparameterize=reparameterize,
     )
     output["loss"].backward()
