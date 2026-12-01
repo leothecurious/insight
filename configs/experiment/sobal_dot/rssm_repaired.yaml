@@ -1,7 +1,7 @@
 # @package _global_
-# Compared with reconstruction_rssm_clean: the RSSM with a trained stochastic state. Samples are
-# reparameterized, the KL floor of 3 nats is on the sum over latent dimensions, z enters the predictor through a zero-initialised
-# projection, and Adam runs at 5e-5 with the warmup-cosine schedule.
+# Compared with reconstruction_rssm_clean: the RSSM at its defaults (reparameterized samples, the KL floor of
+# 6 nats on the sum over latent dimensions, a zero-initialised projection of z), with Adam at 5e-5 and the
+# warmup-cosine schedule.
 defaults:
   - /experiment/sobal_dot/rssm_base
 
@@ -10,9 +10,3 @@ optimizer:
 schedule: warmup_cosine
 model:
   min_var: 0.1
-  zero_init_z: true
-loss:
-  forward:
-    free_nats: 3.0
-    kl_floor_over: dims_sum
-    reparameterize: true
