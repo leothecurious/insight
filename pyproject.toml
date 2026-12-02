@@ -18,6 +18,7 @@ dependencies = [
     "torchvision==0.26.0",
     "scikit-learn>=1.7",
     "einops>=0.8.2",
+    "joblib>=1.6.0",
 ]
 
 [dependency-groups]
