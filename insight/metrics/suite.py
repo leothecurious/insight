@@ -109,8 +109,9 @@ def rollout_probe(lat, max_train=None, max_test=None, seed=0, targets=None):
     ``targets`` maps a name to the ``(x, y)`` target names of one dot. It reads every dot from one
     readout fitted on all their coordinates, as Sobal et al.'s 3-dots probe does (a linear readout's
     outputs are independent). The result then has an entry per name, and ``average`` takes the mean of
-    the dots' RMSEs, over that of the centre predictor. Without ``targets`` the one dot is
-    ``dot_x``, ``dot_y`` and the result is its entry.
+    the dots' RMSEs, over that of the centre predictor; its ``r_pooled`` pools frames and dots as
+    Sobal et al.'s code does. Without ``targets`` the one dot is ``dot_x``, ``dot_y`` and the result
+    is its entry.
     """
     if lat.predicted_z is None:
         raise ValueError("rollout_probe requires predicted_z from rollout extraction")
@@ -133,12 +134,15 @@ def rollout_probe(lat, max_train=None, max_test=None, seed=0, targets=None):
     y = target[n[te], t[te]]
     prediction = probe.predict(predicted_z[n[te], t[te]].astype(np.float64))
     centre = np.full_like(y, 0.5)
+    # The first frame's true position at every step: what a rollout that never moves the dot scores.
+    copy_first = target[n[te], 0]
     steps = lat.valid.shape[1]
     results = {}
     for i, name in enumerate(dots):
         pair = slice(2 * i, 2 * i + 2)
         model = _rollout_scores(prediction[:, pair], y[:, pair], t[te], steps)
         center = _rollout_scores(centre[:, pair], y[:, pair], t[te], steps)
+        copy = _rollout_scores(copy_first[:, pair], y[:, pair], t[te], steps)
         results[name] = {
             "units": "coordinate side length",
             "n_train": len(tr),
@@ -146,6 +150,7 @@ def rollout_probe(lat, max_train=None, max_test=None, seed=0, targets=None):
             "n_test_per_step": [int((t[te] == step).sum()) for step in range(steps)],
             **model,
             "center_control": center,
+            "copy_first_control": copy,
             "r": model["mean_rmse"] / center["mean_rmse"],
             "r_pooled": model["pooled_rmse"] / center["pooled_rmse"],
         }
@@ -153,10 +158,19 @@ def rollout_probe(lat, max_train=None, max_test=None, seed=0, targets=None):
         return results["dot"]
     mean_rmse = float(np.mean([v["mean_rmse"] for v in results.values()]))
     center_rmse = float(np.mean([v["center_control"]["mean_rmse"] for v in results.values()]))
+    copy_rmse = float(np.mean([v["copy_first_control"]["mean_rmse"] for v in results.values()]))
+    # Sobal et al.'s code and Table 1 average the dots as the root of the mean squared pooled RMSE.
+    pooled_rmse = float(np.sqrt(np.mean([v["pooled_rmse"] ** 2 for v in results.values()])))
+    center_pooled = float(
+        np.sqrt(np.mean([v["center_control"]["pooled_rmse"] ** 2 for v in results.values()]))
+    )
     results["average"] = {
         "mean_rmse": mean_rmse,
-        "center_control": {"mean_rmse": center_rmse},
+        "pooled_rmse": pooled_rmse,
+        "center_control": {"mean_rmse": center_rmse, "pooled_rmse": center_pooled},
+        "copy_first_control": {"mean_rmse": copy_rmse},
         "r": mean_rmse / center_rmse,
+        "r_pooled": pooled_rmse / center_pooled,
     }
     return results
 

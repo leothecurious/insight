@@ -1,0 +1,16 @@
+# LeWM's loss over every transition of a 17-frame window (insight.losses.lewm.lewm_sequence): from the
+# predictor's own rollout of the first frame when rollout is true, from the observed frames otherwise.
+forward:
+  _target_: insight.losses.lewm.lewm_sequence
+  _partial_: true
+  history_size: ${wm.history_size}
+  num_preds: ${wm.num_preds}
+  sigreg_weight: 0.09
+  rollout: true
+  # Pairs [fraction of optimizer steps, k], increasing from 0: the rollout restarts from the observed embedding
+  # of every k-th frame, k dividing num_preds. Fractions count optimizer steps, so they assume accumulation 1.
+  reset_schedule: null
+regularizers:
+  sigreg:
+    _target_: stable_worldmodel.wm.loss.SIGReg
+modules: {}

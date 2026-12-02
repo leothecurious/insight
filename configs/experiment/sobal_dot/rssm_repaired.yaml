@@ -1,0 +1,12 @@
+# @package _global_
+# Compared with reconstruction_rssm_clean: the RSSM at its defaults (reparameterized samples, the KL floor of
+# 6 nats on the sum over latent dimensions, a zero-initialised projection of z), with Adam at 5e-5 and the
+# warmup-cosine schedule.
+defaults:
+  - /experiment/sobal_dot/rssm_base
+
+optimizer:
+  lr: 5e-5
+schedule: warmup_cosine
+model:
+  min_var: 0.1
