@@ -67,10 +67,22 @@ def lewm_sequence(
         raise ValueError("the window holds the first frame and one frame per prediction")
     k = num_preds
     if reset_schedule is not None:
+        starts, every = zip(*reset_schedule)
+        if (
+            not rollout
+            or history_size != 1
+            or starts[0] != 0
+            or list(starts) != sorted(starts)
+            or any(step != int(step) or step < 1 or num_preds % step for step in every)
+        ):
+            raise ValueError(
+                "reset_schedule needs a rollout from a history of 1 frame, increasing fractions from 0, "
+                "and a k in every pair that divides num_preds"
+            )
         progress = self.trainer.global_step / max(1, self.trainer.estimated_stepping_batches)
-        k = next(int(every) for start, every in reversed(reset_schedule) if progress >= start)
-        if rollout and num_preds % k:
-            raise ValueError("every k of the reset schedule must divide num_preds")
+        k = next(int(step) for start, step in reversed(reset_schedule) if progress >= start)
+        if stage == "fit":
+            self.log("train/reset_every", float(k), on_step=True)
     if rollout:
         b, n = emb.shape[0], num_preds // k
         # Each chunk of k transitions is rolled out from the observed embedding of its first frame. Passing

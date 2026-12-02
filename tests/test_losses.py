@@ -153,6 +153,7 @@ def sequence_module(first, rest, actions, step=0):
         model=model,
         sigreg=SIGReg(knots=5, num_proj=8),
         log_dict=lambda *a, **k: None,
+        log=lambda *a, **k: None,
         trainer=SimpleNamespace(global_step=step, estimated_stepping_batches=10),
     )
     batch = {"pixels": torch.randn(B, T, 3, 2, 2), "action": actions}
@@ -252,6 +253,20 @@ def test_reset_schedule_restarts_the_rollout_from_observed_frames_on_its_steps()
         for step, k in ((0, 1), (5, 2), (9, 4)):
             loss, predict = pred_loss(step)
             assert torch.allclose(loss, expected(predict, k)), step
+
+    module, batch = sequence_module(emb[:, :1], emb[:, 1:], actions)
+    for schedule in ([[0.5, 2]], [[0, 3]]):
+        with pytest.raises(ValueError):
+            lewm_sequence(
+                module,
+                batch,
+                "fit",
+                history_size=1,
+                num_preds=T - 1,
+                sigreg_weight=0.0,
+                rollout=True,
+                reset_schedule=schedule,
+            )
 
 
 @pytest.mark.parametrize("condition", ["clean", "noise_episode", "noise_frame"])

@@ -7,7 +7,9 @@ forward:
   num_preds: ${wm.num_preds}
   sigreg_weight: 0.09
   rollout: true
-  reset_schedule: null # [[fraction of steps, k], ...]: restart the rollout from an observed frame every k
+  # Pairs [fraction of optimizer steps, k], increasing from 0: the rollout restarts from the observed embedding
+  # of every k-th frame, k dividing num_preds. Fractions count optimizer steps, so they assume accumulation 1.
+  reset_schedule: null
 regularizers:
   sigreg:
     _target_: stable_worldmodel.wm.loss.SIGReg
