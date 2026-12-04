@@ -24,6 +24,7 @@ Requires [uv](https://docs.astral.sh/uv/) and a CUDA GPU.
 git clone https://github.com/leothecurious/insight
 cd insight
 uv sync
+uv run pre-commit install  # ruff lint and format on every commit
 ```
 
 Library versions are pinned to exact commits in `pyproject.toml`; `uv.lock` fixes the rest.

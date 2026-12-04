@@ -68,7 +68,7 @@ def lewm_sequence(
         raise ValueError("the window holds the first frame and one frame per prediction")
     k = num_preds
     if reset_schedule is not None:
-        starts, every = zip(*reset_schedule)
+        starts, every = zip(*reset_schedule, strict=True)
         if (
             not rollout
             or history_size != 1
