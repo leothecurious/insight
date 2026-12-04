@@ -132,9 +132,9 @@ def run(cfg):
     if cfg.wandb and train.wandb.enabled:
         import wandb
 
-        # The public API writes the summary on the server before returning. A resumed
-        # wandb.init uploads its whole summary at exit, so two measures in a row could
-        # drop the first one's keys.
+        # The public API merges these keys into the summary on the server, where they show up
+        # about a minute later. A resumed wandb.init uploads its whole summary at exit, so two
+        # measures in a row could drop the first one's keys.
         wb = train.wandb.config
         api_run = wandb.Api().run(f"{wb.entity}/{wb.project}/{wb.id}")
         if cfg.summary:
@@ -144,7 +144,7 @@ def run(cfg):
         else:
             api_run.summary.update({f"measure/{stem}": metrics})
 
-    # Written last, so a record in the file means the W&B summary is done too.
+    # Written last, so a record in the file means the W&B summary was sent too.
     with (run_dir / cfg.results).open("a") as f:
         f.write(json.dumps(record) + "\n")
 
