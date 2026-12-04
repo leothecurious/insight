@@ -4,7 +4,7 @@ Ported from le-wm 189a36c measure.py. The run's ``config.yaml`` gives the datase
 episode split; windows of its training and validation episodes are drawn through the run's frames,
 encoded once, and every metric reads those latents. The pair metric and the colour probe stamp their
 own tag on dataset frames (``insight.metrics.pairs``). Results are appended to
-``<run>/measure_results.jsonl`` and, when the run used W&B, written to its summary.
+``<run>/<results>`` and, when the run used W&B, written to its summary.
 """
 
 import json
@@ -127,14 +127,24 @@ def run(cfg):
         "config": OmegaConf.to_container(cfg, resolve=True),
         "metrics": metrics,
     }
-    with (run_dir / "measure_results.jsonl").open("a") as f:
-        f.write(json.dumps(record) + "\n")
-
     if cfg.wandb and train.wandb.enabled:
         import wandb
 
-        with wandb.init(**OmegaConf.to_container(train.wandb.config, resolve=True)) as wb:
-            wb.summary[f"measure/{stem}"] = metrics
+        # The public API writes the summary on the server before returning. A resumed
+        # wandb.init uploads its whole summary at exit, so two measures in a row could
+        # drop the first one's keys.
+        wb = train.wandb.config
+        api_run = wandb.Api().run(f"{wb.entity}/{wb.project}/{wb.id}")
+        if cfg.summary:
+            api_run.summary.update(
+                {f"{cfg.summary}/{name}": value for name, value in metrics.items()}
+            )
+        else:
+            api_run.summary.update({f"measure/{stem}": metrics})
+
+    # Written last, so a record in the file means the W&B summary is done too.
+    with (run_dir / cfg.results).open("a") as f:
+        f.write(json.dumps(record) + "\n")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,30 @@
+# Random search over one study cell's optimisation and regulariser settings, scored on the validation
+# file (lower r is better), as Sobal et al. tune each method per noise condition: random draws spanning
+# orders of magnitude, the best one rerun for more seeds. Trials share the cell's seed and differ only in
+# the sampled parameters. To tune another cell, change `cell`.
+#
+#   wandb sweep -e leothecurious-none -p insight configs/sweep/sobal_msl_screen.yaml
+#   CUDA_VISIBLE_DEVICES=<i> uv run --project . wandb agent --count <n> <entity>/<project>/<sweep id>
+#
+# Run both from the checkout. Each trial is the cell with the sampled parameters as Hydra overrides,
+# named <cell>_<W&B run id>.
+name: sobal_msl_screen
+method: random
+metric:
+  name: measure/val/rollout_probe.r
+  goal: minimize
+parameters:
+  cell: {value: msl_dot_chg15}
+  optimizer.lr: {distribution: log_uniform_values, min: 5e-5, max: 3e-3}
+  loss.forward.sigreg_weight: {distribution: log_uniform_values, min: 0.03, max: 3.0}
+  model.predictor.dropout: {values: [0.0, 0.1]}
+  schedule: {values: [warmup_cosine, constant]}
+command:
+  - ${env}
+  - ${interpreter}
+  - scripts/study.py
+  - run
+  - sobal_dot
+  - --trial
+  - ${args_no_hyphens}
+  - +wandb.config.group=sobal_msl_screen

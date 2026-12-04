@@ -39,9 +39,9 @@ For machine-specific dataset and checkpoint locations, copy `configs/local/local
 Give each training run a name. To resume from its full training checkpoint, repeat the training command with the same settings and add `resume=true`.
 
 ```bash
-uv run scripts/train.py data=tworoom run=lewm_tworoom_s0 seed=0
-uv run scripts/eval.py run=lewm_tworoom_s0 weights=lewm_tworoom_epoch_100.pt protocol=lewm_tworoom
-uv run scripts/measure.py run=lewm_tworoom_s0 weights=lewm_tworoom_epoch_100.pt
+uv run scripts/train.py data=tworoom run=lewm_tworoom_0 seed=0
+uv run scripts/eval.py run=lewm_tworoom_0 weights=lewm_tworoom_epoch_100.pt protocol=lewm_tworoom
+uv run scripts/measure.py run=lewm_tworoom_0 weights=lewm_tworoom_epoch_100.pt
 ```
 
 The TwoRoom evaluation preset uses one context frame and leaves the checkpoint's training history intact. Set `num_eval=200` to match the episode count used in our TwoRoom reproduction.
@@ -50,12 +50,27 @@ Evaluation writes `eval_results.jsonl`. Measurement fits state probes on trainin
 
 For matched training runs, pass the same `+data.split.seed=0` to reserve the same episodes and use the same dataset and measurement window settings. Measurement uses the checkpoint's saved split. Select `embedding=backbone_cls` to read pre-projector CLS features. For example, measure effective rank on up to 4,000 held-out frames with `'metrics=[{name:rank_spectrum,validation_only:true,max_frames:4000}]'`.
 
+## Run a study
+
+A study file under `configs/study/` lists every model of a comparison with its overrides, frozen recipe and seeds; each experiment's base config names the measure configs of its splits. `scripts/study.py` turns a cell and seed into a train run followed by one measure run per split, skipping finished steps, so a new arm is a new entry. A run that was interrupted restarts from scratch, its old directory moved to `<runs>/interrupted/`. W&B schedules the runs, holds their training logs and the measure summaries, and groups them by study.
+
+Give each checkout its own environment (`uv sync --frozen`), then reproduce a study with a grid sweep over its runs (cells x seeds) and start an agent per GPU with the command it prints:
+
+```bash
+uv run scripts/study.py sweep sobal_dot --cells 'msl_*' --seeds 0,1 paths.runs=...
+CUDA_VISIBLE_DEVICES=0 uv run --project . wandb agent <entity>/<project>/<sweep id>
+```
+
+A study is one sweep: rerun cells that failed with `study.py run`, or start a new sweep with `--cells`. Agents share one queue, so small runs (the toy studies) fit several to a GPU: start the agent command two or three times with the same `CUDA_VISIBLE_DEVICES`. Each agent brings its own data loader workers. Push-T runs already fill a GPU.
+
+A single run by hand, without W&B: `uv run scripts/study.py run sobal_dot cell=msl_dot_clean seed=0`. Hyperparameter tuning is a native W&B sweep whose command runs `study.py run ... --trial` for one cell, scored on a validation metric such as `measure/val/rollout_probe.r` (change `cell` in the file to tune another cell): `wandb sweep -e <entity> -p <project> configs/sweep/sobal_lr.yaml`. Trials are named `<cell>_<W&B run id>`.
+
 ## Layout
 
 ```
 insight/     data and frames, losses, planning adapter, representation metrics
-scripts/     Hydra entry points: train, eval, measure
-configs/     one config root for every script
+scripts/     Hydra entry points: train, eval, measure, and study.py for study files
+configs/     one config root for every script, studies in study/ and W&B tuning sweeps in sweep/
 tests/       regression tests for silent failures
 ```
 

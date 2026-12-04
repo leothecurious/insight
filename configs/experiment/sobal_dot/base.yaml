@@ -15,3 +15,5 @@ checkpoint:
   epochs: [1]
   steps: [62500]
 pairs: null
+# The measure configs of each split, run by scripts/study.py.
+measure: {test: sobal_dot/measure, val: sobal_dot/measure_val}
