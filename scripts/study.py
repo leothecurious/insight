@@ -152,21 +152,21 @@ def sweep(study_name, study, cells, seeds, extra):
     wandb_overrides = [o for o in extra if o.lstrip("+").startswith("wandb.")]
     with initialize_config_dir(str(ROOT / "configs"), version_base=None):
         target = compose("train", wandb_overrides).wandb.config
+    # The agent's own interpreter runs the study, and a group given on the command line wins.
+    given = any(o.lstrip("+").startswith("wandb.config.group=") for o in wandb_overrides)
+    group = [] if given else [f"+wandb.config.group={study_name}"]
     config = {
         "name": study_name,
         "method": "grid",
         "parameters": {"run": {"values": runs}},
         "command": [
             "${env}",
-            "uv",
-            "run",
-            "--project",
-            ".",
+            "${interpreter}",
             "scripts/study.py",
             "run",
             study_name,
             "${args_no_hyphens}",
-            f"+wandb.config.group={study_name}",
+            *group,
             *extra,
         ],
     }
