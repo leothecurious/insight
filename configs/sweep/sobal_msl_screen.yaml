@@ -1,8 +1,7 @@
 # Random search over one study cell's optimisation and regulariser settings, scored on the validation
 # file (lower r is better), as Sobal et al. tune each method per noise condition: random draws spanning
 # orders of magnitude, the best one rerun for more seeds. Trials share the cell's seed and differ only in
-# the sampled parameters. To tune another cell, change `cell`; the metric is the W&B summary key
-# measure/<split>/<path of the value in the measure results>.
+# the sampled parameters. To tune another cell, change `cell`.
 #
 #   wandb sweep -e leothecurious-none -p insight configs/sweep/sobal_msl_screen.yaml
 #   CUDA_VISIBLE_DEVICES=<i> uv run --project . wandb agent --count <n> <entity>/<project>/<sweep id>
@@ -22,10 +21,7 @@ parameters:
   schedule: {values: [warmup_cosine, constant]}
 command:
   - ${env}
-  - uv
-  - run
-  - --project
-  - .
+  - ${interpreter}
   - scripts/study.py
   - run
   - sobal_dot

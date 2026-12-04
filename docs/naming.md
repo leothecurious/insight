@@ -38,6 +38,6 @@ To plot one curve per arm, filter to the experiment's group and group the line p
 
 A Flywheel Result links its Experiment's group page. Tags label runs across experiments (`reproduction`), and a W&B Report collects several experiments on one page. `job_type` keeps W&B's meaning, the run's role (`train`).
 
-Study runs write their measure results to the run summary as `measure/<split>/<metric path>`, e.g. `measure/val/rollout_probe.r`, so a sweep can score a validation metric.
+Study runs write their measure results to the run summary as `measure/<split>/<metric path>`, e.g. `measure/val/rollout_probe.r` (`rollout_probe.average.r` in 3-dots experiments), so a sweep can score a validation metric.
 
 Runs kept on W&B back a result; debug and smoke runs are deleted.
