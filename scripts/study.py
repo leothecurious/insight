@@ -99,7 +99,8 @@ def run(study, name, seed, trial, extra):
         try:
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            raise SystemExit(f"skipped {tag}: another process holds {lock}")
+            print(f"skipped {tag}: another process holds {lock}")
+            return
         finish(tag, run_dir, weights, train, measure)
 
 
