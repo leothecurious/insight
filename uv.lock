@@ -746,6 +746,7 @@ name = "insight"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "einops" },
     { name = "scikit-learn" },
     { name = "stable-envs", extra = ["navigation", "pusht"] },
     { name = "stable-pretraining" },
@@ -762,6 +763,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "einops", specifier = ">=0.8.2" },
     { name = "scikit-learn", specifier = ">=1.7" },
     { name = "stable-envs", extras = ["pusht", "navigation"], git = "https://github.com/galilai-group/stable-envs?rev=e2715139fd5e581f57f20cd0d2393b539351d37d" },
     { name = "stable-pretraining", specifier = "==0.1.8" },

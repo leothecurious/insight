@@ -8,7 +8,7 @@ the scale rule follow their code, including the ReLU on every head output.
 
 import torch
 import torch.nn.functional as F
-from einops import rearrange
+from einops import rearrange, repeat
 from stable_worldmodel.wm.lewm import LeWM
 from torch import nn
 from torch.distributions import Normal
@@ -61,7 +61,7 @@ class RSSMLeWM(LeWM):
         assert info["pixels"].size(2) == 1, "the rollout reads one context frame"
         B, S, T = action_sequence.shape[:3]
         first = self.encode({"pixels": info["pixels"][:, 0]})["emb"][:, 0]
-        h = first[:, None].expand(B, S, -1).flatten(0, 1)
+        h = repeat(first, "b d -> (b s) d", s=S)
         act_emb = self.action_encoder(rearrange(action_sequence, "b s t a -> (b s) t a"))
         z = self.prior(h).sample()
         beliefs = [h]

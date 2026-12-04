@@ -22,6 +22,7 @@ are freshly rendered; ours are drawn from dataset rows, which the encoder may ha
 import numpy as np
 import torch
 import torch.nn.functional as F
+from einops import rearrange
 from stable_pretraining.data import dataset_stats
 from torchvision.transforms.v2.functional import normalize
 
@@ -90,7 +91,9 @@ def encode(model, frames, batch_size=128):
     device = next(model.parameters()).device
     out = {rep: [] for rep in REPS}
     for i in range(0, len(frames), batch_size):
-        pixels = frames[i : i + batch_size].to(device).permute(0, 3, 1, 2).float().div(255)
+        pixels = (
+            rearrange(frames[i : i + batch_size].to(device), "n h w c -> n c h w").float().div(255)
+        )
         pixels = normalize(pixels, **dataset_stats.ImageNet)
         cls = model.encoder(pixels, interpolate_pos_encoding=True).last_hidden_state[:, 0]
         out["backbone"].append(cls.float().cpu())

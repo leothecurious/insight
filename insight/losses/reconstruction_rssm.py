@@ -16,6 +16,7 @@ floored at ``free_nats``. The latent terms are logged on validation only.
 """
 
 import torch
+from einops import rearrange
 from torch.distributions import kl_divergence
 
 from insight.losses.common import log_step
@@ -59,7 +60,7 @@ def reconstruction_rssm(
     output["kl_loss"] = kls.detach().mean()
     if stage == "validate":
         output["pred_loss"] = (beliefs[:, 1:] - emb[:, 1:]).pow(2).mean()
-        output["sigreg_loss"] = self.sigreg(emb.transpose(0, 1))
+        output["sigreg_loss"] = self.sigreg(rearrange(emb, "b t d -> t b d"))
     latent = torch.cat([torch.stack(states, 1), beliefs], -1)
     pred_pixels = self.decoder(latent.flatten(0, 1)).float()
     output["pixel_loss"] = (pred_pixels - batch["pixels"].flatten(0, 1).float()).pow(2).mean()
