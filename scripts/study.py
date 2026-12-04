@@ -11,7 +11,7 @@ holds the final weights, which are left for you to inspect. A run that another i
 measuring is skipped. Trailing Hydra overrides go to train.py (``++trainer.max_steps=30`` for a smoke run);
 ``paths.*`` overrides go to measure.py too, which reads everything else from the run's saved config. Runs
 are named ``<cell>_<seed>``; with ``--trial`` the run is a tuning trial named ``<cell>_<W&B run id>`` that
-measures only the ``val`` split. The scripts start with the interpreter that runs this one.
+measures only the ``val`` split.
 
 Measure results land in the W&B summary as ``measure/<split>/<metric>`` (``measure/val/rollout_probe.r``).
 
@@ -42,7 +42,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def plan(study, name, seed, trial, extra):
-    """The run's name and directory, the weights' file name, and the train and measure arguments."""
+    """Return the run's name and directory, the weights' file name, and the train and measure arguments."""
     cell = study.cells[name]
     if trial and "WANDB_RUN_ID" not in os.environ:
         raise SystemExit("--trial names the run by WANDB_RUN_ID: run it under a W&B sweep agent")
@@ -65,7 +65,7 @@ def plan(study, name, seed, trial, extra):
             " to its base config"
         )
     if trial:
-        # The test split stays held out for the runs a tuning selects.
+        # The test split stays held out from tuning.
         measures = {split: config for split, config in measures.items() if split == "val"}
         if not measures:
             raise SystemExit(
