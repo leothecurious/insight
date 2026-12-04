@@ -7,7 +7,9 @@
 on each split the experiment's ``measure`` config names. A finished training (``train.ok``) is skipped and
 so is each measured split, so repeating a command finishes what is missing. A directory without
 ``train.ok`` is an interrupted run: it is moved to ``<runs>/interrupted/`` and the run restarts, unless it
-holds the final weights, which are left for you to inspect. A run that another invocation is training or
+holds the final weights (a failure between training and ``train.ok``), which are left for you to inspect and
+which the next launch refuses until you add ``train.ok`` by hand. Full-state checkpoints are deleted after
+training, so a study run cannot be resumed with ``resume=true``. A run that another invocation is training or
 measuring is skipped. Trailing Hydra overrides go to train.py (``++trainer.max_steps=30`` for a smoke run);
 ``paths.*`` overrides go to measure.py too, which reads everything else from the run's saved config. Runs
 are named ``<cell>_<seed>``; with ``--trial`` the run is a tuning trial named ``<cell>_<W&B run id>`` that

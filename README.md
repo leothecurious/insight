@@ -65,8 +65,6 @@ A study is one sweep: rerun cells that failed with `study.py run`, or start a ne
 
 A single run by hand, without W&B: `uv run scripts/study.py run sobal_dot cell=msl_dot_clean seed=0`. Hyperparameter tuning is a native W&B sweep whose command runs `study.py run ... --trial` for one cell, scored on a validation metric such as `measure/val/rollout_probe.r` (change `cell` in the file to tune another cell): `wandb sweep -e <entity> -p <project> configs/sweep/sobal_lr.yaml`. Trials are named `<cell>_<W&B run id>`.
 
-Follow a sweep's runs live in the terminal with W&B's TUI: `uv run --project . wandb leet wandb` on the training host, or `wandb leet https://<W&B host>/<entity>/<project>` from anywhere.
-
 ## Layout
 
 ```
