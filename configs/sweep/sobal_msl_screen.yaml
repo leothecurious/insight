@@ -22,7 +22,6 @@ parameters:
   schedule: {values: [warmup_cosine, constant]}
 command:
   - ${env}
-  - WANDB_RUN_GROUP=sobal_msl_screen
   - uv
   - run
   - --project
@@ -32,3 +31,4 @@ command:
   - sobal_dot
   - --trial
   - ${args_no_hyphens}
+  - +wandb.config.group=sobal_msl_screen

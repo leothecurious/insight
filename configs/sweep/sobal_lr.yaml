@@ -19,7 +19,6 @@ parameters:
   optimizer.lr: {values: [1e-4, 3e-4, 1e-3, 3e-3]}
 command:
   - ${env}
-  - WANDB_RUN_GROUP=sobal_lr
   - uv
   - run
   - --project
@@ -29,3 +28,4 @@ command:
   - sobal_dot
   - --trial
   - ${args_no_hyphens}
+  - +wandb.config.group=sobal_lr

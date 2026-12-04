@@ -30,7 +30,7 @@ W&B never reuses a deleted run id, so a run that is retrained after its W&B run 
 | Level | Holds | Example |
 | --- | --- | --- |
 | project `insight` | every run, so any two can be compared | |
-| group | one Flywheel Experiment, named by its slug (`+wandb.config.group=<slug>`) | `insight-pusht-lewm-training` |
+| group | one Flywheel Experiment, named by its slug, or a study or tuning sweep, named by its file (`+wandb.config.group=<name>`) | `insight-pusht-lewm-training`, `sobal_dot` |
 | `config.series` | one arm of that Experiment: the run name without `_<seed>`, set by `train.yaml` | `lewm_pusht` |
 | run | one seed | `lewm_pusht_1` |
 
