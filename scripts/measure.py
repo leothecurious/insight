@@ -14,6 +14,7 @@ from pathlib import Path
 import hydra
 import stable_worldmodel as swm
 import torch
+from joblib import parallel_config
 from omegaconf import OmegaConf
 
 from insight.data.build import build
@@ -109,14 +110,15 @@ def run(cfg):
     files = OmegaConf.select(cfg, "data.measure.files") or train.data.measure.get("files")
     train_set, val_set = build(train.data, train.seed, files)
     lat = get_latents(cfg, train, model, latents_path, train_set, val_set)
-    metrics = suite.run(lat, OmegaConf.to_container(cfg.metrics, resolve=True))
-    if cfg.get("pred_copy"):
-        metrics["pred_copy"] = predictor.measure(model, lat, **cfg.pred_copy)
-    dataset = data.side(train_set)[0]
-    if cfg.get("pairs"):
-        metrics["pairs"] = measure_pairs(cfg, train, model, dataset)
-    if cfg.get("colour"):
-        metrics["colour_probe"] = measure_colour(cfg, train, model, dataset)
+    with parallel_config(n_jobs=cfg.probe_jobs):
+        metrics = suite.run(lat, OmegaConf.to_container(cfg.metrics, resolve=True))
+        if cfg.get("pred_copy"):
+            metrics["pred_copy"] = predictor.measure(model, lat, **cfg.pred_copy)
+        dataset = data.side(train_set)[0]
+        if cfg.get("pairs"):
+            metrics["pairs"] = measure_pairs(cfg, train, model, dataset)
+        if cfg.get("colour"):
+            metrics["colour_probe"] = measure_colour(cfg, train, model, dataset)
     seconds = time.perf_counter() - start
 
     print(json.dumps(metrics, indent=1))

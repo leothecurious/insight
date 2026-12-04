@@ -12,6 +12,7 @@ Sources:
 import numpy as np
 import torch
 from sklearn.metrics import r2_score
+from sklearn.utils.parallel import Parallel, delayed
 
 from insight.metrics import probes
 
@@ -66,19 +67,28 @@ def state_probe(
     n, t, side = _frames(lat, max(windows) - 1)
     tr, te = _split(side, max_train, max_test, seed)
     state = _state_features(lat, n, t)
-    out = {}
-    for j in _selected(lat, groups):
-        angle = lat.target_angle[j]
-        y = lat.target.numpy()[n, t, j]
-        control = probes.control_mae(state[tr], y[tr], state[te], y[te], angle, seed)
-        res = {"control_mae": control, "n_train": len(tr), "n_test": len(te)}
-        for w in windows:
-            X_tr, X_te = (probes.windowed(z, n[rows], t[rows], w) for rows in (tr, te))
-            for kind in kinds:
-                res[f"{kind}_w{w}"] = probes.probe_errors(
-                    kind, X_tr, y[tr], X_te, y[te], angle, control, seed
-                )
-        out[lat.target_names[j]] = res
+    targets = list(_selected(lat, groups))
+    ys = [lat.target.numpy()[n, t, j] for j in targets]
+    angles = [lat.target_angle[j] for j in targets]
+    inputs = {w: [probes.windowed(z, n[rows], t[rows], w) for rows in (tr, te)] for w in windows}
+    # Every fit is independent; the caller's joblib config sets how many run at once.
+    controls = Parallel()(
+        delayed(probes.control_mae)(state[tr], y[tr], state[te], y[te], angle, seed)
+        for y, angle in zip(ys, angles, strict=True)
+    )
+    fits = [(i, w, kind) for i in range(len(targets)) for w in windows for kind in kinds]
+    scores = Parallel()(
+        delayed(probes.probe_errors)(
+            kind, inputs[w][0], ys[i][tr], inputs[w][1], ys[i][te], angles[i], controls[i], seed
+        )
+        for i, w, kind in fits
+    )
+    out = {
+        lat.target_names[j]: {"control_mae": c, "n_train": len(tr), "n_test": len(te)}
+        for j, c in zip(targets, controls, strict=True)
+    }
+    for (i, w, kind), score in zip(fits, scores, strict=True):
+        out[lat.target_names[targets[i]]][f"{kind}_w{w}"] = score
     return out
 
 

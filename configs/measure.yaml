@@ -17,6 +17,8 @@ paths:
   runs: null # holds checkpoints/
 
 seed: 0
+# Probe fits run in this many processes, each with its share of the CPU's BLAS threads (joblib loky).
+probe_jobs: 8
 device: cuda
 embedding: projector # projector | backbone_cls
 

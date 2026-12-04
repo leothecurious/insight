@@ -23,6 +23,7 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 from einops import rearrange
+from sklearn.utils.parallel import Parallel, delayed
 from stable_pretraining.data import dataset_stats
 from torchvision.transforms.v2.functional import normalize
 
@@ -135,18 +136,22 @@ def colour_probe(z, colours, kinds, train_fraction, seed):
     z = z.numpy()
     order = np.random.default_rng(seed).permutation(len(z))
     tr, te = np.split(order, [round(train_fraction * len(z))])
-    controls = [
-        probes.control_mae(colours[tr], colours[tr, c], colours[te], colours[te, c], False, seed)
+    controls = Parallel()(
+        delayed(probes.control_mae)(
+            colours[tr], colours[tr, c], colours[te], colours[te, c], False, seed
+        )
         for c in range(3)
-    ]
+    )
+    fits = [(kind, c) for kind in kinds for c in range(3)]
+    scores = Parallel()(
+        delayed(probes.probe_errors)(
+            kind, z[tr], colours[tr, c], z[te], colours[te, c], False, controls[c], seed
+        )
+        for kind, c in fits
+    )
     out = {}
     for kind in kinds:
-        res = [
-            probes.probe_errors(
-                kind, z[tr], colours[tr, c], z[te], colours[te, c], False, controls[c], seed
-            )
-            for c in range(3)
-        ]
+        res = [r for (k, _), r in zip(fits, scores, strict=True) if k == kind]
         out[kind] = {k: float(np.mean([r[k] for r in res])) for k in ("mae", "eps", "r2")}
     return out
 
