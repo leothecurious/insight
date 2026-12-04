@@ -134,11 +134,13 @@ def run(cfg):
         # wandb.init uploads its whole summary at exit, so two measures in a row could
         # drop the first one's keys.
         wb = train.wandb.config
-        run = wandb.Api().run(f"{wb.entity}/{wb.project}/{wb.id}")
+        api_run = wandb.Api().run(f"{wb.entity}/{wb.project}/{wb.id}")
         if cfg.summary:
-            run.summary.update({f"{cfg.summary}/{name}": value for name, value in metrics.items()})
+            api_run.summary.update(
+                {f"{cfg.summary}/{name}": value for name, value in metrics.items()}
+            )
         else:
-            run.summary.update({f"measure/{stem}": metrics})
+            api_run.summary.update({f"measure/{stem}": metrics})
 
     # Written last, so a record in the file means the W&B summary is done too.
     with (run_dir / cfg.results).open("a") as f:
