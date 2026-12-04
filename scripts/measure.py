@@ -130,13 +130,15 @@ def run(cfg):
     if cfg.wandb and train.wandb.enabled:
         import wandb
 
-        with wandb.init(**OmegaConf.to_container(train.wandb.config, resolve=True)) as wb:
-            if cfg.summary:
-                wb.summary.update(
-                    {f"{cfg.summary}/{name}": value for name, value in metrics.items()}
-                )
-            else:
-                wb.summary[f"measure/{stem}"] = metrics
+        # The public API writes the summary on the server before returning. A resumed
+        # wandb.init uploads its whole summary at exit, so two measures in a row could
+        # drop the first one's keys.
+        wb = train.wandb.config
+        run = wandb.Api().run(f"{wb.entity}/{wb.project}/{wb.id}")
+        if cfg.summary:
+            run.summary.update({f"{cfg.summary}/{name}": value for name, value in metrics.items()})
+        else:
+            run.summary.update({f"measure/{stem}": metrics})
 
     # Written last, so a record in the file means the W&B summary is done too.
     with (run_dir / cfg.results).open("a") as f:
