@@ -19,7 +19,7 @@ Measure results land in the W&B summary as ``measure/<split>/<metric>`` (``measu
 
 ``sweep`` creates a W&B grid sweep over the study's runs (cells x their seeds) and prints the agent
 command, to run from the checkout; the agents schedule ``run`` and log it. Under an agent (``WANDB_SWEEP_ID``
-set) training logs to W&B, in the group named after the study.
+set) training logs to W&B, in the group named after the study unless ``wandb.config.group`` is given.
 """
 
 import argparse
