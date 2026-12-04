@@ -3,24 +3,29 @@
     uv run scripts/study.py run <study> cell=<cell> seed=<n> [overrides...]  # or run=<cell>_<seed>
     uv run scripts/study.py sweep <study> [--cells 'msl_*,mse_*'] [--seeds 0,1] [overrides...]
 
-``run`` trains one run (resuming a partial one), records the final weights' sha256 and the code revision,
-then measures the weights on each split the experiment's ``measure`` config names; finished steps are
-skipped, so repeating a command resumes it and a finished run is a no-op. Trailing Hydra overrides go to
-train.py (``++trainer.max_steps=30`` for a smoke run); ``paths.*`` overrides go to measure.py too, which
-reads everything else from the run's saved config. Runs are named ``<cell>_<seed>``; with ``--trial`` the
-run is a tuning trial named ``<cell>_<W&B run id>``. The scripts start with the interpreter that runs this
-one.
+``run`` trains one run, records the final weights' sha256 and the code revision, then measures the weights
+on each split the experiment's ``measure`` config names. A finished training (``train.ok``) is skipped and
+so is each measured split, so repeating a command finishes what is missing. A directory without
+``train.ok`` is an interrupted run: it is moved to ``<runs>/interrupted/`` and the run restarts, unless it
+holds the final weights, which are left for you to inspect. A run that another invocation is training or
+measuring is skipped. Trailing Hydra overrides go to train.py (``++trainer.max_steps=30`` for a smoke run);
+``paths.*`` overrides go to measure.py too, which reads everything else from the run's saved config. Runs
+are named ``<cell>_<seed>``; with ``--trial`` the run is a tuning trial named ``<cell>_<W&B run id>`` that
+measures only the ``val`` split. The scripts start with the interpreter that runs this one.
 
 Measure results land in the W&B summary as ``measure/<split>/<metric>`` (``measure/val/rollout_probe.r``).
 
 ``sweep`` creates a W&B grid sweep over the study's runs (cells x their seeds) and prints the agent
-command; the agents only schedule ``run`` and log it. Under an agent (``WANDB_SWEEP_ID`` set) training logs to W&B.
+command, to run from the checkout; the agents schedule ``run`` and log it. Under an agent (``WANDB_SWEEP_ID``
+set) training logs to W&B, in the group named after the study.
 """
 
 import argparse
+import fcntl
 import fnmatch
 import hashlib
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -48,10 +53,9 @@ def plan(study, name, seed, trial, extra):
         f"+experiment={cell.experiment}",
         *cell.overrides,
         *cell.recipe,
+        *(["wandb.enabled=true"] if "WANDB_SWEEP_ID" in os.environ else []),
         *extra,
     ]
-    if "WANDB_SWEEP_ID" in os.environ:
-        train.append("wandb.enabled=true")
     with initialize_config_dir(str(ROOT / "configs"), version_base=None):
         cfg = compose("train", train)
     measures = OmegaConf.select(cfg, "measure")
@@ -60,6 +64,13 @@ def plan(study, name, seed, trial, extra):
             f"experiment {cell.experiment} names no measure configs: add `measure: {{<split>: <config>}}`"
             " to its base config"
         )
+    if trial:
+        # The test split stays held out for the runs a tuning selects.
+        measures = {split: config for split, config in measures.items() if split == "val"}
+        if not measures:
+            raise SystemExit(
+                f"experiment {cell.experiment} names no val measure config for --trial"
+            )
     run_dir = Path(swm.data.utils.get_cache_dir(cfg.paths.runs, "checkpoints"), run).resolve()
     epochs = cfg.trainer.max_epochs
     weights = filename(name, epochs, epochs)
@@ -82,37 +93,48 @@ def call(script, args):
 
 def run(study, name, seed, trial, extra):
     tag, run_dir, weights, train, measure = plan(study, name, seed, trial, extra)
-    if not (run_dir / "train.ok").exists():
-        resume = []
+    lock = run_dir.with_name(f"{tag}.lock")
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    with lock.open("w") as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise SystemExit(f"skipped {tag}: another process holds {lock}")
+        finish(tag, run_dir, weights, train, measure)
+
+
+def finish(tag, run_dir, weights, train, measure):
+    finished = (run_dir / "train.ok").exists()
+    has_weights = (run_dir / weights).exists()
+    if finished and not has_weights:
+        raise SystemExit(f"skipped {tag}: {run_dir} has train.ok but not {weights}")
+    if has_weights and not finished:
+        raise SystemExit(
+            f"skipped {tag}: {run_dir} has {weights} but no train.ok; inspect it, then add train.ok"
+            " or move the directory away"
+        )
+    if not finished:
         if run_dir.exists():
-            if any(run_dir.glob("spt/runs/*/*/*/checkpoints/last.ckpt")):
-                resume = ["resume=true"]
-            else:
-                # train.py refuses an existing directory it cannot resume from.
-                aside = run_dir.parents[1] / "interrupted" / f"{tag}-{int(time.time())}"
-                aside.parent.mkdir(parents=True, exist_ok=True)
-                run_dir.rename(aside)
+            # train.py refuses an existing directory.
+            aside = run_dir.parents[1] / "interrupted" / f"{tag}-{int(time.time())}"
+            aside.parent.mkdir(parents=True, exist_ok=True)
+            run_dir.rename(aside)
         # Read before training: a failure after it would leave a finished run without train.ok.
         revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True)
-        call("train.py", [*train, *resume])
+        call("train.py", train)
         digest = hashlib.sha256((run_dir / weights).read_bytes()).hexdigest()
         (run_dir / "weights.sha256").write_text(f"{digest}  {run_dir / weights}\n")
         (run_dir / "revision").write_text(revision)
         (run_dir / "train.ok").touch()
-        # The full-state checkpoints only serve resuming.
+        # The full-state checkpoints only serve resuming a training by hand.
         for checkpoints in run_dir.glob("spt/runs/*/*/*/checkpoints"):
-            for f in checkpoints.iterdir():
-                f.unlink()
-            checkpoints.rmdir()
+            shutil.rmtree(checkpoints)
     for split, args in measure.items():
-        result = run_dir / f"measure_{split}.jsonl"
-        if result.exists():
+        result = f"measure_{split}.jsonl"
+        if (run_dir / result).exists():
             continue
-        # measure.py appends to measure_results.jsonl.
-        (run_dir / "measure_results.jsonl").unlink(missing_ok=True)
-        call("measure.py", args)
-        (run_dir / "measure_results.jsonl").rename(result)
-        for latents in run_dir.glob("*_latents.pt"):
+        call("measure.py", [*args, f"results={result}"])
+        for latents in run_dir.glob(f"{Path(weights).stem}*_latents.pt"):
             latents.unlink()
 
 
@@ -125,29 +147,31 @@ def sweep(study_name, study, cells, seeds, extra):
         for seed in cell.get("seeds", study.seeds)
         if not seeds or seed in seeds
     ]
-    target = OmegaConf.load(ROOT / "configs" / "train.yaml").wandb.config
+    # Only wandb settings decide where the sweep lives, so other overrides need no experiment to compose.
+    wandb_overrides = [o for o in extra if o.lstrip("+").startswith("wandb.")]
+    with initialize_config_dir(str(ROOT / "configs"), version_base=None):
+        target = compose("train", wandb_overrides).wandb.config
     config = {
         "name": study_name,
         "method": "grid",
         "parameters": {"run": {"values": runs}},
         "command": [
             "${env}",
-            f"WANDB_RUN_GROUP={study_name}",
             "uv",
             "run",
             "--project",
-            str(ROOT),
-            str(ROOT / "scripts" / "study.py"),
+            ".",
+            "scripts/study.py",
             "run",
             study_name,
             "${args_no_hyphens}",
+            f"+wandb.config.group={study_name}",
             *extra,
         ],
     }
     sweep_id = wandb.sweep(config, entity=target.entity, project=target.project)
     print(
-        f"CUDA_VISIBLE_DEVICES=<i> uv run --project {ROOT} wandb agent "
-        f"{target.entity}/{target.project}/{sweep_id}"
+        f"CUDA_VISIBLE_DEVICES=<i> uv run --project . wandb agent {target.entity}/{target.project}/{sweep_id}"
     )
 
 
@@ -173,6 +197,10 @@ def main():
     extra = [o for o in overrides if not o.startswith(keys)]
     if "run" in ids:
         ids["cell"], ids["seed"] = ids["run"].rsplit("_", 1)
+    if ids.get("cell") not in study.cells:
+        raise SystemExit(
+            f"give cell=<cell> or run=<cell>_<seed>, a cell of {args.study}: {ids.get('cell')}"
+        )
     run(study, ids["cell"], int(ids.get("seed", 0)), args.trial, extra)
 
 
