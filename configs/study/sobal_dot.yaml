@@ -6,9 +6,9 @@
 #
 # A cell is one model under one condition and trains as run <cell>_<seed>. Its training overrides are
 # `overrides` (the condition) followed by `recipe` (hyperparameters chosen once on validation and frozen).
-# Existing cells are never edited: a changed arm is a new study file. To add an arm, append cells under
-# `cells`, writing each recipe out in full so no cell depends on another. Overrides shared by several
-# cells are one `conditions` entry. `seeds` is the study's default; a cell may set its own.
+# To add an arm, append cells under `cells`, writing each recipe out in full so no cell depends on another.
+# Overrides shared by several cells are one `conditions` entry. `seeds` is the study's default; a cell may
+# set its own.
 
 seeds: [0]
 
@@ -48,6 +48,11 @@ cells:
     experiment: sobal_dot/rssm_repaired
     overrides: ${conditions.fixed15}
     recipe: [loss.forward.free_nats=6.0]
+  # rssm_dot_fixed15 with the forward KL of Sobal et al.'s code.
+  rssm_dot_fixed15_fwdkl:
+    experiment: sobal_dot/rssm_repaired
+    overrides: ${conditions.fixed15}
+    recipe: [loss.forward.free_nats=6.0, loss.forward.kl_direction=prior_posterior]
   obs_dot_fixed15:
     experiment: sobal_dot/lewm_observed
     overrides: ${conditions.fixed15}
@@ -143,6 +148,7 @@ cells:
     recipe: []
     seeds: [0, 1, 2]
 
+  # These experiments carry their own noise condition and tuned recipe.
   sobalrssm_dot_clean:
     experiment: sobal_dot/reconstruction_rssm_clean
     overrides: ${conditions.clean}
