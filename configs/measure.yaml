@@ -10,6 +10,7 @@ weights: ???
 latents_path: null # reuse saved latents instead of encoding
 wandb: true # write the results to the run's W&B summary when the run used W&B
 summary: null # summary key prefix of each metric, such as measure/val; null writes measure/<weights stem>
+results: measure_results.jsonl # file in the run's folder that the record is appended to
 
 paths:
   data: null # holds datasets/
