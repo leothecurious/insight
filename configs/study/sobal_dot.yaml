@@ -116,6 +116,11 @@ cells:
     experiment: sobal_threedots/rssm_repaired
     overrides: ${conditions.clean}
     recipe: [loss.forward.free_nats=6.0]
+  # mse_threedots on Sobal et al.'s network.
+  mse_threedots_sobalnet:
+    experiment: sobal_threedots/reconstruction_sobalnet
+    overrides: ${conditions.clean}
+    recipe: []
 
   nat_dot_clean:
     experiment: sobal_dot/lewm_clean
