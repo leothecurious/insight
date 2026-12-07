@@ -121,6 +121,11 @@ cells:
     experiment: sobal_threedots/reconstruction_sobalnet
     overrides: ${conditions.clean}
     recipe: []
+  # mse_threedots with the own-frame decoding term.
+  mse_threedots_ownframe:
+    experiment: sobal_threedots/reconstruction_ownframe
+    overrides: ${conditions.clean}
+    recipe: []
 
   nat_dot_clean:
     experiment: sobal_dot/lewm_clean
