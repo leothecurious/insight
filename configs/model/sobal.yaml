@@ -1,0 +1,16 @@
+# Sobal et al.'s network (arXiv 2211.10831 appendix A.7, vladisai/JEPA_SSL_NeurIPS_2022 at 03eb1730):
+# their conv encoder, a GRU predictor over raw actions and no projector. No `defaults: lewm`, since its ViT
+# and transformer keys would merge into these nodes.
+_target_: insight.models.sobal.SobalWM
+encoder:
+  _target_: insight.models.sobal.MeNet5
+  in_channels: 3
+  width: 2  # conv widths 32, 64, 64 (their backbone_width_factor)
+  embed_dim: ${embed_dim}
+predictor:
+  _target_: insight.models.sobal.GRUPredictor
+  action_dim: ${..action_encoder.input_dim}
+  embed_dim: ${embed_dim}
+action_encoder:
+  _target_: torch.nn.Identity
+  input_dim: ???  # set by train.py from the data; the GRU reads raw actions

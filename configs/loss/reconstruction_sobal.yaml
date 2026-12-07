@@ -1,0 +1,14 @@
+# reconstruction with the decoder of Sobal et al.'s network
+forward:
+  _target_: insight.losses.reconstruction.reconstruction
+  _partial_: true
+regularizers:
+  sigreg:
+    _target_: stable_worldmodel.wm.loss.SIGReg
+modules:
+  decoder:
+    _target_: insight.models.sobal.MeNet5Decoder
+    embed_dim: ${embed_dim}
+    out_channels: 3
+    width: 2 # the encoder's width
+    img_size: ${img_size}

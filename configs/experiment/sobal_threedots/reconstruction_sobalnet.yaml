@@ -1,0 +1,14 @@
+# @package _global_
+# Compared with sobal_threedots/reconstruction: Sobal et al.'s encoder, GRU predictor and decoder in place of
+# LeWM's, with the same objective and training.
+defaults:
+  - sobal_threedots/base
+  - override /model: sobal
+  - override /loss: reconstruction_sobal
+
+wm:
+  num_preds: 16
+checkpoint:
+  steps: [3906] # half of the 7,812 steps: one 17-frame window per sequence
+
+embed_dim: 512 # their embedding size (appendix A.7)
