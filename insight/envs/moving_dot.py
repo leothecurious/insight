@@ -59,6 +59,7 @@ class MovingDot(snv.Env):
 
     def render_float(self, state, size=None):
         """``render`` of a full State before the rounding to uint8: float frames in [0, 255]."""
+        self._validate_render_state(state)
         return self._bumps(self._pack_render_state(state), size)
 
     @torch.no_grad()
