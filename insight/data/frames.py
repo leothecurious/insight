@@ -1,9 +1,10 @@
 """Draw frames from stored state rows with stable-envs.
 
 Following stable-envs' ``examples/lewm/state_render.py``, fill State fields from dataset rows and
-call ``env.render(state)`` as a stable-pretraining GPU transform. Each leaf of the frame spec maps a
-range of a dataset column to one State field. During training, stable-pretraining calls this transform
-after batch transfer; the overlays of ``spec["nuisance"]`` are drawn on the rendered frames.
+call ``env.render(state)``, or ``env.render_float(state)`` for a float spec, as a stable-pretraining
+GPU transform. Each leaf of the frame spec maps a range of a dataset column to one State field. During
+training, stable-pretraining calls this transform after batch transfer; the overlays of
+``spec["nuisance"]`` are drawn on the rendered frames.
 """
 
 import hydra

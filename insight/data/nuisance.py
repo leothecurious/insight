@@ -1,4 +1,4 @@
-"""Nuisance overlays: seeded axes of a dataset, drawn on the uint8 frames right after ``env.render``.
+"""Nuisance overlays: seeded axes of a dataset, drawn on each rendered frame, uint8 or float.
 
 ``CornerSquare`` ports the corner tag of Enigma-Incorporated/The-Obsessed-Encoder@37819425
 (``pixel_tag.py``). ``UniformNoise`` implements the uniform pixel noise described by Sobal et al. (2022,

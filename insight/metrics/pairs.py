@@ -87,7 +87,8 @@ def sample_frames(frames, ds, n, seed, device):
 def encode(model, frames, batch_size=128):
     """Backbone (CLS token) and projector output of ``(N, H, W, 3)`` uint8 frames, on CPU.
 
-    Frames are scaled and normalized as ``build`` does.
+    Frames are scaled to [0, 1] and normalized with the ImageNet statistics, as ``build`` does without
+    ``zscore_rows``.
     """
     device = next(model.parameters()).device
     out = {rep: [] for rep in REPS}
