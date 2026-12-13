@@ -1,0 +1,9 @@
+# The dot's position regressed from each frame by a linear head on its embedding (insight.losses.position).
+forward:
+  _target_: insight.losses.position.position
+  _partial_: true
+modules:
+  head:
+    _target_: torch.nn.Linear
+    in_features: ${embed_dim}
+    out_features: 2 # dot_x, dot_y

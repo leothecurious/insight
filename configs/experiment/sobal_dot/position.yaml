@@ -1,0 +1,8 @@
+# @package _global_
+# Compared with lewm_clean: the same encoder, data and steps, trained to regress the dot's position from one
+# frame instead of to predict the next embedding. Noise is added with +nuisance=noise_frame.
+defaults:
+  - /experiment/sobal_dot/base
+  - override /loss: position
+
+measure: {test: sobal_dot/measure_position, val: sobal_dot/measure_position_val}

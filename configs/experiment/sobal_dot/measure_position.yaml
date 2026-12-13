@@ -1,0 +1,9 @@
+# @package _global_
+# measure of the one-frame position reference, with rollout_probe's readout and r on each frame's own embedding.
+defaults:
+  - /experiment/sobal_dot/measure
+
+windows:
+  rollout: false
+metrics:
+  - {name: frame_probe}
