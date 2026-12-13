@@ -22,6 +22,8 @@ class Frames(nn.Module):
     Fields not named in ``spec["leaves"]`` keep their ``env.reset(seed=0)`` values, and the fields in
     ``spec["zero"]`` are cleared. ``spec`` is a plain container. The overlays of ``spec["nuisance"]``,
     applied in order, read the dataset's ``ids`` columns (``{"episode": name, "step": name}``) of the batch.
+    With ``spec["float"]`` the env's ``render_float`` draws, so frames are never rounded to uint8, and an
+    overlay may take ``pixels`` past 1.
     """
 
     def __init__(self, spec, ids):
@@ -55,7 +57,10 @@ class Frames(nn.Module):
 
     @torch.no_grad()
     def draw(self, batch):
-        """Return ``(B, T, H, W, 3)`` uint8 frames of the ``(B, T, D)`` columns of ``batch``."""
+        """Return the ``(B, T, H, W, 3)`` frames of the ``(B, T, D)`` columns of ``batch``.
+
+        They are uint8, or float in the same 0-255 units with ``spec["float"]``.
+        """
         column = self.leaves[0][1]
         b, t = batch[column].shape[:2]
         env = self._env_on(batch[column].device)
@@ -65,7 +70,8 @@ class Frames(nn.Module):
             field.copy_(batch[column][..., start:stop].reshape(field.shape).to(field.dtype))
         for leaf in self.spec.get("zero") or ():
             get_field(state, leaf).zero_()
-        frames = env.render(state, size=self.spec["size"])
+        render = env.render_float if self.spec.get("float") else env.render
+        frames = render(state, size=self.spec["size"])
         frames = rearrange(frames, "(b t) h w c -> b t h w c", b=b)
         for overlay in self.nuisance:
             frames = overlay(frames, batch[self.ids["episode"]], batch[self.ids["step"]])

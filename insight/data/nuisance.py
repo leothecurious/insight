@@ -69,7 +69,9 @@ class UniformNoise:
 
     Z is drawn per pixel and shared by the three channels. ``vary`` is ``episode`` (one pattern per
     episode, so it is predictable from the past) or ``frame`` (a new pattern on every dataset row).
-    Dividing by ``1 + alpha`` keeps the frame in uint8 range at the paper's signal-to-noise ratio.
+    Dividing by ``1 + alpha`` keeps a uint8 frame in range at the paper's signal-to-noise ratio. A float
+    frame has no range to keep and gets ``o + alpha * 255 * Z``, as in the authors' code
+    (vladisai/JEPA_SSL_NeurIPS_2022 at 03eb1730, ``data/single.py``).
     """
 
     def __init__(self, alpha, vary="frame", seed=0):
@@ -84,10 +86,9 @@ class UniformNoise:
         return (bits >> 8).float().div_(1 << 24).reshape(*episode.shape, height, width)
 
     def __call__(self, frames, episode, step=None):
-        """Blend ``(B, T, H, W, 3)`` uint8 ``frames`` and return them."""
+        """Return ``(B, T, H, W, 3)`` uint8 or float ``frames`` with the noise."""
         z = self.pattern(episode, step, *frames.shape[-3:-1])
-        return (
-            ((frames.float() + self.alpha * 255 * z[..., None]) / (1 + self.alpha))
-            .round()
-            .to(torch.uint8)
-        )
+        noisy = frames.float() + self.alpha * 255 * z[..., None]
+        if frames.is_floating_point():
+            return noisy
+        return (noisy / (1 + self.alpha)).round().to(torch.uint8)

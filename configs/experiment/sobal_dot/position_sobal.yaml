@@ -1,0 +1,11 @@
+# @package _global_
+# Compared with position: the preprocessing of Sobal et al.'s code (vladisai/JEPA_SSL_NeurIPS_2022 at 03eb1730,
+# data/single.py). Frames stay float, noise is added as o + alpha * peak * Z, and pixels are z-scored with the
+# mean and std of the condition.
+defaults:
+  - /experiment/sobal_dot/position
+
+data:
+  zscore_rows: 10000 # training rows the mean and std are fitted on; they replace the ImageNet statistics
+  frames:
+    float: true

@@ -42,6 +42,20 @@ def fit_scalers(cfg, dataset, mask):
     }
 
 
+def fit_pixel_stats(cfg, dataset, mask):
+    """One mean and std over the frames of ``zscore_rows`` seeded rows of the training episodes,
+    repeated for the three channels. Sobal et al.'s code z-scores its frames by such statistics of the noised
+    data (vladisai/JEPA_SSL_NeurIPS_2022 at 03eb1730, ``data/single.py``)."""
+    rows = np.flatnonzero(np.repeat(mask, dataset.lengths))
+    count = min(cfg["zscore_rows"], len(rows))
+    rows = np.sort(np.random.default_rng(0).choice(rows, count, replace=False))
+    columns = {leaf["column"] for leaf in cfg["frames"]["leaves"].values()} | {*cfg["ids"].values()}
+    batch = {c: torch.as_tensor(dataset.get_col_data(c)[rows])[:, None] for c in columns}
+    # Its own Frames, since one keeps the env of the device it first draws on.
+    std, mean = torch.std_mean(Frames(cfg["frames"], cfg["ids"])(batch)["pixels"])
+    return {"mean": [mean.item()] * 3, "std": [std.item()] * 3}
+
+
 def _split(cfg, seed):
     """Return ``(dataset, train, val, mask)``: the loaded dataset, the two sides and the mask of
     training episodes."""
@@ -81,9 +95,10 @@ def build(cfg, seed, files=None):
         for column, scaler in fit_scalers(cfg, dataset, mask).items()
     ]
     transform = transforms.Compose(*normalizers)
+    stats = fit_pixel_stats(cfg, dataset, mask) if "zscore_rows" in cfg else dataset_stats.ImageNet
     steps = [
         Frames(cfg["frames"], cfg["ids"]),
-        gpu_transforms.GPUNormalize(**dataset_stats.ImageNet, source="pixels", target="pixels"),
+        gpu_transforms.GPUNormalize(**stats, source="pixels", target="pixels"),
     ]
     gpu_transform = spt.data.GPUCompose(steps, compile=False)
     for ds in datasets:

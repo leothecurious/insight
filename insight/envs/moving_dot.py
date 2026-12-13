@@ -57,11 +57,22 @@ class MovingDot(snv.Env):
         rows.copy_((rows + move).clamp(MARGIN, 1 - MARGIN))
         return snv.StepResult({"state": self.get_state()}, batch_size=[self.num_envs])
 
+    def render_float(self, state, size=None):
+        """``render`` of a full State before the rounding to uint8: float frames in [0, 255]."""
+        return self._bumps(self._pack_render_state(state), size)
+
     @torch.no_grad()
     def _render(
         self, states=None, size=None, supersample=None, variation=None, style=None, out=None
     ):
-        """Frames ``(..., size, size, 3)`` uint8 of ``(..., 2)`` rows; the bump is analytic, so any ``size`` works."""
+        """Frames ``(..., size, size, 3)`` uint8 of ``(..., 2)`` rows."""
+        frames = self._bumps(states, size, variation, style).round().to(torch.uint8)
+        if out is not None:
+            return out.copy_(frames)
+        return frames
+
+    def _bumps(self, states, size=None, variation=None, style=None):
+        """The dot of ``(..., 2)`` rows in float; the bump is analytic, so any ``size`` works."""
         lead = states.shape[:-1]
         pos = states.reshape(-1, 2)
         sty = self.resolve_style(style, variation, batch=len(pos))
@@ -71,8 +82,5 @@ class MovingDot(snv.Env):
         bump_x = torch.exp(-(grid - pos[:, :1]).square() / two_var)
         bump_y = torch.exp(-(grid - pos[:, 1:]).square() / two_var)
         bump = bump_y[:, :, None] * bump_x[:, None, :]
-        frames = (bump[..., None] * sty["dot.color"][:, None, None, :]).round().to(torch.uint8)
-        frames = frames.reshape(*lead, *frames.shape[1:])
-        if out is not None:
-            return out.copy_(frames)
-        return frames
+        frames = bump[..., None] * sty["dot.color"][:, None, None, :]
+        return frames.reshape(*lead, *frames.shape[1:])

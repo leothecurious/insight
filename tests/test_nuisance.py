@@ -2,7 +2,10 @@ import pytest
 import torch
 from stable_pretraining.data import dataset_stats
 from torch.utils.data import DataLoader
-from toy import DEVICE, build_toy_dot, draw, rgb
+from toy import DEVICE, STEPS, build_toy_dot, draw, rgb
+
+from insight.data.nuisance import UniformNoise
+from insight.envs.moving_dot import SIGMA
 
 
 def corner_colours(pixels):
@@ -59,6 +62,38 @@ def test_overlays_do_not_depend_on_the_batch(tmp_path, monkeypatch, overlay):
     for i in (0, 7, len(train) - 1):
         single = train.gpu_transform({k: v[i : i + 1].to(DEVICE) for k, v in raw.items()})
         assert (single["pixels"][0] == batch["pixels"][i]).all()
+
+
+def test_sobal_preprocessing_matches_their_code(tmp_path, monkeypatch):
+    """A uint8 rounding, the 1/(1 + alpha) rescale or ImageNet statistics left on the path, or statistics
+    of another condition, would train the arm on other pixels without failing. The expected frames follow
+    data/single.py: the dot at peak 1, plus alpha times the noise, z-scored."""
+    alpha, seed, size = 3.0, 5, 28
+    train = build_toy_dot(
+        tmp_path,
+        monkeypatch,
+        # One clip per sequence, so the batch holds every row once, as the statistics do.
+        [
+            "+nuisance=noise_frame",
+            f"data.frames.nuisance.noise.alpha={alpha}",
+            f"seed={seed}",
+            f"data.dataset.num_steps={STEPS + 1}",
+        ],
+        experiment="sobal_dot/position_sobal",
+    )
+    batch = draw(train)
+    state = batch["state"].double()
+    grid = (torch.arange(size, device=DEVICE, dtype=torch.float64) + 0.5) / size
+    dx, dy = (grid - state[..., i : i + 1] for i in (0, 1))
+    dot = torch.exp(-(dy[..., :, None] ** 2 + dx[..., None, :] ** 2) / (2 * SIGMA**2))
+    noise = UniformNoise(alpha, "frame", seed).pattern(
+        batch["episode_idx"], batch["step_idx"], size, size
+    )
+    noisy = dot + alpha * noise
+    expected = (noisy - noisy.mean()) / noisy.std()
+    torch.testing.assert_close(
+        batch["pixels"].double(), expected[:, :, None].expand(-1, -1, 3, -1, -1), atol=1e-4, rtol=0
+    )
 
 
 @pytest.mark.parametrize("vary", ["episode", "frame"])
