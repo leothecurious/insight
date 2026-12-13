@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 import torch
 from stable_worldmodel.wm.lewm import LeWM
 
@@ -75,6 +76,10 @@ def test_first_frame_rollout_joint_position_rmse():
     expected[3:, 1] += torch.tensor([0.1, 0.0])
     expected[3:, 2] += torch.tensor([0.1, 0.2])
     torch.testing.assert_close(extracted["predicted_z"], expected)
+    # A shuffle that does nothing would read as a rollout that ignores its first frame.
+    torch.testing.assert_close(
+        extracted["shuffled_z"], expected + (start.roll(1, 0) - start)[:, None]
+    )
     assert torch.all(extracted["z"][:, 1:] == 99.0)
 
     target = expected.clone()
@@ -107,6 +112,29 @@ def test_first_frame_rollout_joint_position_rmse():
     np.testing.assert_allclose(result["center_control"]["pooled_rmse"], np.sqrt(0.1092), atol=1e-6)
     np.testing.assert_allclose(result["r_pooled"], np.sqrt(0.003 / 0.1092), atol=1e-6)
     np.testing.assert_allclose(result["r"], 0.05 / center_steps.mean(), atol=1e-6)
+
+
+@pytest.mark.parametrize(("lag", "readable"), [(1, True), (0, False)])
+def test_action_probe_reads_only_the_actions_already_taken(lag, readable):
+    """An off-by-one would drop the action that reached a frame, or add the one that leaves it."""
+    # Two frames, so the sum of the actions taken holds one action at most.
+    action = torch.from_numpy(np.random.default_rng(0).uniform(-0.1, 0.1, (200, 2, 2))).float()
+    # Frame t is at the centre plus action t - lag.
+    target = torch.full((200, 2, 2), 0.5)
+    target[:, lag:] += action[:, : 2 - lag]
+    lat = Latents(
+        z=torch.zeros(200, 2, 1),
+        action=action,
+        valid=torch.ones(200, 2, dtype=torch.bool),
+        target=target,
+        episode=torch.arange(200),
+        train=torch.arange(200) < 150,
+        target_names=["dot_x", "dot_y"],
+        target_angle=[False] * 2,
+        target_group=["state"] * 2,
+    )
+    r = suite.run(lat, [{"name": "action_probe"}])["action_probe"]["r"]
+    assert r < 1e-3 if readable else r > 0.9
 
 
 def test_rollout_probe_reads_each_dot_from_its_own_targets():
