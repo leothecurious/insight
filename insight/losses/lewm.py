@@ -151,16 +151,15 @@ def lewm_grounded(
     num_preds: int,
     sigreg_weight: float,
     beta: float,
-    rollout: bool,
     reset_schedule: list[list[float]] | None = None,
     grad_share_every: int | None = None,
 ) -> dict[str, Any]:
-    """``lewm_sequence``'s loss plus ``beta`` times the pixel error of the same rollout's predictions.
+    """``lewm_sequence``'s loss on the predictor's own rollout plus ``beta`` times its pixel error.
 
     The latent term, SIGReg and ``reset_schedule`` behave as ``lewm_sequence``'s. The pixel term decodes
     each predicted embedding and scores it against the frame it predicts, as the reconstruction loss does.
-    On training steps that are a multiple of ``grad_share_every``, the two prediction terms' shares of the
-    gradient norm at the frame embeddings and their cosine are logged.
+    On the training steps ``grad_share_every`` picks, the two prediction terms' shares of the gradient
+    norm at the frame embeddings and their cosine are logged.
     """
     output, emb, pred_emb = _sequence_predictions(
         self,
@@ -168,7 +167,7 @@ def lewm_grounded(
         stage,
         history_size=history_size,
         num_preds=num_preds,
-        rollout=rollout,
+        rollout=True,
         reset_schedule=reset_schedule,
     )
     output["pred_loss"] = (pred_emb - emb[:, 1:]).pow(2).mean()
