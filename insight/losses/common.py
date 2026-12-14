@@ -1,9 +1,49 @@
 """The logging and monitor embeddings that the objectives share."""
 
+import torch
+import torch.nn.functional as F
 
-def log_step(self, stage, output, emb):
-    """Log the losses of ``output`` and set the embeddings the training-time monitors read."""
+
+def grad_shares(terms, emb):
+    """The gradient at ``emb`` of each scalar in ``terms``, and each term's share of its norm.
+
+    ``terms`` maps names to scalar losses, already scaled by their weights. The shares sum to one.
+    """
+    grads = {}
+    for name, term in terms.items():
+        (grad,) = torch.autograd.grad(term, emb, retain_graph=True)
+        grads[name] = grad.detach().float()
+    norms = {name: grad.norm() for name, grad in grads.items()}
+    total = sum(norms.values()).clamp_min(torch.finfo(torch.float32).tiny)
+    return {name: norm / total for name, norm in norms.items()}, grads
+
+
+def log_step(self, stage, output, emb, terms=None, grad_share_every=None):
+    """Log the losses of ``output`` and set the embeddings the training-time monitors read.
+
+    On training steps that are a multiple of ``grad_share_every``, log each term in ``terms``' share
+    of the gradient norm at the frame embeddings and the cosine between the two gradients.
+    """
     prefix = {"fit": "train", "validate": "val"}.get(stage, stage)
+    if (
+        terms
+        and grad_share_every
+        and stage == "fit"
+        and self.trainer.global_step % grad_share_every == 0
+    ):
+        shares, grads = grad_shares(terms, emb)
+        for name, share in shares.items():
+            self.log(
+                f"{prefix}/{name}_grad_share", share, on_step=False, on_epoch=True, sync_dist=True
+            )
+        first, second = grads.values()
+        self.log(
+            f"{prefix}/grad_cosine",
+            F.cosine_similarity(first.flatten(), second.flatten(), dim=0),
+            on_step=False,
+            on_epoch=True,
+            sync_dist=True,
+        )
     # Every frame's embedding, (B * T, D), for the training-time monitors.
     output["embedding"] = emb.flatten(0, 1)
     self.log_dict(
