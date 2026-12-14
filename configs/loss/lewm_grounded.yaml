@@ -7,7 +7,7 @@ forward:
   history_size: ${wm.history_size}
   num_preds: ${wm.num_preds}
   sigreg_weight: 0.09
-  beta: 1.0 # weight of the pixel error
+  beta: ??? # weight of the pixel error, set by each cell
   # Pairs [fraction of optimizer steps, k], increasing from 0: the rollout restarts from the observed embedding
   # of every k-th frame, k dividing num_preds. Fractions count optimizer steps, so they assume accumulation 1.
   reset_schedule: null

@@ -5,17 +5,19 @@ import torch.nn.functional as F
 
 
 def grad_shares(terms, emb):
-    """The gradient at ``emb`` of each scalar in ``terms``, and each term's share of its norm.
+    """Each of two losses' share of their summed gradient norms at ``emb``, and the cosine of the
+    two gradients.
 
-    ``terms`` maps names to scalar losses, already scaled by their weights. The shares sum to one.
+    ``terms`` maps two names to scalar losses, already scaled by their weights. The shares sum to
+    one.
     """
-    grads = {}
-    for name, term in terms.items():
-        (grad,) = torch.autograd.grad(term, emb, retain_graph=True)
-        grads[name] = grad.detach().float()
-    norms = {name: grad.norm() for name, grad in grads.items()}
-    total = sum(norms.values()).clamp_min(torch.finfo(torch.float32).tiny)
-    return {name: norm / total for name, norm in norms.items()}, grads
+    first, second = (
+        torch.autograd.grad(term, emb, retain_graph=True)[0].detach().float().flatten()
+        for term in terms.values()
+    )
+    norms = torch.stack([first.norm(), second.norm()])
+    shares = norms / norms.sum().clamp_min(torch.finfo(torch.float32).tiny)
+    return dict(zip(terms, shares, strict=True)), F.cosine_similarity(first, second, dim=0)
 
 
 def log_step(self, stage, output, emb, terms=None, grad_share_every=None):
@@ -33,19 +35,13 @@ def log_step(self, stage, output, emb, terms=None, grad_share_every=None):
         if self.trainer.log_every_n_steps < 1 or grad_share_every % self.trainer.log_every_n_steps:
             raise ValueError(
                 "grad_share_every must be a positive multiple of trainer.log_every_n_steps, whose "
-                "steps Lightning flushes; the gradient diagnostics would never be logged otherwise"
+                "steps Lightning flushes; diagnostics computed on other steps would be dropped"
             )
         if (self.trainer.global_step + 1) % grad_share_every == 0:
-            shares, grads = grad_shares(terms, emb)
+            shares, cosine = grad_shares(terms, emb)
             for name, share in shares.items():
                 self.log(f"{prefix}/{name}_grad_share", share, on_step=True, sync_dist=True)
-            first, second = grads.values()
-            self.log(
-                f"{prefix}/grad_cosine",
-                F.cosine_similarity(first.flatten(), second.flatten(), dim=0),
-                on_step=True,
-                sync_dist=True,
-            )
+            self.log(f"{prefix}/grad_cosine", cosine, on_step=True, sync_dist=True)
     # Every frame's embedding, (B * T, D), for the training-time monitors.
     output["embedding"] = emb.flatten(0, 1)
     self.log_dict(
