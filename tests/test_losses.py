@@ -250,7 +250,6 @@ def test_grounded_scores_each_prediction_against_the_frame_it_predicts():
             beta=1.0,
             rollout=True,
             reset_schedule=[[0, k]],
-            grad_share_every=2,
         )
         # The predictions rebuilt step by step from the same restarts and actions.
         pred = []
@@ -291,7 +290,6 @@ def test_grounded_pixel_gradient_reaches_only_the_reset_frames():
         beta=1.0,
         rollout=True,
         reset_schedule=[[0, 2]],
-        grad_share_every=2,
     )
     grad_first, grad_rest = torch.autograd.grad(output["pixel_loss"], [first, rest])
     assert grad_first.abs().sum() > 0

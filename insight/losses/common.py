@@ -31,27 +31,28 @@ def grad_shares(terms, emb):
 def log_step(self, stage, output, emb, terms=None, grad_share_every=None):
     """Log the losses of ``output`` and set the embeddings the training-time monitors read.
 
-    On training steps that are a multiple of ``grad_share_every``, log each term in ``terms``' share
-    of the gradient norm at the frame embeddings and the cosine between the two gradients.
+    ``terms`` holds exactly two scalar losses. On the training steps whose ``global_step + 1`` is a
+    multiple of ``grad_share_every``, log each term's share of the gradient norm at the frame
+    embeddings and the cosine between the two gradients.
     """
     prefix = {"fit": "train", "validate": "val"}.get(stage, stage)
+    # Lightning flushes step metrics only when (global_step + 1) % log_every_n_steps == 0, so a
+    # diagnostic computed on any other step never reaches the loggers.
     if (
         terms
         and grad_share_every
         and stage == "fit"
-        and self.trainer.global_step % grad_share_every == 0
+        and (self.trainer.global_step + 1) % grad_share_every == 0
+        and (self.trainer.global_step + 1) % self.trainer.log_every_n_steps == 0
     ):
         shares, grads = grad_shares(terms, emb)
         for name, share in shares.items():
-            self.log(
-                f"{prefix}/{name}_grad_share", share, on_step=False, on_epoch=True, sync_dist=True
-            )
+            self.log(f"{prefix}/{name}_grad_share", share, on_step=True, sync_dist=True)
         first, second = grads.values()
         self.log(
             f"{prefix}/grad_cosine",
             F.cosine_similarity(first.flatten(), second.flatten(), dim=0),
-            on_step=False,
-            on_epoch=True,
+            on_step=True,
             sync_dist=True,
         )
     # Every frame's embedding, (B * T, D), for the training-time monitors.
