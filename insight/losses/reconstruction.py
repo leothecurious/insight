@@ -12,7 +12,7 @@ import torch
 from einops import rearrange
 from torch.utils.checkpoint import checkpoint
 
-from insight.losses.common import log_step
+from insight.losses.common import log_step, pixel_mse
 
 
 def reconstruction(self, batch, stage, *, own_weight=0.0):
@@ -44,10 +44,7 @@ def reconstruction(self, batch, stage, *, own_weight=0.0):
     decode = (
         partial(checkpoint, self.decoder, use_reentrant=False) if own_weight > 0 else self.decoder
     )
-    pred_pixels = decode(pred_emb.flatten(0, 1)).float()
-    output["pixel_loss"] = (
-        (pred_pixels - batch["pixels"][:, 1:].flatten(0, 1).float()).pow(2).mean()
-    )
+    output["pixel_loss"] = pixel_mse(decode, pred_emb, batch["pixels"])
     output["loss"] = output["pixel_loss"]
     if own_weight > 0:
         own_pixels = decode(emb.flatten(0, 1)).float()

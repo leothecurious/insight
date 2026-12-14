@@ -1,7 +1,17 @@
-"""The logging and monitor embeddings that the objectives share."""
+"""The logging, gradient diagnostics, monitor embeddings and decoded pixel error the objectives share."""
 
 import torch
 import torch.nn.functional as F
+
+
+def pixel_mse(decoder, pred_emb, pixels):
+    """Mean squared error of decoding predicted embeddings against the frames they predict.
+
+    ``pixels`` holds the first frame and one frame per prediction; prediction ``t`` is scored
+    against frame ``t + 1``.
+    """
+    pred_pixels = decoder(pred_emb.flatten(0, 1)).float()
+    return (pred_pixels - pixels[:, 1:].flatten(0, 1).float()).pow(2).mean()
 
 
 def grad_shares(terms, emb):
