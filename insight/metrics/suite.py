@@ -126,7 +126,8 @@ def rollout_probe(lat, max_train=None, max_test=None, seed=0, targets=None):
     outputs are independent). The result then has an entry per name, and ``average`` takes the mean of
     the dots' RMSEs, over that of the centre predictor; its ``r_pooled`` pools frames and dots as
     Sobal et al.'s code does. Without ``targets`` the one dot is ``dot_x``, ``dot_y`` and the result
-    is its entry.
+    is its entry. Each dot's entry also holds, under ``coordinates``, the two coordinates' errors on
+    their own, keyed by target name.
     """
     if lat.predicted_z is None:
         raise ValueError("rollout_probe requires predicted_z from rollout extraction")
@@ -158,12 +159,17 @@ def rollout_probe(lat, max_train=None, max_test=None, seed=0, targets=None):
         model = _rollout_scores(prediction[:, pair], y[:, pair], t[te], steps)
         center = _rollout_scores(centre[:, pair], y[:, pair], t[te], steps)
         copy = _rollout_scores(copy_first[:, pair], y[:, pair], t[te], steps)
+        coordinates = {
+            names[column]: _rollout_scores(prediction[:, [column]], y[:, [column]], t[te], steps)
+            for column in (2 * i, 2 * i + 1)
+        }
         results[name] = {
             "units": "coordinate side length",
             "n_train": len(tr),
             "n_test": len(te),
             "n_test_per_step": [int((t[te] == step).sum()) for step in range(steps)],
             **model,
+            "coordinates": coordinates,
             "center_control": center,
             "copy_first_control": copy,
             "r": model["mean_rmse"] / center["mean_rmse"],
