@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any
 import torch
 from einops import rearrange
 
-from insight.losses.common import log_step, pixel_mse
+from insight.losses.common import log_step, pixel_mse_stepwise
 
 if TYPE_CHECKING:
     from stable_pretraining import Module
@@ -172,7 +172,7 @@ def lewm_grounded(
     )
     output["pred_loss"] = (pred_emb - emb[:, 1:]).pow(2).mean()
     output["sigreg_loss"] = self.sigreg(rearrange(emb, "b t d -> t b d"))
-    output["pixel_loss"] = pixel_mse(self.decoder, pred_emb, batch["pixels"])
+    output["pixel_loss"] = pixel_mse_stepwise(self.decoder, pred_emb, batch["pixels"])
     terms = {"latent": output["pred_loss"], "pixel": beta * output["pixel_loss"]}
     output["loss"] = sum(terms.values()) + sigreg_weight * output["sigreg_loss"]
     return log_step(self, stage, output, emb, terms, grad_share_every)
