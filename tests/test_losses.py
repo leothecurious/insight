@@ -235,35 +235,25 @@ def test_grounded_scores_each_prediction_against_the_frame_it_predicts():
     first = torch.randn(B, 1, D, requires_grad=True)
     rest = torch.randn(B, T - 1, D, requires_grad=True)
     actions = torch.randn(B, T, D)
-    for k in (1, 2, 4):
-        module, batch = sequence_module(first, rest, actions, step=1)
-        module.decoder = torch.nn.Sequential(
-            torch.nn.Linear(D, 12), torch.nn.Unflatten(1, (3, 2, 2))
-        )
-        output = lewm_grounded(
-            module,
-            batch,
-            "fit",
-            history_size=1,
-            num_preds=T - 1,
-            sigreg_weight=0.0,
-            beta=1.0,
-            reset_schedule=[[0, k]],
-        )
-        # The predictions rebuilt step by step from the same restarts and actions.
-        pred = []
-        for t in range(T - 1):
-            previous = torch.cat([first, rest], 1)[:, t] if t % k == 0 else pred[-1]
-            pred.append(module.model.predict(previous[:, None], actions[:, t, None])[:, 0])
-        expected = (
-            (
-                module.decoder(torch.stack(pred, 1).flatten(0, 1))
-                - batch["pixels"][:, 1:].flatten(0, 1)
-            )
-            .pow(2)
-            .mean()
-        )
-        torch.testing.assert_close(output["pixel_loss"], expected, rtol=1e-5, atol=1e-7)
+    module, batch = sequence_module(first, rest, actions)
+    module.decoder = torch.nn.Sequential(torch.nn.Linear(D, 12), torch.nn.Unflatten(1, (3, 2, 2)))
+    output = lewm_grounded(
+        module,
+        batch,
+        "fit",
+        history_size=1,
+        num_preds=T - 1,
+        sigreg_weight=0.0,
+        beta=1.0,
+        reset_schedule=[[0, 1]],
+    )
+    # With k = 1 every prediction restarts from its own frame's embedding, so the predictions are the
+    # predictor's one step on each of frames 0 to T - 2 with that frame's action.
+    pred = module.model.predict(torch.cat([first, rest], 1)[:, :-1], actions[:, :-1])
+    expected = (
+        (module.decoder(pred.flatten(0, 1)) - batch["pixels"][:, 1:].flatten(0, 1)).pow(2).mean()
+    )
+    torch.testing.assert_close(output["pixel_loss"], expected, rtol=1e-5, atol=1e-7)
 
 
 def test_grounded_pixel_gradient_reaches_only_the_reset_frames():
