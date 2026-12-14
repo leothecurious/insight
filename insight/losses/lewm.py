@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 import torch
 from einops import rearrange
+from torch.utils.checkpoint import checkpoint
 
-from insight.losses.common import log_step, pixel_mse_stepwise
+from insight.losses.common import log_step
 
 if TYPE_CHECKING:
     from stable_pretraining import Module
@@ -142,6 +144,21 @@ def lewm_sequence(
     return log_step(self, stage, output, emb)
 
 
+def _pixel_mse_stepwise(decoder, pred_emb, pixels):
+    """Mean squared error of decoding each predicted embedding against the frame it predicts.
+
+    ``pixels`` holds the first frame and one frame per prediction; prediction ``t`` is scored against
+    frame ``t + 1``. Each decode runs under ``checkpoint``, so backward recomputes it and only one
+    time step's decoder activations are held at a time.
+    """
+    decode = partial(checkpoint, decoder, use_reentrant=False)
+    total = 0
+    for t in range(pred_emb.shape[1]):
+        pred_pixels = decode(pred_emb[:, t]).float()
+        total = total + (pred_pixels - pixels[:, t + 1].float()).pow(2).mean()
+    return total / pred_emb.shape[1]
+
+
 def lewm_grounded(
     self: Module,
     batch: dict[str, Any],
@@ -172,7 +189,7 @@ def lewm_grounded(
     )
     output["pred_loss"] = (pred_emb - emb[:, 1:]).pow(2).mean()
     output["sigreg_loss"] = self.sigreg(rearrange(emb, "b t d -> t b d"))
-    output["pixel_loss"] = pixel_mse_stepwise(self.decoder, pred_emb, batch["pixels"])
+    output["pixel_loss"] = _pixel_mse_stepwise(self.decoder, pred_emb, batch["pixels"])
     terms = {"latent": output["pred_loss"], "pixel": beta * output["pixel_loss"]}
     output["loss"] = sum(terms.values()) + sigreg_weight * output["sigreg_loss"]
     return log_step(self, stage, output, emb, terms, grad_share_every)

@@ -1,34 +1,7 @@
-"""The logging, gradient diagnostics, monitor embeddings and decoded pixel error the objectives share."""
-
-from functools import partial
+"""The logging, gradient diagnostics and monitor embeddings the objectives share."""
 
 import torch
 import torch.nn.functional as F
-from torch.utils.checkpoint import checkpoint
-
-
-def pixel_mse(decoder, pred_emb, pixels):
-    """Mean squared error of decoding predicted embeddings against the frames they predict.
-
-    ``pixels`` holds the first frame and one frame per prediction; prediction ``t`` is scored
-    against frame ``t + 1``.
-    """
-    pred_pixels = decoder(pred_emb.flatten(0, 1)).float()
-    return (pred_pixels - pixels[:, 1:].flatten(0, 1).float()).pow(2).mean()
-
-
-def pixel_mse_stepwise(decoder, pred_emb, pixels):
-    """The same mean squared error as ``pixel_mse``, decoding one time step at a time.
-
-    Each decode runs under ``checkpoint``, so backward recomputes it and only one step's decoder
-    activations are held at a time.
-    """
-    decode = partial(checkpoint, decoder, use_reentrant=False)
-    total = 0
-    for t in range(pred_emb.shape[1]):
-        pred_pixels = decode(pred_emb[:, t]).float()
-        total = total + (pred_pixels - pixels[:, t + 1].float()).pow(2).mean()
-    return total / pred_emb.shape[1]
 
 
 def grad_shares(terms, emb):
