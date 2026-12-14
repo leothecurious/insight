@@ -12,8 +12,9 @@ forward:
   # of every k-th frame, k dividing num_preds. Fractions count optimizer steps, so they assume accumulation 1.
   reset_schedule: null
   # On training steps whose global_step + 1 is a multiple of this, log the two prediction terms' shares
-  # of the gradient norm at the frame embeddings and their cosine. Keep it a multiple of
-  # trainer.log_every_n_steps: Lightning drops step metrics logged on other steps.
+  # of the gradient norm at the frame embeddings and their cosine. Must be a multiple of
+  # trainer.log_every_n_steps, whose steps Lightning flushes; the loss fails on the first training
+  # step otherwise.
   grad_share_every: 50
 regularizers:
   sigreg:
