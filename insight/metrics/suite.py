@@ -98,7 +98,7 @@ def state_probe(
 
 
 def _rollout_scores(prediction, y, test_t, steps):
-    """Per-step and pooled RMSE of ``(n, 2)`` position predictions, in the units of ``y``."""
+    """Per-step and pooled RMSE of ``(n, d)`` position predictions, in the units of ``y``."""
     squared_error = ((prediction - y) ** 2).sum(axis=1)
     counts = [int((test_t == step).sum()) for step in range(steps)]
     per_step = [
