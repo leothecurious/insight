@@ -267,7 +267,7 @@ def test_grounded_pixel_gradient_reaches_only_the_reset_frames():
     first = torch.randn(B, 1, D, requires_grad=True)
     rest = torch.randn(B, T - 1, D, requires_grad=True)
     actions = torch.randn(B, T, D)
-    module, batch = sequence_module(first, rest, actions, step=1)
+    module, batch = sequence_module(first, rest, actions)
     module.decoder = torch.nn.Sequential(torch.nn.Linear(D, 12), torch.nn.Unflatten(1, (3, 2, 2)))
     output = lewm_grounded(
         module,
@@ -281,9 +281,10 @@ def test_grounded_pixel_gradient_reaches_only_the_reset_frames():
     )
     grad_first, grad_rest = torch.autograd.grad(output["pixel_loss"], [first, rest])
     assert grad_first.abs().sum() > 0
-    # k = 2 restarts at frames 0, 2 and 4, so only their embeddings enter the rollout.
-    assert grad_rest[:, 1::2].abs().sum() > 0  # frames 2 and 4
-    assert grad_rest[:, 0::2].abs().sum() == 0  # frames 1 and 3
+    # With four predictions k = 2 restarts at frames 0 and 2 only; frame 4 ends the window and never
+    # restarts a rollout, so its embedding stays out of the graph.
+    assert grad_rest[:, 1].abs().sum() > 0  # frame 2
+    assert grad_rest[:, [0, 2, 3]].abs().sum() == 0  # frames 1, 3 and 4
 
 
 def test_observed_lewm_predicts_each_frame_from_the_one_before_only():
