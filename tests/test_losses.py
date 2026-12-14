@@ -13,13 +13,10 @@ B, T, D = 6, 5, 4
 CONFIGS = Path(__file__).parents[1] / "configs"
 
 
-def test_reconstruction_trains_the_encoder_through_the_rollout_of_the_first_frame():
-    """Only the first frame's embedding enters the rollout, and it stays in the graph. LeWM's rollout
-    detaches an embedding it encodes itself, which would leave the encoder untrained, and a rollout fed
-    later embeddings would be teacher-forced; both would train without error."""
+def recon_module():
+    """A LeWM stand-in whose encoder returns fixed embeddings and whose decoder reads them linearly."""
     first = torch.randn(B, 1, D, requires_grad=True)
     rest = torch.randn(B, T - 1, D, requires_grad=True)
-    batch = {"pixels": torch.randn(B, T, 3, 2, 2), "action": torch.randn(B, T, D)}
     predictor = torch.nn.Linear(D, D)
     model = SimpleNamespace(
         encode=lambda info: {
@@ -38,11 +35,37 @@ def test_reconstruction_trains_the_encoder_through_the_rollout_of_the_first_fram
         sigreg=SIGReg(knots=5, num_proj=8),
         log_dict=lambda *a, **k: None,
     )
+    batch = {"pixels": torch.randn(B, T, 3, 2, 2), "action": torch.randn(B, T, D)}
+    return module, batch, first, rest
+
+
+def test_reconstruction_trains_the_encoder_through_the_rollout_of_the_first_frame():
+    """Only the first frame's embedding enters the rollout, and it stays in the graph. LeWM's rollout
+    detaches an embedding it encodes itself, which would leave the encoder untrained, and a rollout fed
+    later embeddings would be teacher-forced; both would train without error."""
+    module, batch, first, rest = recon_module()
     output = reconstruction(module, batch, "fit")
 
     grad_first, grad_rest = torch.autograd.grad(output["loss"], [first, rest], allow_unused=True)
     assert grad_first.abs().sum() > 0
     assert grad_rest is None
+
+
+def test_reconstruction_own_weight_adds_every_frames_own_pixel_error():
+    """The own-frame term must enter the loss at its weight and train the encoder through each frame's
+    own embedding. One left out of the loss or decoded from a detached embedding would train and log
+    exactly like the working one, as would one over fewer than all frames of the window."""
+    module, batch, first, rest = recon_module()
+    output = reconstruction(module, batch, "fit", own_weight=2.0)
+
+    emb = torch.cat([first, rest], 1)
+    own_pixels = module.decoder(emb.flatten(0, 1)).float()
+    expected_own = (own_pixels - batch["pixels"].flatten(0, 1).float()).pow(2).mean()
+    torch.testing.assert_close(output["own_pixel_loss"], expected_own)
+    torch.testing.assert_close(output["loss"], output["pixel_loss"] + 2.0 * expected_own)
+    grad_first, grad_rest = torch.autograd.grad(output["loss"], [first, rest])
+    assert grad_first.abs().sum() > 0
+    assert grad_rest.abs().sum() > 0
 
 
 def rssm_module(zero_init_z=False):

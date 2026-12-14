@@ -1,0 +1,28 @@
+defaults:
+  - _self_
+  - launcher: local
+  - optional local: local
+
+# One trained run, or a list to compare them in one PNG: run=<run> or run=[<run>,<other>]. Each run's
+# folder must hold its decoder beside its weights. null weights: the run's final epoch checkpoint.
+run: ???
+weights: null
+# Folder of decode_results.json and decode.png; null: the first run's folder.
+out: null
+
+paths:
+  data: null # holds datasets/
+  runs: null # holds checkpoints/
+
+seed: 0
+device: cuda
+
+# The run's validation measure windows, as measure.py draws them; the rollout starts at frame 0.
+windows:
+  frames: 17 # observations per window, as the 3-dots measure protocol
+  min_frames: 17 # episodes with fewer frames are skipped
+  n_val: 10000
+  start: episode_start # episode_start | any_start
+  precision: fp32 # fp32 | bf16 | fp16
+  batch_size: 256
+  num_workers: 0

@@ -6,17 +6,24 @@ running back through the unroll. The latent terms are logged on validation only.
 the loss config, beside the model.
 """
 
+from functools import partial
+
 import torch
 from einops import rearrange
+from torch.utils.checkpoint import checkpoint
 
 from insight.losses.common import log_step
 
 
-def reconstruction(self, batch, stage):
-    """Pixel error of the open-loop rollout from the first frame, decoded at every later frame."""
+def reconstruction(self, batch, stage, *, own_weight=0.0):
+    """Pixel error of the open-loop rollout from the first frame, decoded at every later frame.
+
+    With ``own_weight`` > 0, every frame's own embedding is decoded against its frame too, and
+    ``own_weight`` times that pixel MSE is added to the loss.
+    """
     batch["action"] = torch.nan_to_num(batch["action"], 0.0)
     validating = stage == "validate"
-    if validating:
+    if validating or own_weight > 0:
         output = self.model.encode(batch)
         emb = output["emb"]
         first = emb[:, :1]
@@ -32,9 +39,20 @@ def reconstruction(self, batch, stage):
     if validating:
         output["pred_loss"] = (pred_emb - emb[:, 1:]).pow(2).mean()
         output["sigreg_loss"] = self.sigreg(rearrange(emb, "b t d -> t b d"))
-    pred_pixels = self.decoder(pred_emb.flatten(0, 1)).float()
+    # With the own-frame term both decodes are recomputed in backward, so only one decoder's activations
+    # are held at a time.
+    decode = (
+        partial(checkpoint, self.decoder, use_reentrant=False) if own_weight > 0 else self.decoder
+    )
+    pred_pixels = decode(pred_emb.flatten(0, 1)).float()
     output["pixel_loss"] = (
         (pred_pixels - batch["pixels"][:, 1:].flatten(0, 1).float()).pow(2).mean()
     )
     output["loss"] = output["pixel_loss"]
+    if own_weight > 0:
+        own_pixels = decode(emb.flatten(0, 1)).float()
+        output["own_pixel_loss"] = (
+            (own_pixels - batch["pixels"].flatten(0, 1).float()).pow(2).mean()
+        )
+        output["loss"] = output["loss"] + own_weight * output["own_pixel_loss"]
     return log_step(self, stage, output, emb)

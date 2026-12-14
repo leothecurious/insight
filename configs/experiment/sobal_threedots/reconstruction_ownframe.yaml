@@ -1,0 +1,19 @@
+# @package _global_
+# Compared with sobal_threedots/reconstruction: the reconstruction loss also decodes every frame's own
+# embedding against its frame, with weight 1.
+defaults:
+  - sobal_threedots/base
+  - override /loss: reconstruction
+
+wm:
+  num_preds: 16
+checkpoint:
+  steps: [3906] # half of the 7,812 steps: one 17-frame window per sequence
+model:
+  encoder:
+    # The own-frame term encodes the whole window; checkpointing recomputes the encoder's activations in
+    # backward instead of storing them.
+    gradient_checkpointing: true
+loss:
+  forward:
+    own_weight: 1.0
