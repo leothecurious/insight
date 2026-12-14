@@ -1,4 +1,4 @@
-"""The logging and monitor embeddings that the LeWM and reconstruction objectives share."""
+"""The logging and monitor embeddings that the objectives share."""
 
 
 def log_step(self, stage, output, emb):

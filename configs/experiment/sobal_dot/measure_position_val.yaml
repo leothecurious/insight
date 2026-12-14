@@ -1,0 +1,8 @@
+# @package _global_
+# measure_position scored on the validation file, for choosing a recipe.
+defaults:
+  - /experiment/sobal_dot/measure_position
+
+data:
+  measure:
+    files: [dot1m_probe.h5, dot1m_val.h5]

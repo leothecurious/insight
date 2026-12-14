@@ -153,6 +153,33 @@ cells:
     recipe: []
     seeds: [0, 1, 2]
 
+  # One-frame position references, the encoder trained on the position itself; sobalsup is sup under
+  # Sobal et al.'s preprocessing.
+  sup_dot_clean:
+    experiment: sobal_dot/position
+    overrides: ${conditions.clean}
+    recipe: []
+  sup_dot_chg15:
+    experiment: sobal_dot/position
+    overrides: ${conditions.chg15}
+    recipe: []
+  sup_dot_chg30:
+    experiment: sobal_dot/position
+    overrides: ${conditions.chg30}
+    recipe: []
+  sobalsup_dot_clean:
+    experiment: sobal_dot/position_sobal
+    overrides: ${conditions.clean}
+    recipe: []
+  sobalsup_dot_chg15:
+    experiment: sobal_dot/position_sobal
+    overrides: ${conditions.chg15}
+    recipe: []
+  sobalsup_dot_chg30:
+    experiment: sobal_dot/position_sobal
+    overrides: ${conditions.chg30}
+    recipe: []
+
   # These experiments carry their own noise condition and tuned recipe.
   sobalrssm_dot_clean:
     experiment: sobal_dot/reconstruction_rssm_clean

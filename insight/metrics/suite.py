@@ -6,8 +6,13 @@ list of them.
 Sources:
   state_probe   Gonzalez Laiz & Schneider, arXiv 2610.37588 (App. D)
   rollout_probe Sobal et al., arXiv 2211.10831: each dot's position read from open-loop predictions
+  frame_probe, shuffled_rollout_probe, action_probe
+                rollout_probe's readout on other inputs: what one frame shows, what its score owes to the
+                right first frame, and what the actions alone give
   rank_spectrum EpiWM worldmodel/analysis/probes.py (the-puzzler/epijepa@0d43616)
 """
+
+from dataclasses import replace
 
 import numpy as np
 import torch
@@ -185,6 +190,24 @@ def rollout_probe(lat, max_train=None, max_test=None, seed=0, targets=None):
     return results
 
 
+def frame_probe(lat, **params):
+    """``rollout_probe`` on each frame's own embedding, with no rollout."""
+    return rollout_probe(replace(lat, predicted_z=lat.z), **params)
+
+
+def shuffled_rollout_probe(lat, **params):
+    """``rollout_probe``'s readout, fitted as there, scored on rollouts from another window's first frame."""
+    test_shuffled = torch.where(lat.train[:, None, None], lat.predicted_z, lat.shuffled_z)
+    return rollout_probe(replace(lat, predicted_z=test_shuffled), **params)
+
+
+def action_probe(lat, **params):
+    """``rollout_probe`` on the sum of the actions taken before each frame, with no frame at all."""
+    # Action t follows frame t, so it is left out of frame t's sum.
+    taken = lat.action.cumsum(1) - lat.action
+    return rollout_probe(replace(lat, predicted_z=taken), **params)
+
+
 def reverse_probe(
     lat,
     groups=("state",),
@@ -248,7 +271,18 @@ def rank_spectrum(lat, frame=None, top=32, max_frames=None, seed=0, validation_o
     }
 
 
-METRICS = {f.__name__: f for f in (state_probe, rollout_probe, reverse_probe, rank_spectrum)}
+METRICS = {
+    f.__name__: f
+    for f in (
+        state_probe,
+        rollout_probe,
+        frame_probe,
+        shuffled_rollout_probe,
+        action_probe,
+        reverse_probe,
+        rank_spectrum,
+    )
+}
 
 
 def run(lat, metrics):
