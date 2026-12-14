@@ -226,6 +226,67 @@ def test_multistep_lewm_trains_through_the_rollout_in_action_order():
     assert not torch.allclose(base[:, k], perturbed[:, k])
 
 
+def test_grounded_scores_each_prediction_against_the_frame_it_predicts():
+    """The pixel term decodes prediction t and scores it against frame t. A prediction scored against
+    another frame, or a target window off by one, would train without error."""
+    from insight.losses.lewm import lewm_grounded
+
+    torch.manual_seed(0)
+    first = torch.randn(B, 1, D, requires_grad=True)
+    rest = torch.randn(B, T - 1, D, requires_grad=True)
+    actions = torch.randn(B, T, D)
+    module, batch = sequence_module(first, rest, actions)
+    module.decoder = torch.nn.Sequential(torch.nn.Linear(D, 12), torch.nn.Unflatten(1, (3, 2, 2)))
+    output = lewm_grounded(
+        module,
+        batch,
+        "fit",
+        history_size=1,
+        num_preds=T - 1,
+        sigreg_weight=0.0,
+        beta=1.0,
+        reset_schedule=[[0, 1]],
+    )
+    # With k = 1 every prediction restarts from its own frame's embedding, so the predictions are the
+    # predictor's one step on each of frames 0 to T - 2 with that frame's action.
+    pred = module.model.predict(torch.cat([first, rest], 1)[:, :-1], actions[:, :-1])
+    expected = (
+        (module.decoder(pred.flatten(0, 1)) - batch["pixels"][:, 1:].flatten(0, 1)).pow(2).mean()
+    )
+    torch.testing.assert_close(output["pixel_loss"], expected, rtol=1e-5, atol=1e-7)
+
+
+def test_grounded_pixel_gradient_reaches_only_the_reset_frames():
+    """The pixel term alone must train the encoder through the rollout: its gradient at the frame
+    embeddings is nonzero exactly at the frames the rollout restarts from. A rollout that detached the
+    restart embeddings would leave the encoder untrained, and one fed observed embeddings past the
+    restarts would train the wrong frames."""
+    from insight.losses.lewm import lewm_grounded
+
+    torch.manual_seed(0)
+    first = torch.randn(B, 1, D, requires_grad=True)
+    rest = torch.randn(B, T - 1, D, requires_grad=True)
+    actions = torch.randn(B, T, D)
+    module, batch = sequence_module(first, rest, actions)
+    module.decoder = torch.nn.Sequential(torch.nn.Linear(D, 12), torch.nn.Unflatten(1, (3, 2, 2)))
+    output = lewm_grounded(
+        module,
+        batch,
+        "fit",
+        history_size=1,
+        num_preds=T - 1,
+        sigreg_weight=0.0,
+        beta=1.0,
+        reset_schedule=[[0, 2]],
+    )
+    grad_first, grad_rest = torch.autograd.grad(output["pixel_loss"], [first, rest])
+    assert grad_first.abs().sum() > 0
+    # With four predictions k = 2 restarts at frames 0 and 2 only; frame 4 ends the window and never
+    # restarts a rollout, so its embedding stays out of the graph.
+    assert grad_rest[:, 1].abs().sum() > 0  # frame 2
+    assert grad_rest[:, [0, 2, 3]].abs().sum() == 0  # frames 1, 3 and 4
+
+
 def test_observed_lewm_predicts_each_frame_from_the_one_before_only():
     """The observed-frame control must see one frame per prediction; a predictor given the whole window
     would attend to earlier frames and change the context as well as the horizon."""

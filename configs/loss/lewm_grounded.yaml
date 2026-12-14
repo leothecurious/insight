@@ -1,0 +1,27 @@
+# Grounded multistep LeWM (insight.losses.lewm.lewm_grounded): lewm_sequence's loss over the predictor's
+# rollout of a window, plus `beta` times the pixel error of decoding its predicted embeddings against the
+# frames they predict.
+forward:
+  _target_: insight.losses.lewm.lewm_grounded
+  _partial_: true
+  history_size: ${wm.history_size}
+  num_preds: ${wm.num_preds}
+  sigreg_weight: 0.09
+  beta: ??? # weight of the pixel error, set by each cell
+  # Pairs [fraction of optimizer steps, k], increasing from 0: the rollout restarts from the observed embedding
+  # of every k-th frame, k dividing num_preds. Fractions count optimizer steps, so they assume accumulation 1.
+  reset_schedule: null
+  # On training steps whose global_step + 1 is a multiple of this, log the two prediction terms' shares
+  # of the gradient norm at the frame embeddings and their cosine. Must be a multiple of
+  # trainer.log_every_n_steps, whose steps Lightning flushes; the loss fails on the first training
+  # step otherwise.
+  grad_share_every: 50
+regularizers:
+  sigreg:
+    _target_: stable_worldmodel.wm.loss.SIGReg
+modules:
+  decoder:
+    _target_: stable_pretraining.backbone.CNNImageDecoder
+    embed_dim: ${embed_dim}
+    img_size: ${img_size}
+    start_size: 7 # img_size / start_size must be a power of two: 28 and 224 px frames

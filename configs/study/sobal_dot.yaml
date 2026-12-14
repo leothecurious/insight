@@ -40,6 +40,10 @@ cells:
     experiment: sobal_dot/lewm_multistep
     overrides: ${conditions.fixed15}
     recipe: ['loss.forward.reset_schedule=[[0,1],[0.4,2],[0.5,4],[0.6,8],[0.7,16]]', loss.forward.sigreg_weight=0.03, optimizer.lr=2e-4]
+  gmsl_dot_fixed15:
+    experiment: sobal_dot/lewm_grounded
+    overrides: ${conditions.fixed15}
+    recipe: ['loss.forward.reset_schedule=[[0,1],[0.4,2],[0.5,4],[0.6,8],[0.7,16]]', loss.forward.sigreg_weight=0.03, optimizer.lr=2e-4, loss.forward.beta=10]
   mse_dot_fixed15:
     experiment: sobal_dot/reconstruction_clean
     overrides: ${conditions.fixed15}
@@ -65,6 +69,10 @@ cells:
     experiment: sobal_dot/lewm_multistep
     overrides: ${conditions.chg15}
     recipe: ['loss.forward.reset_schedule=[[0,1],[0.4,2],[0.5,4],[0.6,8],[0.7,16]]', loss.forward.sigreg_weight=0.03, optimizer.lr=2e-4]
+  gmsl_dot_chg15:
+    experiment: sobal_dot/lewm_grounded
+    overrides: ${conditions.chg15}
+    recipe: ['loss.forward.reset_schedule=[[0,1],[0.4,2],[0.5,4],[0.6,8],[0.7,16]]', loss.forward.sigreg_weight=0.03, optimizer.lr=2e-4, loss.forward.beta=10]
   mse_dot_chg15:
     experiment: sobal_dot/reconstruction_clean
     overrides: ${conditions.chg15}

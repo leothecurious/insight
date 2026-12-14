@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 import torch
 from einops import rearrange
+from torch.utils.checkpoint import checkpoint
 
 from insight.losses.common import log_step
 
@@ -36,30 +38,20 @@ def lewm(
     return log_step(self, stage, output, emb)
 
 
-def lewm_sequence(
+def _sequence_predictions(
     self: Module,
     batch: dict[str, Any],
     stage: str,
     *,
     history_size: int,
     num_preds: int,
-    sigreg_weight: float,
     rollout: bool,
-    reset_schedule: list[list[float]] | None = None,
-) -> dict[str, Any]:
-    """LeWM's loss over every transition of a window, from its own rollout or from the observed frames.
+    reset_schedule: list[list[float]] | None,
+) -> tuple[dict[str, Any], torch.Tensor, torch.Tensor]:
+    """Embed the window and predict the embedding of every frame but the first.
 
-    With ``rollout``, the predictor is unrolled on its own predictions from the first frame's embedding over
-    the window's actions, as in the reconstruction baseline, and each prediction is compared with the
-    embedding of its frame, so the error of the last step reaches the first prediction and the encoder.
-    Without it, each frame's embedding predicts the next one from a context of one frame, which is native
-    LeWM's one-step loss on the same windows and updates. SIGReg is computed on every frame's embedding in
-    both cases.
-
-    ``reset_schedule`` lists [fraction of training steps, k] pairs and restarts the rollout from the observed
-    embedding of every k-th frame, so each prediction is at most k steps from an encoded frame: k = 1 is the
-    observed-frame loss and k = ``num_preds`` the full rollout. k is that of the last pair whose fraction
-    the current step has reached; without a schedule the rollout is never restarted.
+    Returns the encode output, the embeddings ``(B, T, D)`` and the predictions ``(B, T - 1, D)`` of
+    frames 1 to ``num_preds``, in action order.
     """
     batch["action"] = torch.nan_to_num(batch["action"], 0.0)
     output = self.model.encode(batch)
@@ -109,8 +101,95 @@ def lewm_sequence(
             "(b t) 1 d -> b t d",
             b=b,
         )
+    return output, emb, pred_emb
 
+
+def lewm_sequence(
+    self: Module,
+    batch: dict[str, Any],
+    stage: str,
+    *,
+    history_size: int,
+    num_preds: int,
+    sigreg_weight: float,
+    rollout: bool,
+    reset_schedule: list[list[float]] | None = None,
+) -> dict[str, Any]:
+    """LeWM's loss over every transition of a window, from its own rollout or from the observed frames.
+
+    With ``rollout``, the predictor is unrolled on its own predictions from the first frame's embedding over
+    the window's actions, as in the reconstruction baseline, and each prediction is compared with the
+    embedding of its frame, so the error of the last step reaches the first prediction and the encoder.
+    Without it, each frame's embedding predicts the next one from a context of one frame, which is native
+    LeWM's one-step loss on the same windows and updates. SIGReg is computed on every frame's embedding in
+    both cases.
+
+    ``reset_schedule`` lists [fraction of training steps, k] pairs and restarts the rollout from the observed
+    embedding of every k-th frame, so each prediction is at most k steps from an encoded frame: k = 1 is the
+    observed-frame loss and k = ``num_preds`` the full rollout. k is that of the last pair whose fraction
+    the current step has reached; without a schedule the rollout is never restarted.
+    """
+    output, emb, pred_emb = _sequence_predictions(
+        self,
+        batch,
+        stage,
+        history_size=history_size,
+        num_preds=num_preds,
+        rollout=rollout,
+        reset_schedule=reset_schedule,
+    )
     output["pred_loss"] = (pred_emb - emb[:, 1:]).pow(2).mean()
     output["sigreg_loss"] = self.sigreg(rearrange(emb, "b t d -> t b d"))
     output["loss"] = output["pred_loss"] + sigreg_weight * output["sigreg_loss"]
     return log_step(self, stage, output, emb)
+
+
+def _pixel_mse_stepwise(decoder, pred_emb, pixels):
+    """Mean squared error of decoding each predicted embedding against the frame it predicts.
+
+    ``pixels`` holds the first frame and one frame per prediction; prediction ``t`` is scored against
+    frame ``t + 1``. Each decode runs under ``checkpoint``, so backward recomputes it and only one
+    time step's decoder activations are held at a time.
+    """
+    decode = partial(checkpoint, decoder, use_reentrant=False)
+    total = 0
+    for t in range(pred_emb.shape[1]):
+        pred_pixels = decode(pred_emb[:, t]).float()
+        total = total + (pred_pixels - pixels[:, t + 1].float()).pow(2).mean()
+    return total / pred_emb.shape[1]
+
+
+def lewm_grounded(
+    self: Module,
+    batch: dict[str, Any],
+    stage: str,
+    *,
+    history_size: int,
+    num_preds: int,
+    sigreg_weight: float,
+    beta: float,
+    reset_schedule: list[list[float]] | None = None,
+    grad_share_every: int | None = None,
+) -> dict[str, Any]:
+    """``lewm_sequence``'s loss on the predictor's own rollout plus ``beta`` times its pixel error.
+
+    The latent term, SIGReg and ``reset_schedule`` behave as ``lewm_sequence``'s. The pixel term decodes
+    each predicted embedding and scores it against the frame it predicts, as the reconstruction loss does.
+    On the training steps ``grad_share_every`` picks, the two prediction terms' shares of the gradient
+    norm at the frame embeddings and their cosine are logged.
+    """
+    output, emb, pred_emb = _sequence_predictions(
+        self,
+        batch,
+        stage,
+        history_size=history_size,
+        num_preds=num_preds,
+        rollout=True,
+        reset_schedule=reset_schedule,
+    )
+    output["pred_loss"] = (pred_emb - emb[:, 1:]).pow(2).mean()
+    output["sigreg_loss"] = self.sigreg(rearrange(emb, "b t d -> t b d"))
+    output["pixel_loss"] = _pixel_mse_stepwise(self.decoder, pred_emb, batch["pixels"])
+    terms = {"latent": output["pred_loss"], "pixel": beta * output["pixel_loss"]}
+    output["loss"] = sum(terms.values()) + sigreg_weight * output["sigreg_loss"]
+    return log_step(self, stage, output, emb, terms, grad_share_every)
