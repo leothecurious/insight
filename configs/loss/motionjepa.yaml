@@ -1,0 +1,36 @@
+# MotionJEPA's difference-image objective (insight.losses.motionjepa.motionjepa): lewm's one-step latent
+# prediction and SIGReg, plus a difference encoder's SIGReg and the difference predictor's error against
+# the encoded signed frame differences. The four weights are motionjepa's released method recipe.
+forward:
+  _target_: insight.losses.motionjepa.motionjepa
+  _partial_: true
+  history_size: ${wm.history_size}
+  num_preds: ${wm.num_preds}
+  sigreg_weight: 0.25
+  diff_pred_weight: 0.5
+  diff_sigreg_weight: 2.0
+regularizers:
+  sigreg:
+    _target_: stable_worldmodel.wm.loss.SIGReg
+modules:
+  diff_encoder:
+    _target_: stable_pretraining.backbone.utils.vit_hf
+    size: tiny
+    patch_size: 14
+    image_size: 112 # the loss resizes the frame differences to this
+    pretrained: false
+    use_mask_token: false
+  diff_projector:
+    _target_: stable_worldmodel.wm.lewm.module.MLP
+    input_dim: 192 # the ViT tiny's hidden width
+    output_dim: 8
+    hidden_dim: 2048
+    norm_fn:
+      _target_: torch.nn.BatchNorm1d
+      _partial_: true
+  diff_predictor:
+    _target_: insight.losses.motionjepa.DiffImageLatentPredictor
+    z_dim: ${embed_dim}
+    diff_dim: 8
+    hidden_dim: 512
+    depth: 3
