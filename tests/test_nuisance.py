@@ -1,8 +1,8 @@
 import pytest
 import torch
-from PIL import Image
 from stable_pretraining.data import dataset_stats
 from torch.utils.data import DataLoader
+from torchvision.io import write_png
 from toy import DEVICE, STEPS, build_toy_dot, draw, rgb
 
 from insight.data.nuisance import UniformNoise, WoodBackground
@@ -118,15 +118,16 @@ def test_wood_replaces_the_white_background_per_episode(tmp_path):
     grid = torch.arange(48, dtype=torch.uint8).reshape(6, 8)
     texture = torch.stack([grid, 255 - grid, grid], -1)
     path = tmp_path / "wood.png"
-    Image.fromarray(texture.numpy()).save(path)
+    write_png(texture.permute(2, 0, 1), str(path))
     overlay = WoodBackground(path, seed=1, threshold=245)
 
     frames = torch.full((2, 2, 4, 4, 3), 255, dtype=torch.uint8)
     frames[0, 0, 1, 1] = torch.tensor([10, 20, 30], dtype=torch.uint8)
     frames[0, 0, 2, 2] = torch.tensor([245, 245, 244], dtype=torch.uint8)
     frames[0, 1, 3, 3] = torch.tensor([245, 245, 245], dtype=torch.uint8)
-    episode = torch.tensor([4, 9])
-    out = overlay(frames, episode, torch.tensor([0, 3]))
+    # (B, T) ids as every real caller passes them: both steps of an episode draw its crop.
+    episode = torch.tensor([[4, 4], [9, 9]])
+    out = overlay(frames, episode, torch.tensor([[0, 1], [0, 3]]))
 
     # The corners the release's uint64 arithmetic picks for these ids and seed 1.
     crops = [texture[0:4, 3:7], texture[1:5, 3:7]]
@@ -137,6 +138,6 @@ def test_wood_replaces_the_white_background_per_episode(tmp_path):
     assert out[0, 0, 1, 1].tolist() == [10, 20, 30]
     assert out[0, 0, 2, 2].tolist() == [245, 245, 244]
 
-    # The same ids in another order under another step draw the same crops.
-    again = overlay(frames.flip(0), episode.flip(0), torch.tensor([11, 17]))
+    # The same ids in another order under other steps draw the same crops.
+    again = overlay(frames.flip(0), episode.flip(0), torch.tensor([[11, 17], [21, 23]]))
     assert (again == out.flip(0)).all()

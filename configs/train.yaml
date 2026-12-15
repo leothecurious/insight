@@ -16,6 +16,7 @@ series: ${eval:'"${run}".rsplit("_", 1)[0]'}
 paths:
   data: null # holds datasets/
   runs: null # holds checkpoints/
+  wood_texture: null # the released wood texture png, for nuisance=wood_episode
 
 seed: 3072
 num_workers: 6

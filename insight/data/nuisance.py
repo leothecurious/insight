@@ -14,7 +14,7 @@ import hashlib
 from pathlib import Path
 
 import torch
-from PIL import Image
+from torchvision.io import ImageReadMode, decode_image
 
 _M32 = 0xFFFFFFFF
 _C1, _C2 = 0x7FEB352D, 0x846CA68B
@@ -102,19 +102,22 @@ class UniformNoise:
 
 def _load_texture(path, sha256):
     """The texture as a uint8 ``(H, W, 3)`` tensor, checked against ``sha256`` when given."""
+    if path is None:
+        raise FileNotFoundError(
+            "paths.wood_texture is null; set it in configs/local/local.yaml to the released "
+            "assets/wood_texture.png"
+        )
     path = Path(path).expanduser()
     if not path.is_file():
         raise FileNotFoundError(
-            f"wood texture not found at {path}; point WOOD_TEXTURE at the released assets/wood_texture.png"
+            f"wood texture not found at {path}; set paths.wood_texture in configs/local/local.yaml "
+            "to the released assets/wood_texture.png"
         )
     data = path.read_bytes()
     if sha256 is not None and hashlib.sha256(data).hexdigest() != sha256:
         raise ValueError(f"wood texture {path} does not match sha256 {sha256}")
-    with Image.open(path) as image:
-        rgb = image.convert("RGB")
-        return torch.frombuffer(bytearray(rgb.tobytes()), dtype=torch.uint8).reshape(
-            rgb.height, rgb.width, 3
-        )
+    rgb = decode_image(torch.frombuffer(bytearray(data), dtype=torch.uint8), mode=ImageReadMode.RGB)
+    return rgb.permute(1, 2, 0)
 
 
 class WoodBackground:
@@ -124,10 +127,13 @@ class WoodBackground:
     units of the frame and every other pixel stays as it is, as in the release. The crop of an
     episode is the release's uint64 arithmetic on ``(episode, seed)``, constant within an episode,
     so a recorded row renders the same every time and an episode shares one crop with its goal
-    frame. ``step`` belongs to the overlay contract but the crop never varies with it.
+    frame. ``step`` belongs to the overlay contract but the crop never varies with it. Wood must come
+    before other overlays: the mask reads the frames as they arrive, and an overlay drawn earlier that
+    darkens white pixels would hide them from the wood.
 
     The texture is a photograph the release ships without a licence of its own, so it is not
-    redistributed here: ``texture`` names a local copy and ``sha256`` verifies it at load.
+    redistributed here: ``texture`` names a local copy (``paths.wood_texture``) and ``sha256``
+    verifies it at load.
     """
 
     def __init__(self, texture, seed, threshold=245, sha256=None):
