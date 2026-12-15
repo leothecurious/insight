@@ -1,3 +1,4 @@
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -5,6 +6,7 @@ import pytest
 import torch
 from hydra import compose, initialize_config_dir
 from stable_worldmodel.wm.lewm import LeWM
+from stable_worldmodel.wm.lewm.module import MLP
 from stable_worldmodel.wm.loss import SIGReg
 
 from insight.losses.reconstruction import reconstruction
@@ -31,7 +33,9 @@ def recon_module():
     first = torch.randn(B, 1, D, requires_grad=True)
     rest = torch.randn(B, T - 1, D, requires_grad=True)
     predictor = SumPredictor(D)
-    pred_proj = torch.nn.Linear(D, D)
+    pred_proj = MLP(
+        input_dim=D, hidden_dim=2 * D, output_dim=D, norm_fn=partial(torch.nn.BatchNorm1d)
+    )
     action_encoder = torch.nn.Linear(D, D)
     model = SimpleNamespace(
         encode=lambda info: {
@@ -39,7 +43,7 @@ def recon_module():
             "emb": first if info["pixels"].shape[1] == 1 else torch.cat([first, rest], 1),
             "act_emb": action_encoder(info["action"]) if "action" in info else None,
         },
-        predict=lambda emb, act_emb: pred_proj(predictor(emb, act_emb)),
+        predict=lambda emb, act_emb: LeWM.predict(model, emb, act_emb),
         predictor=predictor,
         pred_proj=pred_proj,
         action_encoder=action_encoder,
@@ -136,6 +140,26 @@ def test_reconstruction_step_weight_trains_the_encoder_but_not_the_predictor():
         allow_unused=True,
     )
     assert all(g is None or not g.any() for g in path_grads)
+
+
+def test_reconstruction_step_weight_leaves_the_heads_running_statistics_to_the_rollout():
+    """The one-step call must leave the head's BatchNorm running statistics to the rollout term: an
+    eval-mode prediction reads them, and in the comparator arm the rollout's predictions are their
+    only teacher. A step call that updated them would leave this arm measuring a different map than
+    the comparator's, with every logged value identical."""
+    with torch.random.fork_rng():
+        torch.manual_seed(0)
+        module, batch, _, _ = recon_module()
+        torch.manual_seed(0)
+        other, other_batch, _, _ = recon_module()
+    initial = {name: buffer.clone() for name, buffer in module.model.pred_proj.named_buffers()}
+    reconstruction(module, batch, "fit", step_weight=1.0)
+    reconstruction(other, other_batch, "fit")
+    stats = dict(module.model.pred_proj.named_buffers())
+    other_stats = dict(other.model.pred_proj.named_buffers())
+    assert all(torch.equal(stats[name], other_stats[name]) for name in stats)
+    # The rollout term does move the statistics, so the equality above is not vacuous.
+    assert any(not torch.equal(initial[name], stats[name]) for name in stats)
 
 
 def rssm_module(zero_init_z=False):

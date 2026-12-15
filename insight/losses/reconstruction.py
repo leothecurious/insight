@@ -23,7 +23,9 @@ def _step_predictions(model, emb, act_emb):
     Each prediction runs on a one-frame context, so no prediction sees earlier frames. The predictor
     and the prediction head run through ``torch.func.functional_call`` on detached copies of their
     parameters, and the action conditioning is detached: the pixel gradient reaches the encoder
-    through the prediction, and the prediction path is left to the rollout term.
+    through the prediction, and the prediction path is left to the rollout term. The head's buffers
+    go in as copies, so its BatchNorm running statistics — what an eval-mode prediction reads — are
+    updated by the rollout term alone.
     """
     frozen = {name: param.detach() for name, param in model.predictor.named_parameters()}
     preds = functional_call(
@@ -35,6 +37,9 @@ def _step_predictions(model, emb, act_emb):
         ),
     )
     head = {name: param.detach() for name, param in model.pred_proj.named_parameters()}
+    # A train-mode BatchNorm updates its running statistics in place; the copies absorb the step
+    # call's updates, leaving the module's statistics to the rollout term.
+    head.update({name: buffer.clone() for name, buffer in model.pred_proj.named_buffers()})
     preds = functional_call(model.pred_proj, head, rearrange(preds, "b t d -> (b t) d"))
     return rearrange(preds, "(b t) d -> b t d", b=emb.shape[0])
 
