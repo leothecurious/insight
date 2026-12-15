@@ -91,23 +91,25 @@ def _offset_unit(seed, episode, index):
 def _walk(seed, episode, step, n, sigma, index):
     """Cumulative Gaussian walk of ``n`` variables at each row's ``step``, shaped ``(..., n)``.
 
-    The increment from step ``i - 1`` to ``i`` is a Box-Muller pair of std ``sigma`` drawn from
-    ``(seed, episode, i)`` at the indices ``index + 2m`` and ``index + 2m + 1`` of variable ``m``, so the
-    increments are independent across variables, steps and episodes. ``step`` None gives a zero walk.
+    The walk is exactly zero at step 0. The increment from step ``i - 1`` to ``i`` is a Box-Muller pair of
+    std ``sigma`` drawn from ``(seed, episode, i)`` at the indices ``index + 2m`` and ``index + 2m + 1`` of
+    variable ``m``, so the increments are independent across variables, steps and episodes. Each row
+    gathers its own prefix of a scan accumulated in float64, so a row's state does not depend on the
+    batch's longest step. The scan costs O(B, T, max_step, n) and one host sync, cheap at current episode
+    lengths. ``step`` None gives a zero walk.
     """
     if step is None:
         return episode.new_zeros(*episode.shape, n)
-    step = step.long()
+    episode, step = episode.long(), step.long()
     max_step = int(step.max().item())
-    if max_step < 1:
-        return episode.new_zeros(*episode.shape, n)
     steps = torch.arange(1, max_step + 1, device=step.device, dtype=step.dtype)
     m = torch.arange(n, device=step.device).view(1, 1, n)
     u1 = _unit(seed, episode[..., None, None], steps.view(1, -1, 1), index + 2 * m)
     u2 = _unit(seed, episode[..., None, None], steps.view(1, -1, 1), index + 2 * m + 1)
-    cum = (sigma * _gauss(u1, u2)).cumsum(dim=-2)
-    at = (step - 1).clamp(min=0).unsqueeze(-1).unsqueeze(-1).expand(*step.shape, 1, n)
-    return cum.gather(-2, at).squeeze(-2)
+    cum = (sigma * _gauss(u1, u2)).cumsum(dim=-2, dtype=torch.float64)
+    cum = torch.cat([cum.new_zeros(*episode.shape, 1, n), cum], dim=-2)
+    at = step.unsqueeze(-1).unsqueeze(-1).expand(*step.shape, 1, n)
+    return cum.gather(-2, at).squeeze(-2).float()
 
 
 class CornerSquare:
