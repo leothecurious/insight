@@ -1,0 +1,11 @@
+# @package data.frames.nuisance
+# Two corner tags whose colours random-walk within an episode: colour(t) = colour(0) + sum of t seeded
+# Gaussian steps of std sigma. Each step is a pure function of (seed, episode, step), so the walk is
+# reproducible; colours wrap modulo 256.
+tag:
+  _target_: insight.data.nuisance.CornerSquare
+  size: 5 # patch side, px
+  vary: walk # temporal mode: episode | frame | drift | walk
+  positions: [[0, 0], [16, 0]] # top-left (row, col) of each tag, px; fits a 28 px frame
+  sigma: 4.0 # walk step size, colour units (0-255) per step, increments ~ N(0, sigma^2)
+  seed: ${seed}

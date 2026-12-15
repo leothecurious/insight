@@ -1,0 +1,9 @@
+# @package data.frames.nuisance
+# Four corner tags, each with a colour fixed within an episode but different across episodes: k independent
+# tags at k positions, the same temporal mode as the single tag_episode config.
+tag:
+  _target_: insight.data.nuisance.CornerSquare
+  size: 6 # patch side, px
+  vary: episode # temporal mode: episode | frame | drift | walk
+  positions: [[0, 0], [0, 16], [16, 0], [16, 16]] # top-left (row, col) of each tag, px; fits a 28 px frame
+  seed: ${seed}
