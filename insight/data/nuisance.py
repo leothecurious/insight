@@ -177,23 +177,33 @@ class CornerSquare:
 
 
 class UniformNoise:
-    """Blend uniform noise into every frame: ``(o + alpha * 255 * Z) / (1 + alpha)`` with Z in [0, 1).
+    """Blend uniform noise into a frame: ``(o + alpha * 255 * Z) / (1 + alpha)`` with Z in [0, 1).
 
-    Z is drawn per pixel and shared by the three channels. ``vary`` is the temporal mode of the noise
-    (``episode``, ``frame``, ``drift``, ``walk``); see the module docstring. ``k`` is the number of
-    independent noise components, each a per-episode pattern rolled by its own seeded offset and averaged
-    (``k = 1`` is one pattern). ``rate`` and ``sigma`` are the drift speed and walk step size in fractions
-    of the frame per step. ``episode`` and ``frame`` draw Z per pixel as the original did; ``drift`` and
-    ``walk`` keep a per-episode pattern and move its offset. Dividing by ``1 + alpha`` keeps a uint8 frame
-    in range at the paper's signal-to-noise ratio. A float frame has no range to keep and gets
-    ``o + alpha * 255 * Z``, as in the authors' code (vladisai/JEPA_SSL_NeurIPS_2022 at 03eb1730,
-    ``data/single.py``).
+    Z is drawn per pixel and shared by the three channels, and its marginal is U[0, 1) for every ``k``, so
+    ``alpha`` sets the noise amplitude whatever the other knobs are. ``vary`` is the temporal mode of the
+    noise state (``episode``, ``frame``, ``drift``, ``walk``); see the module docstring. ``k`` is the number
+    of independent noise components, each a per-episode pattern rolled by its own seeded offset and summed
+    modulo 1; it needs ``drift`` or ``walk``, which carry the components. ``patch`` is a
+    ``(size, row, col)`` box to blend inside, or None for the whole frame; the pixels outside keep their
+    values. ``rate`` and ``sigma`` are the drift speed and walk step size, in fractions of H * W per step,
+    and a raster-order roll: one unit of offset moves the pattern a whole frame, so the same ``rate`` moves
+    about as many pixels per step as the frame is wide. ``episode`` and ``frame`` draw Z per pixel from
+    ``(seed, episode)`` or ``(seed, episode, step)``; ``drift`` and ``walk`` keep a per-episode pattern and
+    move its offset. Dividing by ``1 + alpha`` keeps a uint8 frame in range at the paper's signal-to-noise
+    ratio. A float frame has no range to keep and gets ``o + alpha * 255 * Z``, following the authors' code
+    (vladisai/JEPA_SSL_NeurIPS_2022 at 03eb1730, ``data/single.py``).
     """
 
-    def __init__(self, alpha, vary="frame", seed=0, k=1, rate=1.0, sigma=1.0):
+    def __init__(self, alpha, vary="frame", seed=0, k=1, rate=None, sigma=None, patch=None):
         assert vary in ("episode", "frame", "drift", "walk"), vary
+        if vary in ("episode", "frame"):
+            assert k == 1, "k components need drift or walk, which carry the offsets"
+        if vary == "drift":
+            assert rate is not None, "drift needs an explicit rate"
+        if vary == "walk":
+            assert sigma is not None, "walk needs an explicit sigma"
         self.alpha, self.vary, self.seed = alpha, vary, seed
-        self.k, self.rate, self.sigma = k, rate, sigma
+        self.k, self.rate, self.sigma, self.patch = k, rate, sigma, patch
 
     def pattern(self, episode, step, height, width):
         """Z of ``(..., H, W)`` for the int tensors of dataset ids ``episode`` and ``step``."""
@@ -204,7 +214,7 @@ class UniformNoise:
         return self._shifted(episode, step, height, width)
 
     def _shifted(self, episode, step, height, width):
-        """``k`` per-episode patterns rolled by seeded offsets that drift or walk, then averaged."""
+        """``k`` per-episode patterns rolled by seeded offsets that drift or walk, then summed mod 1."""
         length = height * width
         pixel = torch.arange(self.k * length, device=episode.device)
         z = _uniform(self.seed, episode, None, pixel).reshape(*episode.shape, self.k, length)
@@ -219,12 +229,26 @@ class UniformNoise:
         shift = (offset * length).round().long()
         position = torch.arange(length, device=episode.device)
         index = (position.view(1, 1, length) - shift.unsqueeze(-1)) % length
-        return z.gather(-1, index).mean(dim=-2).reshape(*episode.shape, height, width)
+        # A sum modulo 1 of independent uniforms is uniform, so Z keeps its U[0, 1) marginal for every k.
+        return z.gather(-1, index).sum(dim=-2).remainder(1.0).reshape(*episode.shape, height, width)
 
     def __call__(self, frames, episode, step=None):
-        """Return ``(B, T, H, W, 3)`` uint8 or float ``frames`` with the noise."""
-        z = self.pattern(episode, step, *frames.shape[-3:-1])
-        noisy = frames.float() + self.alpha * 255 * z[..., None]
-        if frames.is_floating_point():
-            return noisy
-        return (noisy / (1 + self.alpha)).round().to(torch.uint8)
+        """Return ``(B, T, H, W, 3)`` uint8 or float ``frames`` with the noise over the frame or ``patch``."""
+        height, width = frames.shape[-3:-1]
+        if self.patch is None:
+            z = self.pattern(episode, step, height, width)
+            noisy = frames.float() + self.alpha * 255 * z[..., None]
+            if frames.is_floating_point():
+                return noisy
+            return (noisy / (1 + self.alpha)).round().to(torch.uint8)
+        size, row, col = self.patch
+        z = self.pattern(episode, step, size, size)
+        noisy = (
+            frames[..., row : row + size, col : col + size, :].float()
+            + self.alpha * 255 * z[..., None]
+        )
+        if not frames.is_floating_point():
+            noisy = (noisy / (1 + self.alpha)).round()
+        out = frames.clone()
+        out[..., row : row + size, col : col + size, :] = noisy.to(frames.dtype)
+        return out
