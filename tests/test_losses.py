@@ -1,3 +1,4 @@
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -5,6 +6,7 @@ import pytest
 import torch
 from hydra import compose, initialize_config_dir
 from stable_worldmodel.wm.lewm import LeWM
+from stable_worldmodel.wm.lewm.module import MLP
 from stable_worldmodel.wm.loss import SIGReg
 
 from insight.losses.reconstruction import reconstruction
@@ -13,20 +15,38 @@ B, T, D = 6, 5, 4
 CONFIGS = Path(__file__).parents[1] / "configs"
 
 
+class SumPredictor(torch.nn.Module):
+    """A predictor stand-in: its prediction adds the action conditioning to the embedding."""
+
+    num_frames = 1
+
+    def __init__(self, dim):
+        super().__init__()
+        self.linear = torch.nn.Linear(dim, dim)
+
+    def forward(self, emb, act_emb):
+        return self.linear(emb + act_emb)
+
+
 def recon_module():
     """A LeWM stand-in whose encoder returns fixed embeddings and whose decoder reads them linearly."""
     first = torch.randn(B, 1, D, requires_grad=True)
     rest = torch.randn(B, T - 1, D, requires_grad=True)
-    predictor = torch.nn.Linear(D, D)
+    predictor = SumPredictor(D)
+    pred_proj = MLP(
+        input_dim=D, hidden_dim=2 * D, output_dim=D, norm_fn=partial(torch.nn.BatchNorm1d)
+    )
+    action_encoder = torch.nn.Linear(D, D)
     model = SimpleNamespace(
         encode=lambda info: {
             **info,
             "emb": first if info["pixels"].shape[1] == 1 else torch.cat([first, rest], 1),
-            "act_emb": info.get("action"),
+            "act_emb": action_encoder(info["action"]) if "action" in info else None,
         },
-        predict=lambda emb, act_emb: predictor(emb + act_emb),
-        predictor=SimpleNamespace(num_frames=1),
-        action_encoder=torch.nn.Identity(),
+        predict=lambda emb, act_emb: LeWM.predict(model, emb, act_emb),
+        predictor=predictor,
+        pred_proj=pred_proj,
+        action_encoder=action_encoder,
     )
     model.rollout = lambda info, actions: LeWM.rollout(model, info, actions)
     module = SimpleNamespace(
@@ -66,6 +86,43 @@ def test_reconstruction_own_weight_adds_every_frames_own_pixel_error():
     grad_first, grad_rest = torch.autograd.grad(output["loss"], [first, rest])
     assert grad_first.abs().sum() > 0
     assert grad_rest.abs().sum() > 0
+
+
+def test_reconstruction_step_weight_scores_t_against_t_plus_one_and_trains_only_the_encoder():
+    """The one-step term decodes the prediction made from frame t and scores it against frame t + 1,
+    and its gradient reaches the embedding of every frame but the last and every decoder parameter,
+    but none of the predictor, the prediction head or the action encoder. A wrong pairing, detached
+    source embeddings, or a gradient that let the term reshape the map it runs on would all train
+    without error; the frames are constants naming their index, so a wrong pairing changes the loss."""
+    module, batch, first, rest = recon_module()
+    batch["pixels"] = torch.arange(T).reshape(1, T, 1, 1, 1).expand(B, T, 3, 2, 2).float()
+    output = reconstruction(module, batch, "fit", step_weight=2.0)
+
+    emb = torch.cat([first, rest], 1)
+    act_emb = module.model.action_encoder(batch["action"])
+    pred = module.model.predict(emb[:, :-1], act_emb[:, :-1])
+    expected_step = torch.stack(
+        [
+            (module.decoder(pred[:, t]) - batch["pixels"][:, t + 1]).pow(2).mean()
+            for t in range(T - 1)
+        ]
+    ).mean()
+    torch.testing.assert_close(output["step_pixel_loss"], expected_step)
+    torch.testing.assert_close(output["loss"], output["pixel_loss"] + 2.0 * expected_step)
+
+    step = output["step_pixel_loss"]
+    grad_first, grad_rest = torch.autograd.grad(step, [first, rest], retain_graph=True)
+    assert grad_first.abs().sum() > 0
+    assert (grad_rest[:, :-1].flatten(2).abs().sum(-1) > 0).all()
+    assert grad_rest[:, -1].abs().sum() == 0
+    decoder_grads = torch.autograd.grad(step, module.decoder.parameters(), retain_graph=True)
+    assert all(g.abs().sum() > 0 for g in decoder_grads)
+    path = [
+        *module.model.predictor.parameters(),
+        *module.model.pred_proj.parameters(),
+        *module.model.action_encoder.parameters(),
+    ]
+    assert all(g is None or not g.any() for g in torch.autograd.grad(step, path, allow_unused=True))
 
 
 def rssm_module(zero_init_z=False):
