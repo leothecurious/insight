@@ -31,16 +31,18 @@ def recon_module():
     first = torch.randn(B, 1, D, requires_grad=True)
     rest = torch.randn(B, T - 1, D, requires_grad=True)
     predictor = SumPredictor(D)
+    pred_proj = torch.nn.Linear(D, D)
+    action_encoder = torch.nn.Linear(D, D)
     model = SimpleNamespace(
         encode=lambda info: {
             **info,
             "emb": first if info["pixels"].shape[1] == 1 else torch.cat([first, rest], 1),
-            "act_emb": info.get("action"),
+            "act_emb": action_encoder(info["action"]) if "action" in info else None,
         },
-        predict=lambda emb, act_emb: predictor(emb, act_emb),
+        predict=lambda emb, act_emb: pred_proj(predictor(emb, act_emb)),
         predictor=predictor,
-        pred_proj=torch.nn.Identity(),
-        action_encoder=torch.nn.Identity(),
+        pred_proj=pred_proj,
+        action_encoder=action_encoder,
     )
     model.rollout = lambda info, actions: LeWM.rollout(model, info, actions)
     module = SimpleNamespace(
@@ -91,7 +93,8 @@ def test_reconstruction_step_weight_scores_each_one_step_prediction_against_its_
     output = reconstruction(module, batch, "fit", step_weight=2.0)
 
     emb = torch.cat([first, rest], 1)
-    pred = module.model.predict(emb[:, :-1], batch["action"][:, :-1])
+    act_emb = module.model.action_encoder(batch["action"])
+    pred = module.model.predict(emb[:, :-1], act_emb[:, :-1])
     expected_step = torch.stack(
         [
             (module.decoder(pred[:, t]) - batch["pixels"][:, t + 1]).pow(2).mean()
@@ -104,22 +107,35 @@ def test_reconstruction_step_weight_scores_each_one_step_prediction_against_its_
 
 def test_reconstruction_step_weight_trains_the_encoder_but_not_the_predictor():
     """The one-step term alone must reach the embedding of every frame whose successor it predicts and
-    none of the last frame's, and none of the predictor's parameters. A term that detached its source
-    embeddings would leave the encoder untrained; one that predicted from frames other than their own
-    would train the wrong frames; and one whose gradient reached the predictor would let the term
-    reshape the map it runs on. All would train without error."""
+    none of the last frame's, none of the prediction path's parameters, and every decoder parameter. A
+    term that detached its source embeddings would leave the encoder untrained; one that predicted from
+    frames other than their own would train the wrong frames; and one whose gradient reached the
+    predictor, the prediction head or the action encoder would let the term reshape the map it runs on.
+    All would train without error."""
     module, batch, first, rest = recon_module()
     output = reconstruction(module, batch, "fit", step_weight=1.0)
 
-    grad_first, grad_rest = torch.autograd.grad(output["step_pixel_loss"], [first, rest])
+    grad_first, grad_rest = torch.autograd.grad(
+        output["step_pixel_loss"], [first, rest], retain_graph=True
+    )
     assert grad_first.abs().sum() > 0
     # Every frame but the last starts one prediction; the last frame's embedding starts none.
     assert (grad_rest[:, :-1].flatten(2).abs().sum(-1) > 0).all()
     assert grad_rest[:, -1].abs().sum() == 0
-    predictor_grads = torch.autograd.grad(
-        output["step_pixel_loss"], module.model.predictor.parameters(), allow_unused=True
+    decoder_grads = torch.autograd.grad(
+        output["step_pixel_loss"], module.decoder.parameters(), retain_graph=True
     )
-    assert all(g is None or not g.any() for g in predictor_grads)
+    assert all(g.abs().sum() > 0 for g in decoder_grads)
+    path_grads = torch.autograd.grad(
+        output["step_pixel_loss"],
+        [
+            *module.model.predictor.parameters(),
+            *module.model.pred_proj.parameters(),
+            *module.model.action_encoder.parameters(),
+        ],
+        allow_unused=True,
+    )
+    assert all(g is None or not g.any() for g in path_grads)
 
 
 def rssm_module(zero_init_z=False):

@@ -18,12 +18,12 @@ from insight.losses.common import log_step
 
 def _step_predictions(model, emb, act_emb):
     """The predictor's one-step prediction of every frame's successor, from that frame's own embedding
-    alone, with the predictor's parameters held out of the graph.
+    alone, with the prediction path's parameters held out of the graph.
 
     Each prediction runs on a one-frame context, so no prediction sees earlier frames. The predictor
-    runs through ``torch.func.functional_call`` on detached copies of its parameters: the pixel
-    gradient reaches the encoder through the prediction, and the predictor is left to the rollout
-    term. The prediction head runs as ``LeWM.predict`` runs it.
+    and the prediction head run through ``torch.func.functional_call`` on detached copies of their
+    parameters, and the action conditioning is detached: the pixel gradient reaches the encoder
+    through the prediction, and the prediction path is left to the rollout term.
     """
     frozen = {name: param.detach() for name, param in model.predictor.named_parameters()}
     preds = functional_call(
@@ -31,10 +31,11 @@ def _step_predictions(model, emb, act_emb):
         frozen,
         (
             rearrange(emb[:, :-1], "b t d -> (b t) 1 d"),
-            rearrange(act_emb[:, :-1], "b t d -> (b t) 1 d"),
+            rearrange(act_emb.detach()[:, :-1], "b t d -> (b t) 1 d"),
         ),
     )
-    preds = model.pred_proj(rearrange(preds, "b t d -> (b t) d"))
+    head = {name: param.detach() for name, param in model.pred_proj.named_parameters()}
+    preds = functional_call(model.pred_proj, head, rearrange(preds, "b t d -> (b t) d"))
     return rearrange(preds, "(b t) d -> b t d", b=emb.shape[0])
 
 
@@ -45,8 +46,8 @@ def reconstruction(self, batch, stage, *, own_weight=0.0, step_weight=0.0):
     ``own_weight`` times that pixel MSE is added to the loss. With ``step_weight`` > 0, the predictor's
     one-step prediction of every frame's successor, made from that frame's own embedding alone, is
     decoded against the successor, and ``step_weight`` times that pixel MSE is added to the loss. The
-    predictor's parameters are held out of that term's graph, so the predictor is trained by the
-    rollout term alone.
+    predictor, the prediction head and the action encoder are held out of that term's graph, so they
+    are trained by the rollout term alone.
     """
     batch["action"] = torch.nan_to_num(batch["action"], 0.0)
     validating = stage == "validate"
