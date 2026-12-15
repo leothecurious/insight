@@ -23,12 +23,18 @@ from insight.data.frames import Frames
 from insight.planning.task import ENV_ID
 
 
-@hydra.main(version_base=None, config_path="../configs", config_name="eval")
-def run(cfg):
+def evaluate(cfg):
     run_dir = Path(swm.data.utils.get_cache_dir(cfg.paths.runs, sub_folder="checkpoints"), cfg.run)
     run_dir = run_dir.resolve()
     train = OmegaConf.load(run_dir / "config.yaml")
     train.data.dataset.cache_dir = cfg.paths.data
+    # Eval plans uint8 frames normalised with the ImageNet statistics. A run whose pixels are
+    # normalised with fitted statistics, or drawn as float frames, cannot be served by that path.
+    if "zscore_rows" in train.data or train.data.frames.get("float"):
+        raise ValueError(
+            f"{cfg.run} normalises its pixels with fitted statistics or float frames; "
+            "eval plans uint8 frames with the ImageNet statistics"
+        )
     history_len = train.wm.history_size if cfg.history_len is None else cfg.history_len
     plan = swm.PlanConfig(
         **cfg.plan_config,
@@ -37,15 +43,16 @@ def run(cfg):
     )
     assert plan.plan_len <= cfg.eval_budget, "the plan must fit in eval_budget"
 
-    # Start steps that have a goal goal_offset_steps later in the same episode, as eval_wm.py draws them.
     # The dataset is read raw: at the dataset's own frameskip and without the training transform.
-    ds = train.data.dataset
+    # ``dataset`` evaluates another file than the run's training set, e.g. a held-out split; the
+    # action and pixel statistics stay the training run's.
     dataset = swm.data.load_dataset(
-        ds.name,
+        cfg.dataset or train.data.dataset.name,
         cache_dir=cfg.paths.data,
-        keys_to_load=list(ds.keys_to_load),
-        keys_to_cache=list(ds.keys_to_cache),
+        keys_to_load=list(train.data.dataset.keys_to_load),
+        keys_to_cache=list(train.data.dataset.keys_to_cache),
     )
+    # Start steps that have a goal goal_offset_steps later in the same episode, as eval_wm.py draws them.
     episodes = dataset.get_col_data(train.data.ids.episode)
     steps = dataset.get_col_data(train.data.ids.step)
     _, inverse = np.unique(episodes, return_inverse=True)
@@ -57,6 +64,9 @@ def run(cfg):
         print(f"only {num_eval} valid start steps, fewer than num_eval={cfg.num_eval}")
     rng = np.random.default_rng(cfg.seed)
     picked = np.sort(valid[rng.choice(len(valid), size=num_eval, replace=False)])
+    # The episode column holds the global ids the collector offsets across splits, while
+    # load_chunk takes the episode's position in the file: a held-out file's ids start above zero.
+    episodes_idx = np.searchsorted(np.cumsum(dataset.lengths), picked, side="right")
 
     frames = Frames(
         OmegaConf.to_container(train.data.frames, resolve=True),
@@ -97,7 +107,7 @@ def run(cfg):
     start = time.perf_counter()
     metrics = world.evaluate(
         dataset=dataset,
-        episodes_idx=episodes[picked].tolist(),
+        episodes_idx=episodes_idx.tolist(),
         start_steps=steps[picked].tolist(),
         goal_offset=cfg.goal_offset_steps,
         eval_budget=cfg.eval_budget,
@@ -106,18 +116,37 @@ def run(cfg):
     world.close()
 
     print(f"success_rate {metrics['success_rate']} over {num_eval} episodes in {seconds:.0f} s")
+    successes = metrics["episode_successes"].astype(int)
+    # One record per task, keyed by the global episode id and the rows it spans: two arms pair by
+    # (episode, start). The goal is the row goal_offset_steps after the start.
+    tasks = [
+        {
+            "episode": int(episodes[row]),
+            "start": int(steps[row]),
+            "goal": int(steps[row] + cfg.goal_offset_steps),
+            "seed": cfg.seed,
+            "success": bool(successes[i]),
+        }
+        for i, row in enumerate(picked)
+    ]
     result = {
         "weights": cfg.weights,
         "seed": cfg.seed,
         "num_eval": num_eval,
         "success_rate": metrics["success_rate"],
-        "episode_successes": metrics["episode_successes"].astype(int).tolist(),
+        "episode_successes": successes.tolist(),
+        "tasks": tasks,
         "eval_seconds": round(seconds, 1),
         "plan": dataclasses.asdict(plan),
         "config": OmegaConf.to_container(cfg, resolve=True),
     }
     with (run_dir / "eval_results.jsonl").open("a") as f:
         f.write(json.dumps(result) + "\n")
+
+
+@hydra.main(version_base=None, config_path="../configs", config_name="eval")
+def run(cfg):
+    evaluate(cfg)
 
 
 if __name__ == "__main__":
