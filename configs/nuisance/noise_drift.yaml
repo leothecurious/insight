@@ -1,11 +1,12 @@
 # @package data.frames.nuisance
 # Uniform noise whose per-episode pattern drifts across the frame: the pattern is rolled by an offset that
 # moves linearly, offset(t) = offset(0) + t * velocity, with the velocity drawn per episode. The offset is
-# a fraction of the frame per step and wraps modulo the frame, so the noise stays in range.
+# a fraction of H * W per step, a roll in raster order that wraps modulo the frame, so the noise stays in
+# range. This differs from the legacy noise_frame preset in vary alone; noise_multi varies k instead.
 noise:
   _target_: insight.data.nuisance.UniformNoise
   alpha: 1.5 # signal-to-noise ratio; uint8 frames are rescaled by 1 / (1 + alpha)
   vary: drift # temporal mode: episode | frame | drift | walk
-  k: 1 # number of independent noise components, averaged
-  rate: 0.01 # drift speed, fraction of the frame per step, velocity uniform in (-rate, rate)
+  k: 1 # number of independent noise components, summed modulo 1
+  rate: 0.01 # drift speed, fraction of H * W per step, velocity uniform in (-rate, rate)
   seed: ${seed}

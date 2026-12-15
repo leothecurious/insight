@@ -1,7 +1,8 @@
 # @package data.frames.nuisance
 # Three independent noise components whose offsets random-walk within an episode, summed modulo 1. Each
-# component is a per-episode pattern rolled by its own offset; summing them modulo 1 keeps Z uniform on
-# [0, 1), so alpha still sets the noise amplitude and this differs from noise_walk in k alone.
+# component is a per-episode pattern rolled by its own offset, a fraction of H * W per step in raster
+# order; summing the components modulo 1 keeps Z uniform on [0, 1), so alpha still sets the noise
+# amplitude and this differs from noise_walk in k alone.
 noise:
   _target_: insight.data.nuisance.UniformNoise
   alpha: 1.5 # signal-to-noise ratio; uint8 frames are rescaled by 1 / (1 + alpha)
