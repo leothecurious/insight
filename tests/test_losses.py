@@ -28,16 +28,12 @@ def recon_module():
         predictor=SimpleNamespace(num_frames=1),
         action_encoder=torch.nn.Identity(),
     )
-    model.rollout = lambda info, actions, history_size=None: LeWM.rollout(
-        model, info, actions, history_size
-    )
+    model.rollout = lambda info, actions: LeWM.rollout(model, info, actions)
     module = SimpleNamespace(
         model=model,
         decoder=torch.nn.Sequential(torch.nn.Linear(D, 12), torch.nn.Unflatten(1, (3, 2, 2))),
         sigreg=SIGReg(knots=5, num_proj=8),
-        log=lambda *a, **k: None,
         log_dict=lambda *a, **k: None,
-        trainer=SimpleNamespace(global_step=0, estimated_stepping_batches=10),
     )
     batch = {"pixels": torch.randn(B, T, 3, 2, 2), "action": torch.randn(B, T, D)}
     return module, batch, first, rest
