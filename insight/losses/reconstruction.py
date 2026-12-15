@@ -10,10 +10,32 @@ from functools import partial
 
 import torch
 from einops import rearrange
+from torch.func import functional_call
 from torch.utils.checkpoint import checkpoint
 
 from insight.losses.common import log_step
-from insight.losses.lewm import _sequence_predictions
+
+
+def _step_predictions(model, emb, act_emb):
+    """The predictor's one-step prediction of every frame's successor, from that frame's own embedding
+    alone, with the predictor's parameters held out of the graph.
+
+    Each prediction runs on a one-frame context, so no prediction sees earlier frames. The predictor
+    runs through ``torch.func.functional_call`` on detached copies of its parameters: the pixel
+    gradient reaches the encoder through the prediction, and the predictor is left to the rollout
+    term. The prediction head runs as ``LeWM.predict`` runs it.
+    """
+    frozen = {name: param.detach() for name, param in model.predictor.named_parameters()}
+    preds = functional_call(
+        model.predictor,
+        frozen,
+        (
+            rearrange(emb[:, :-1], "b t d -> (b t) 1 d"),
+            rearrange(act_emb[:, :-1], "b t d -> (b t) 1 d"),
+        ),
+    )
+    preds = model.pred_proj(rearrange(preds, "b t d -> (b t) d"))
+    return rearrange(preds, "(b t) d -> b t d", b=emb.shape[0])
 
 
 def reconstruction(self, batch, stage, *, own_weight=0.0, step_weight=0.0):
@@ -22,25 +44,17 @@ def reconstruction(self, batch, stage, *, own_weight=0.0, step_weight=0.0):
     With ``own_weight`` > 0, every frame's own embedding is decoded against its frame too, and
     ``own_weight`` times that pixel MSE is added to the loss. With ``step_weight`` > 0, the predictor's
     one-step prediction of every frame's successor, made from that frame's own embedding alone, is
-    decoded against the successor, and ``step_weight`` times that pixel MSE is added to the loss.
+    decoded against the successor, and ``step_weight`` times that pixel MSE is added to the loss. The
+    predictor's parameters are held out of that term's graph, so the predictor is trained by the
+    rollout term alone.
     """
     batch["action"] = torch.nan_to_num(batch["action"], 0.0)
     validating = stage == "validate"
-    if step_weight > 0:
-        # Each prediction is the predictor's one step from its own frame's embedding, with a one-frame
-        # context, so no prediction sees earlier frames; the whole window's encode comes back with them.
-        output, emb, step_pred = _sequence_predictions(
-            self,
-            batch,
-            stage,
-            history_size=1,
-            num_preds=batch["pixels"].shape[1] - 1,
-            rollout=False,
-            reset_schedule=None,
-        )
-    elif validating or own_weight > 0:
+    if step_weight > 0 or validating or own_weight > 0:
         output = self.model.encode(batch)
         emb = output["emb"]
+        if step_weight > 0:
+            step_pred = _step_predictions(self.model, emb, output["act_emb"])
     else:
         # The objective needs only the first frame; it is also what the training-time monitors read.
         output = self.model.encode({"pixels": batch["pixels"][:, :1]})
