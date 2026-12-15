@@ -58,19 +58,28 @@ def draw(seed, episode, step, k):
     return mix(base ^ mix(k))
 
 
+# Random-stream layout. Every field owns a fixed block of draw indices and puts its variable index inside
+# its block, so adding a variable to one field never redraws another's: a k = 1 and a k = 2 run draw the
+# same values for their first variables, which keeps a k ablation paired. The blocks sit above any pattern
+# region, whose reach is k * H * W.
+_FIELD = 1 << 22
+_TAG_COLOUR, _TAG_VELOCITY, _TAG_WALK = 0, _FIELD, 2 * _FIELD
+_NOISE_OFFSET, _NOISE_VELOCITY, _NOISE_WALK = 3 * _FIELD, 4 * _FIELD, 5 * _FIELD
+
+
 def _unit(seed, episode, step, index):
-    """A uniform draw in ``[0, 1)`` for the already-shaped ``(seed, episode, step, index)`` stream."""
+    """A uniform draw in ``[0, 1)`` from the already-shaped ``(seed, episode, step, index)`` stream."""
     return (draw(seed, episode, step, index) >> 8).float().div_(1 << 24)
 
 
-def _block(seed, episode, step, index):
-    """Raw draws of the variables ``index`` of ``(seed, episode[, step])``, shaped ``(..., len(index))``.
+def _uniform(seed, episode, step, index):
+    """A uniform draw in ``[0, 1)`` for the variables ``index`` of ``(seed, episode[, step])``.
 
     ``episode`` and ``step`` are ``(...,)`` and ``index`` an int64 tensor of variable ids; the variable
     axis is last, so the result broadcasts against an episode of any shape.
     """
     step = step.long()[..., None] if step is not None else None
-    return draw(seed, episode.long()[..., None], step, index)
+    return _unit(seed, episode.long()[..., None], step, index)
 
 
 def _gauss(u1, u2):
@@ -79,13 +88,8 @@ def _gauss(u1, u2):
 
 
 def _signed(seed, episode, step, index):
-    """A draw uniform in ``[-1, 1)`` for the variables ``index`` of ``(seed, episode[, step])``."""
-    return 2 * (_block(seed, episode, step, index) >> 8).float().div_(1 << 24) - 1
-
-
-def _offset_unit(seed, episode, index):
-    """A per-episode uniform in ``[0, 1)`` for the variables ``index`` (a noise pattern offset)."""
-    return (draw(seed, episode.long()[..., None], None, index) >> 8).float().div_(1 << 24)
+    """A uniform draw in ``[-1, 1)`` for the variables ``index`` of ``(seed, episode[, step])``."""
+    return 2 * _uniform(seed, episode, step, index) - 1
 
 
 def _walk(seed, episode, step, n, sigma, index):
@@ -130,17 +134,19 @@ class CornerSquare:
 
     def _base(self, episode, step):
         """The step-0 colour state ``(..., k, 3)`` in 0-255, from ``(seed, episode[, step])``."""
-        bits = _block(
+        # A colour is the top byte of the draw, not the [0, 1) draw _uniform gives.
+        step = step.long()[..., None] if self.vary == "frame" else None
+        bits = draw(
             self.seed,
-            episode,
-            step if self.vary == "frame" else None,
-            torch.arange(3 * self.k, device=episode.device),
+            episode.long()[..., None],
+            step,
+            torch.arange(3 * self.k, device=episode.device) + _TAG_COLOUR,
         )
         return (bits >> 24).float().reshape(*episode.shape, self.k, 3)
 
     def velocity(self, episode):
         """Per-episode drift velocity ``(..., k, 3)`` in colour units per step."""
-        idx = torch.arange(3 * self.k, device=episode.device) + 3 * self.k
+        idx = torch.arange(3 * self.k, device=episode.device) + _TAG_VELOCITY
         return (self.rate * _signed(self.seed, episode, None, idx)).reshape(
             *episode.shape, self.k, 3
         )
@@ -151,7 +157,7 @@ class CornerSquare:
         if self.vary == "drift" and step is not None:
             return base + step.long()[..., None, None] * self.velocity(episode)
         if self.vary == "walk":
-            walked = _walk(self.seed, episode, step, 3 * self.k, self.sigma, 6 * self.k)
+            walked = _walk(self.seed, episode, step, 3 * self.k, self.sigma, _TAG_WALK)
             return base + walked.reshape(*base.shape)
         return base
 
@@ -193,30 +199,23 @@ class UniformNoise:
         """Z of ``(..., H, W)`` for the int tensors of dataset ids ``episode`` and ``step``."""
         if self.vary in ("episode", "frame"):
             pixel = torch.arange(height * width, device=episode.device)
-            step = step.long()[..., None] if self.vary == "frame" else None
-            bits = draw(self.seed, episode.long()[..., None], step, pixel)
-            return (bits >> 8).float().div_(1 << 24).reshape(*episode.shape, height, width)
+            z = _uniform(self.seed, episode, step if self.vary == "frame" else None, pixel)
+            return z.reshape(*episode.shape, height, width)
         return self._shifted(episode, step, height, width)
 
     def _shifted(self, episode, step, height, width):
         """``k`` per-episode patterns rolled by seeded offsets that drift or walk, then averaged."""
         length = height * width
-        episode = episode.long()
         pixel = torch.arange(self.k * length, device=episode.device)
-        bits = draw(self.seed, episode[..., None], None, pixel)
-        z = (bits >> 8).float().div_(1 << 24).reshape(*episode.shape, self.k, length)
-        # The offset stream starts past the k * length pattern draws, so the two never share an index.
-        first = self.k * length
+        z = _uniform(self.seed, episode, None, pixel).reshape(*episode.shape, self.k, length)
         idx = torch.arange(self.k, device=episode.device)
-        offset = _offset_unit(self.seed, episode, first + idx)
+        offset = _uniform(self.seed, episode, None, _NOISE_OFFSET + idx)
         if self.vary == "drift":
-            velocity = self.rate * _signed(self.seed, episode, None, first + self.k + idx)
+            velocity = self.rate * _signed(self.seed, episode, None, _NOISE_VELOCITY + idx)
             if step is not None:
                 offset = offset + step.long()[..., None] * velocity
         else:
-            offset = offset + _walk(
-                self.seed, episode, step, self.k, self.sigma, first + 2 * self.k
-            )
+            offset = offset + _walk(self.seed, episode, step, self.k, self.sigma, _NOISE_WALK)
         shift = (offset * length).round().long()
         position = torch.arange(length, device=episode.device)
         index = (position.view(1, 1, length) - shift.unsqueeze(-1)) % length
