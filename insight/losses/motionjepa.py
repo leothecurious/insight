@@ -5,8 +5,9 @@ LeWM predicts each frame's embedding from the frames before it. A second ViT emb
 of consecutive normalized frames, and an MLP predicts each difference embedding from the pair of
 consecutive frame embeddings it comes from; both the differences and the frames take gradient, and only
 the main predictor reads actions. SIGReg regularises every frame's embedding and every difference
-embedding, per time step. The upstream reconstruction, pose-probe and inverse-dynamics terms are left
-out: they read detached embeddings, so they would train heads alone.
+embedding, per time step. The reconstruction and pose-probe terms are left out because they read
+detached embeddings and would train their heads alone; the inverse-dynamics term is off in the
+released recipe.
 """
 
 from __future__ import annotations
@@ -25,11 +26,7 @@ if TYPE_CHECKING:
 
 
 class DiffImageLatentPredictor(nn.Module):
-    """A frame pair's difference embedding from the pair's two embeddings (upstream ``module.py``).
-
-    The two embeddings are concatenated and read by ``depth - 1`` blocks of linear, LayerNorm and GELU,
-    then a final linear to the difference width.
-    """
+    """A frame pair's difference embedding from the pair's two embeddings (upstream ``module.py``)."""
 
     def __init__(self, z_dim, diff_dim, hidden_dim=512, depth=2):
         super().__init__()
@@ -48,26 +45,18 @@ def _difference_embeddings(encoder, projector, pixels):
     """The ``(B, T - 1, D)`` embeddings of consecutive frames' signed differences, as upstream's
     ``encode_diff``.
 
-    The differences of the normalized frames are resized bilinearly to the encoder's input size when the
-    frames differ from it, flattened over batch and time, read at the CLS token with interpolated
+    The differences of the normalized frames are flattened over batch and time, resized bilinearly to
+    the encoder's input size when the frames differ from it, read at the CLS token with interpolated
     positional embeddings, and projected.
     """
-    diff = pixels[:, 1:] - pixels[:, :-1]
+    b = pixels.shape[0]
+    diff = rearrange(pixels[:, 1:] - pixels[:, :-1], "b t ... -> (b t) ...")
     size = encoder.config.image_size
     if pixels.shape[-1] != size:
-        diff = rearrange(
-            F.interpolate(
-                rearrange(diff, "b t c h w -> (b t) c h w"),
-                size=(size, size),
-                mode="bilinear",
-                align_corners=False,
-            ),
-            "(b t) c h w -> b t c h w",
-            b=diff.shape[0],
-        )
-    frames = rearrange(diff.to(next(encoder.parameters()).dtype), "b t ... -> (b t) ...")
-    cls = encoder(frames, interpolate_pos_encoding=True).last_hidden_state[:, 0]
-    return rearrange(projector(cls), "(b t) d -> b t d", b=diff.shape[0])
+        diff = F.interpolate(diff, size=(size, size), mode="bilinear", align_corners=False)
+    diff = diff.to(next(encoder.parameters()).dtype)
+    cls = encoder(diff, interpolate_pos_encoding=True).last_hidden_state[:, 0]
+    return rearrange(projector(cls), "(b t) d -> b t d", b=b)
 
 
 def motionjepa(
@@ -81,14 +70,7 @@ def motionjepa(
     diff_pred_weight: float,
     diff_sigreg_weight: float,
 ) -> dict[str, Any]:
-    """``lewm``'s loss plus MotionJEPA's two difference-image terms.
-
-    The main terms are ``lewm``'s. A second ViT embeds the signed difference of every consecutive pair of
-    normalized frames, bilinearly resized to its input size when the frames differ from it, and an MLP
-    predicts each difference embedding from the two frame embeddings of the pair; both the differences
-    and the frames take gradient, and only the main predictor reads actions. SIGReg regularises every
-    frame's embedding and every difference embedding, per time step.
-    """
+    """``lewm``'s loss plus the two difference terms, weighted by the config."""
     # NaN actions mark the start of an episode.
     batch["action"] = torch.nan_to_num(batch["action"], 0.0)
 

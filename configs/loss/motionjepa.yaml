@@ -1,6 +1,4 @@
-# MotionJEPA's difference-image objective (insight.losses.motionjepa.motionjepa): lewm's one-step latent
-# prediction and SIGReg, plus a difference encoder's SIGReg and the difference predictor's error against
-# the encoded signed frame differences. The four weights are motionjepa's released method recipe.
+# MotionJEPA's difference-image objective with its released method recipe weights.
 forward:
   _target_: insight.losses.motionjepa.motionjepa
   _partial_: true
