@@ -27,16 +27,16 @@ def reconstruction(self, batch, stage, *, own_weight=0.0, step_weight=0.0):
     batch["action"] = torch.nan_to_num(batch["action"], 0.0)
     validating = stage == "validate"
     if step_weight > 0:
-        # k = 1 restarts the rollout at every frame, so each prediction is the predictor's one step
-        # from its own frame's embedding; the whole window's encode comes back with the predictions.
+        # Each prediction is the predictor's one step from its own frame's embedding, with a one-frame
+        # context, so no prediction sees earlier frames; the whole window's encode comes back with them.
         output, emb, step_pred = _sequence_predictions(
             self,
             batch,
             stage,
             history_size=1,
             num_preds=batch["pixels"].shape[1] - 1,
-            rollout=True,
-            reset_schedule=[[0, 1]],
+            rollout=False,
+            reset_schedule=None,
         )
     elif validating or own_weight > 0:
         output = self.model.encode(batch)
