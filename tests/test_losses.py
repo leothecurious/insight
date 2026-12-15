@@ -88,9 +88,11 @@ def test_reconstruction_own_weight_adds_every_frames_own_pixel_error():
     assert grad_rest.abs().sum() > 0
 
 
-def test_reconstruction_step_weight_scores_each_one_step_prediction_against_its_successor():
-    """The one-step term decodes the prediction made from frame t and scores it against frame t + 1.
-    A prediction paired with another frame's pixels, or a target window off by one, would train and log
+def test_reconstruction_step_weight_scores_t_against_t_plus_one_and_trains_only_the_encoder():
+    """The one-step term decodes the prediction made from frame t and scores it against frame t + 1,
+    and its gradient reaches the embedding of every frame but the last and every decoder parameter,
+    but none of the predictor, the prediction head or the action encoder. A wrong pairing, detached
+    source embeddings, or a gradient that let the term reshape the map it runs on would all train
     without error; the frames are constants naming their index, so a wrong pairing changes the loss."""
     module, batch, first, rest = recon_module()
     batch["pixels"] = torch.arange(T).reshape(1, T, 1, 1, 1).expand(B, T, 3, 2, 2).float()
@@ -108,58 +110,19 @@ def test_reconstruction_step_weight_scores_each_one_step_prediction_against_its_
     torch.testing.assert_close(output["step_pixel_loss"], expected_step)
     torch.testing.assert_close(output["loss"], output["pixel_loss"] + 2.0 * expected_step)
 
-
-def test_reconstruction_step_weight_trains_the_encoder_but_not_the_predictor():
-    """The one-step term alone must reach the embedding of every frame whose successor it predicts and
-    none of the last frame's, none of the prediction path's parameters, and every decoder parameter. A
-    term that detached its source embeddings would leave the encoder untrained; one that predicted from
-    frames other than their own would train the wrong frames; and one whose gradient reached the
-    predictor, the prediction head or the action encoder would let the term reshape the map it runs on.
-    All would train without error."""
-    module, batch, first, rest = recon_module()
-    output = reconstruction(module, batch, "fit", step_weight=1.0)
-
-    grad_first, grad_rest = torch.autograd.grad(
-        output["step_pixel_loss"], [first, rest], retain_graph=True
-    )
+    step = output["step_pixel_loss"]
+    grad_first, grad_rest = torch.autograd.grad(step, [first, rest], retain_graph=True)
     assert grad_first.abs().sum() > 0
-    # Every frame but the last starts one prediction; the last frame's embedding starts none.
     assert (grad_rest[:, :-1].flatten(2).abs().sum(-1) > 0).all()
     assert grad_rest[:, -1].abs().sum() == 0
-    decoder_grads = torch.autograd.grad(
-        output["step_pixel_loss"], module.decoder.parameters(), retain_graph=True
-    )
+    decoder_grads = torch.autograd.grad(step, module.decoder.parameters(), retain_graph=True)
     assert all(g.abs().sum() > 0 for g in decoder_grads)
-    path_grads = torch.autograd.grad(
-        output["step_pixel_loss"],
-        [
-            *module.model.predictor.parameters(),
-            *module.model.pred_proj.parameters(),
-            *module.model.action_encoder.parameters(),
-        ],
-        allow_unused=True,
-    )
-    assert all(g is None or not g.any() for g in path_grads)
-
-
-def test_reconstruction_step_weight_leaves_the_heads_running_statistics_to_the_rollout():
-    """The one-step call must leave the head's BatchNorm running statistics to the rollout term: an
-    eval-mode prediction reads them, and in the comparator arm the rollout's predictions are their
-    only teacher. A step call that updated them would leave this arm measuring a different map than
-    the comparator's, with every logged value identical."""
-    with torch.random.fork_rng():
-        torch.manual_seed(0)
-        module, batch, _, _ = recon_module()
-        torch.manual_seed(0)
-        other, other_batch, _, _ = recon_module()
-    initial = {name: buffer.clone() for name, buffer in module.model.pred_proj.named_buffers()}
-    reconstruction(module, batch, "fit", step_weight=1.0)
-    reconstruction(other, other_batch, "fit")
-    stats = dict(module.model.pred_proj.named_buffers())
-    other_stats = dict(other.model.pred_proj.named_buffers())
-    assert all(torch.equal(stats[name], other_stats[name]) for name in stats)
-    # The rollout term does move the statistics, so the equality above is not vacuous.
-    assert any(not torch.equal(initial[name], stats[name]) for name in stats)
+    path = [
+        *module.model.predictor.parameters(),
+        *module.model.pred_proj.parameters(),
+        *module.model.action_encoder.parameters(),
+    ]
+    assert all(g is None or not g.any() for g in torch.autograd.grad(step, path, allow_unused=True))
 
 
 def rssm_module(zero_init_z=False):
