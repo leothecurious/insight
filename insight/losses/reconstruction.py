@@ -13,24 +13,39 @@ from einops import rearrange
 from torch.utils.checkpoint import checkpoint
 
 from insight.losses.common import log_step
+from insight.losses.lewm import _sequence_predictions
 
 
-def reconstruction(self, batch, stage, *, own_weight=0.0):
+def reconstruction(self, batch, stage, *, own_weight=0.0, step_weight=0.0):
     """Pixel error of the open-loop rollout from the first frame, decoded at every later frame.
 
     With ``own_weight`` > 0, every frame's own embedding is decoded against its frame too, and
-    ``own_weight`` times that pixel MSE is added to the loss.
+    ``own_weight`` times that pixel MSE is added to the loss. With ``step_weight`` > 0, the predictor's
+    one-step prediction of every frame's successor, made from that frame's own embedding alone, is
+    decoded against the successor, and ``step_weight`` times that pixel MSE is added to the loss.
     """
     batch["action"] = torch.nan_to_num(batch["action"], 0.0)
     validating = stage == "validate"
-    if validating or own_weight > 0:
+    if step_weight > 0:
+        # k = 1 restarts the rollout at every frame, so each prediction is the predictor's one step
+        # from its own frame's embedding; the whole window's encode comes back with the predictions.
+        output, emb, step_pred = _sequence_predictions(
+            self,
+            batch,
+            stage,
+            history_size=1,
+            num_preds=batch["pixels"].shape[1] - 1,
+            rollout=True,
+            reset_schedule=[[0, 1]],
+        )
+    elif validating or own_weight > 0:
         output = self.model.encode(batch)
         emb = output["emb"]
-        first = emb[:, :1]
     else:
         # The objective needs only the first frame; it is also what the training-time monitors read.
         output = self.model.encode({"pixels": batch["pixels"][:, :1]})
-        emb = first = output["emb"]
+        emb = output["emb"]
+    first = emb[:, :1]
     # Passing the first embedding keeps the encoder in the graph; rollout detaches one it encodes itself.
     info = {"pixels": batch["pixels"][:, None, :1], "emb": first[:, None]}
     # The last action leaves the window.
@@ -39,10 +54,12 @@ def reconstruction(self, batch, stage, *, own_weight=0.0):
     if validating:
         output["pred_loss"] = (pred_emb - emb[:, 1:]).pow(2).mean()
         output["sigreg_loss"] = self.sigreg(rearrange(emb, "b t d -> t b d"))
-    # With the own-frame term both decodes are recomputed in backward, so only one decoder's activations
-    # are held at a time.
+    # With an own-frame or one-step term every decode is recomputed in backward, so only one decoder's
+    # activations are held at a time.
     decode = (
-        partial(checkpoint, self.decoder, use_reentrant=False) if own_weight > 0 else self.decoder
+        partial(checkpoint, self.decoder, use_reentrant=False)
+        if own_weight > 0 or step_weight > 0
+        else self.decoder
     )
     pred_pixels = decode(pred_emb.flatten(0, 1)).float()
     output["pixel_loss"] = (
@@ -55,4 +72,10 @@ def reconstruction(self, batch, stage, *, own_weight=0.0):
             (own_pixels - batch["pixels"].flatten(0, 1).float()).pow(2).mean()
         )
         output["loss"] = output["loss"] + own_weight * output["own_pixel_loss"]
+    if step_weight > 0:
+        step_pixels = decode(step_pred.flatten(0, 1)).float()
+        output["step_pixel_loss"] = (
+            (step_pixels - batch["pixels"][:, 1:].flatten(0, 1).float()).pow(2).mean()
+        )
+        output["loss"] = output["loss"] + step_weight * output["step_pixel_loss"]
     return log_step(self, stage, output, emb)

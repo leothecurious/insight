@@ -134,6 +134,11 @@ cells:
     experiment: sobal_threedots/reconstruction_ownframe
     overrides: ${conditions.clean}
     recipe: []
+  # mse_threedots with the one-step decoding term.
+  mse_threedots_onestep:
+    experiment: sobal_threedots/reconstruction_onestep
+    overrides: ${conditions.clean}
+    recipe: []
 
   nat_dot_clean:
     experiment: sobal_dot/lewm_clean

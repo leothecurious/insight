@@ -28,12 +28,16 @@ def recon_module():
         predictor=SimpleNamespace(num_frames=1),
         action_encoder=torch.nn.Identity(),
     )
-    model.rollout = lambda info, actions: LeWM.rollout(model, info, actions)
+    model.rollout = lambda info, actions, history_size=None: LeWM.rollout(
+        model, info, actions, history_size
+    )
     module = SimpleNamespace(
         model=model,
         decoder=torch.nn.Sequential(torch.nn.Linear(D, 12), torch.nn.Unflatten(1, (3, 2, 2))),
         sigreg=SIGReg(knots=5, num_proj=8),
+        log=lambda *a, **k: None,
         log_dict=lambda *a, **k: None,
+        trainer=SimpleNamespace(global_step=0, estimated_stepping_batches=10),
     )
     batch = {"pixels": torch.randn(B, T, 3, 2, 2), "action": torch.randn(B, T, D)}
     return module, batch, first, rest
@@ -66,6 +70,42 @@ def test_reconstruction_own_weight_adds_every_frames_own_pixel_error():
     grad_first, grad_rest = torch.autograd.grad(output["loss"], [first, rest])
     assert grad_first.abs().sum() > 0
     assert grad_rest.abs().sum() > 0
+
+
+def test_reconstruction_step_weight_scores_each_one_step_prediction_against_its_successor():
+    """The one-step term decodes the prediction made from frame t and scores it against frame t + 1.
+    A prediction paired with another frame's pixels, or a target window off by one, would train and log
+    without error; the frames are constants naming their index, so a wrong pairing changes the loss."""
+    module, batch, first, rest = recon_module()
+    batch["pixels"] = torch.arange(T).reshape(1, T, 1, 1, 1).expand(B, T, 3, 2, 2).float()
+    output = reconstruction(module, batch, "fit", step_weight=2.0)
+
+    emb = torch.cat([first, rest], 1)
+    pred = module.model.predict(emb[:, :-1], batch["action"][:, :-1])
+    expected_step = torch.stack(
+        [
+            (module.decoder(pred[:, t]) - batch["pixels"][:, t + 1]).pow(2).mean()
+            for t in range(T - 1)
+        ]
+    ).mean()
+    torch.testing.assert_close(output["step_pixel_loss"], expected_step)
+    torch.testing.assert_close(output["loss"], output["pixel_loss"] + 2.0 * expected_step)
+
+
+def test_reconstruction_step_weight_trains_the_encoder_through_its_one_step_rollouts():
+    """The one-step term alone must reach the embedding of every frame that restarts a rollout, and none
+    of the last frame's. A term whose restart embeddings were detached would leave the encoder
+    untrained, and one fed observed embeddings past a restart would train the wrong frames; both would
+    train without error."""
+    module, batch, first, rest = recon_module()
+    output = reconstruction(module, batch, "fit", step_weight=1.0)
+
+    grad_first, grad_rest = torch.autograd.grad(output["step_pixel_loss"], [first, rest])
+    assert grad_first.abs().sum() > 0
+    # Frames 1 to T - 2 each restart a rollout; frame T - 1 ends the window, so no prediction starts
+    # from its embedding.
+    assert grad_rest[:, :-1].abs().sum() > 0
+    assert grad_rest[:, -1].abs().sum() == 0
 
 
 def rssm_module(zero_init_z=False):
