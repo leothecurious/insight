@@ -1,0 +1,10 @@
+# @package data.frames.nuisance
+# The wood distractor is a photograph the release ships without a licence of its own, so it is not
+# committed: WOOD_TEXTURE names a local copy of the released assets/wood_texture.png, which the
+# sha256 below verifies at load.
+wood:
+  _target_: insight.data.nuisance.WoodBackground
+  texture: ${oc.env:WOOD_TEXTURE,assets/wood_texture.png}
+  sha256: c09d7e1c36eb13877c4cc626410b2efc3401dfba3303e245812b7110e217c473
+  seed: ${seed}
+  threshold: 245
