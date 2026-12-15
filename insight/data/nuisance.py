@@ -17,10 +17,9 @@ tag, where each patch sits (``positions``):
 - ``walk``: the state accumulates seeded Gaussian steps of std ``sigma``,
   ``state(t) = state(0) + sum_{i=1..t} N(0, sigma^2)``.
 
-``episode`` and ``frame`` draw the state from ``(seed, episode)`` or ``(seed, episode, step)`` exactly as
-the original overlays did, so their frames stay bit-identical; ``drift`` and ``walk`` build on the same
-draws. States are wrapped into range when drawn -- colours modulo 256, noise offsets modulo the frame --
-so a drifted or walked state still renders valid pixels.
+``episode`` and ``frame`` draw the state from ``(seed, episode)`` or ``(seed, episode, step)``; ``drift``
+and ``walk`` build on the same draws. States are wrapped into range when drawn -- colours modulo 256, noise
+offsets modulo the frame -- so a drifted or walked state still renders valid pixels.
 """
 
 import math
@@ -92,6 +91,15 @@ def _signed(seed, episode, step, index):
     return 2 * _uniform(seed, episode, step, index) - 1
 
 
+def _wrap(state):
+    """Wrap an unwrapped float colour state into uint8 in 0-255.
+
+    Flooring before the modulus keeps a state just below zero at 255 rather than at 256, which a float
+    ``remainder`` can return and which casts to uint8 differently on different devices.
+    """
+    return state.floor().long().remainder(256).to(torch.uint8)
+
+
 def _walk(seed, episode, step, n, sigma, index):
     """Cumulative Gaussian walk of ``n`` variables at each row's ``step``, shaped ``(..., n)``.
 
@@ -121,7 +129,7 @@ class CornerSquare:
 
     ``vary`` is the temporal mode of the colour state (``episode``, ``frame``, ``drift``, ``walk``); see
     the module docstring. ``positions`` is one ``(row, col)`` top-left corner per tag, so ``k`` tags give
-    ``k`` patches; the default ``[(0, 0)]`` is the single top-left corner of the original tag. ``rate`` is
+    ``k`` patches; the default ``[(0, 0)]`` puts the single tag in the top-left corner. ``rate`` is
     the drift speed and ``sigma`` the walk step size, both in colour units (0-255) per step.
     """
 
@@ -163,12 +171,12 @@ class CornerSquare:
 
     def colour(self, episode, step=None):
         """RGB uint8 colours ``(..., 3)`` for ``k == 1`` or ``(..., k, 3)`` of the state wrapped into 0-255."""
-        colours = self.state(episode, step).remainder(256).to(torch.uint8)
+        colours = _wrap(self.state(episode, step))
         return colours.squeeze(-2) if self.k == 1 else colours
 
     def __call__(self, frames, episode, step=None):
         """Stamp ``(..., H, W, 3)`` uint8 ``frames`` in place and return them."""
-        colours = self.state(episode, step).remainder(256).to(torch.uint8)
+        colours = _wrap(self.state(episode, step))
         for j, (row, col) in enumerate(self.positions):
             frames[..., row : row + self.size, col : col + self.size, :] = colours[..., j, :][
                 ..., None, None, :

@@ -41,8 +41,10 @@ def test_legacy_overlays_keep_their_bits():
 
 def test_state_depends_only_on_episode_and_step():
     """Drawing a row alone or inside a batch must agree: frames are keyed by (seed, episode, step), not position."""
-    episode = torch.tensor([[0, 1], [2, 3]])
-    step = torch.tensor([[5, 6], [7, 8]])
+    # int32 ids, as collect.py stores them, and a step-0 row beside nonzero steps: a state that read the
+    # batch's longest step, or that overflowed an int32 episode, would differ here.
+    episode = torch.tensor([[0, 1], [2, 3]], dtype=torch.int32)
+    step = torch.tensor([[0, 6], [7, 8]], dtype=torch.int32)
     cases = [
         CornerSquare(5, "episode", 5),
         CornerSquare(5, "frame", 5),
@@ -54,7 +56,7 @@ def test_state_depends_only_on_episode_and_step():
     for overlay in cases:
         is_tag = isinstance(overlay, CornerSquare)
         full = overlay.state(episode, step) if is_tag else overlay.pattern(episode, step, 4, 4)
-        for i, j in ((0, 0), (1, 1)):
+        for i, j in ((0, 0), (0, 1), (1, 1)):
             e = episode[i : i + 1, j : j + 1]
             s = step[i : i + 1, j : j + 1]
             single = overlay.state(e, s) if is_tag else overlay.pattern(e, s, 4, 4)
@@ -94,7 +96,13 @@ def test_walk_increments_have_the_configured_sigma():
     # The increments are keyed to the episode: another episode walks differently.
     other = overlay.state(torch.full((200,), 11), steps)
     assert not (states == other).all()
-    # The k tags of one walk are independent variables: their colours differ.
+
+    # A tag's increments do not depend on the other tags being there, and each tag walks at sigma.
+    steps = torch.arange(1, 101)
+    episode = torch.full((100,), 10)
+    one = CornerSquare(5, "walk", 7, sigma=sigma, positions=[[0, 0]])
     two = CornerSquare(5, "walk", 7, sigma=sigma, positions=[[0, 0], [16, 0]])
-    colours = two.state(torch.tensor([10]), torch.tensor([50]))
-    assert not (colours[0, 0] == colours[0, 1]).all()
+    assert torch.equal(one.state(episode, steps), two.state(episode, steps)[:, :1])
+    increments = (two.state(episode, steps)[1:] - two.state(episode, steps)[:-1]).float()
+    torch.testing.assert_close(increments.std(dim=0), torch.full((2, 3), sigma), rtol=0, atol=0.8)
+    assert not (increments[:, 0] == increments[:, 1]).all()
