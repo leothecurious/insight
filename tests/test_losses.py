@@ -89,18 +89,17 @@ def test_reconstruction_step_weight_scores_each_one_step_prediction_against_its_
 
 
 def test_reconstruction_step_weight_trains_the_encoder_through_its_one_step_rollouts():
-    """The one-step term alone must reach the embedding of every frame that restarts a rollout, and none
-    of the last frame's. A term whose restart embeddings were detached would leave the encoder
-    untrained, and one fed observed embeddings past a restart would train the wrong frames; both would
-    train without error."""
+    """The one-step term alone must reach the embedding of every frame whose successor it predicts, and
+    none of the last frame's. A term whose source embeddings were detached would leave the encoder
+    untrained, and one that predicted from frames other than their own would train the wrong frames;
+    both would train without error."""
     module, batch, first, rest = recon_module()
     output = reconstruction(module, batch, "fit", step_weight=1.0)
 
     grad_first, grad_rest = torch.autograd.grad(output["step_pixel_loss"], [first, rest])
     assert grad_first.abs().sum() > 0
-    # Frames 1 to T - 2 each restart a rollout; frame T - 1 ends the window, so no prediction starts
-    # from its embedding.
-    assert grad_rest[:, :-1].abs().sum() > 0
+    # Every frame but the last starts one prediction; the last frame's embedding starts none.
+    assert (grad_rest[:, :-1].flatten(2).abs().sum(-1) > 0).all()
     assert grad_rest[:, -1].abs().sum() == 0
 
 
