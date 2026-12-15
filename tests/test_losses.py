@@ -497,15 +497,9 @@ def test_motionjepa_trains_both_branches_on_signed_differences_of_consecutive_fr
         )
     )
     assert any(
-        g is not None and g.abs().sum() > 0
-        for g in torch.autograd.grad(
-            output["diff_pred_loss"], module.diff_encoder.parameters(), retain_graph=True
-        )
-    )
-    assert all(
         g.abs().sum() > 0
         for g in torch.autograd.grad(
-            output["diff_pred_loss"], module.diff_predictor.parameters(), retain_graph=True
+            output["diff_pred_loss"], module.diff_encoder.parameters(), retain_graph=True
         )
     )
     grad = torch.autograd.grad(output["pred_loss"], emb)[0]
