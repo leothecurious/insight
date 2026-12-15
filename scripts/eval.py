@@ -44,8 +44,6 @@ def evaluate(cfg):
     assert plan.plan_len <= cfg.eval_budget, "the plan must fit in eval_budget"
 
     # The dataset is read raw: at the dataset's own frameskip and without the training transform.
-    # ``dataset`` evaluates another file than the run's training set, e.g. a held-out split; the
-    # action and pixel statistics stay the training run's.
     dataset = swm.data.load_dataset(
         cfg.dataset or train.data.dataset.name,
         cache_dir=cfg.paths.data,
@@ -118,7 +116,7 @@ def evaluate(cfg):
     print(f"success_rate {metrics['success_rate']} over {num_eval} episodes in {seconds:.0f} s")
     successes = metrics["episode_successes"].astype(int)
     # One record per task, keyed by the global episode id and the rows it spans: two arms pair by
-    # (episode, start). The goal is the row goal_offset_steps after the start.
+    # (episode, start, goal). The goal is the row goal_offset_steps after the start.
     tasks = [
         {
             "episode": int(episodes[row]),

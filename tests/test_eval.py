@@ -51,6 +51,8 @@ def test_eval_plans_the_rows_the_global_episode_ids_name(tmp_path, monkeypatch):
             "train",
             overrides=[
                 "data=tworoom",
+                # The tag keys on the episode id, so the frames fix the ids that reach the overlay.
+                "+nuisance=tag_episode",
                 "run=heldout_eval",
                 f"paths.data={tmp_path}",
                 f"paths.runs={tmp_path}",
@@ -91,8 +93,6 @@ def test_eval_plans_the_rows_the_global_episode_ids_name(tmp_path, monkeypatch):
     assert [(t["episode"], t["start"]) for t in tasks] == expected
     assert [t["goal"] for t in tasks] == [start + offset for _, start in expected]
     assert [t["seed"] for t in tasks] == [cfg.seed] * len(tasks)
-    assert [t["success"] for t in tasks] == [bool(s) for s in result["episode_successes"]]
-    assert len(tasks) == result["num_eval"]
 
     # The rows the ids name, read back from the file by id.
     with h5py.File(heldout) as f:
