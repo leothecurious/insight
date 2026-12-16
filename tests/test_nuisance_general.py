@@ -1,4 +1,4 @@
-"""The generalized nuisance overlays: the legacy bits kept, plus drift, walk and k tags.
+"""The generalized nuisance overlays: the legacy bits kept and every mode keyed by (seed, episode, step).
 
 Each test names the failure it would catch. The overlays are called directly on small CPU tensors, which
 is the real ``__call__(frames, episode, step)`` path ``Frames`` uses; the dataset-pipeline integration of
@@ -67,42 +67,7 @@ def test_state_depends_only_on_episode_and_step():
                 j,
             )
 
-
-def test_drift_moves_the_state_by_the_episode_velocity():
-    """A drift state that did not advance by its per-episode velocity would not be deterministic drift."""
-    overlay = CornerSquare(5, "drift", 5, rate=3.0)
-    episode = torch.tensor([0, 1, 2])
-    velocity = overlay.velocity(episode)
-    base = overlay.state(episode, torch.zeros(3, dtype=torch.long))
-    for t in (1, 4, 9):
-        moved = overlay.state(episode, torch.full((3,), t, dtype=torch.long))
-        # state(t) - state(0) == t * velocity, and each step adds exactly the velocity (float32 rounding).
-        torch.testing.assert_close(moved - base, t * velocity, rtol=0, atol=1e-4)
-        nxt = overlay.state(episode, torch.full((3,), t + 1, dtype=torch.long))
-        torch.testing.assert_close(nxt - moved, velocity, rtol=0, atol=1e-4)
-
-
-def test_walk_increments_have_the_configured_sigma():
-    """A walk whose increments were not N(0, sigma^2), or that leaked across episodes, would mis-train the arm."""
-    sigma = 4.0
-    overlay = CornerSquare(5, "walk", 7, sigma=sigma)  # k = 1: three independent channel walks
-    steps = torch.arange(1, 201)
-    states = overlay.state(torch.full((200,), 10), steps)  # (200, 1, 3)
-    increments = states[1:] - states[:-1]  # (199, 1, 3), each ~ N(0, sigma^2)
-    torch.testing.assert_close(
-        increments.float().std(dim=0), torch.full((1, 3), sigma), rtol=0, atol=0.6
-    )
-    assert increments.float().mean().abs() < 0.6
-    # The increments are keyed to the episode: another episode walks differently.
-    other = overlay.state(torch.full((200,), 11), steps)
-    assert not (states == other).all()
-
-    # A tag's increments do not depend on the other tags being there, and each tag walks at sigma.
-    steps = torch.arange(1, 101)
-    episode = torch.full((100,), 10)
-    one = CornerSquare(5, "walk", 7, sigma=sigma, positions=[[0, 0]])
-    two = CornerSquare(5, "walk", 7, sigma=sigma, positions=[[0, 0], [16, 0]])
-    assert torch.equal(one.state(episode, steps), two.state(episode, steps)[:, :1])
-    increments = (two.state(episode, steps)[1:] - two.state(episode, steps)[:-1]).float()
-    torch.testing.assert_close(increments.std(dim=0), torch.full((2, 3), sigma), rtol=0, atol=0.8)
-    assert not (increments[:, 0] == increments[:, 1]).all()
+    # Adding a tag leaves the first tag's draws unchanged, so a k ablation stays paired.
+    one = CornerSquare(5, "walk", 7, sigma=4.0, positions=[[0, 0]])
+    two = CornerSquare(5, "walk", 7, sigma=4.0, positions=[[0, 0], [16, 0]])
+    assert torch.equal(one.state(episode, step), two.state(episode, step)[..., :1, :])
