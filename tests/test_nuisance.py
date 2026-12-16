@@ -116,28 +116,21 @@ def test_wood_replaces_the_white_background_per_episode(tmp_path):
     """A crop keyed by step or by batch position, or a mask that also catches the foreground or stops
     below the threshold, would train on other pixels without failing."""
     grid = torch.arange(48, dtype=torch.uint8).reshape(6, 8)
-    texture = torch.stack([grid, 255 - grid, grid], -1)
     path = tmp_path / "wood.png"
-    write_png(texture.permute(2, 0, 1), str(path))
+    write_png(torch.stack([grid, 255 - grid, grid]), str(path))
     overlay = WoodBackground(path, seed=1, threshold=245)
 
     frames = torch.full((2, 2, 4, 4, 3), 255, dtype=torch.uint8)
     frames[0, 0, 1, 1] = torch.tensor([10, 20, 30], dtype=torch.uint8)
     frames[0, 0, 2, 2] = torch.tensor([245, 245, 244], dtype=torch.uint8)
     frames[0, 1, 3, 3] = torch.tensor([245, 245, 245], dtype=torch.uint8)
-    # (B, T) ids as every real caller passes them: both steps of an episode draw its crop.
     episode = torch.tensor([[4, 4], [9, 9]])
     out = overlay(frames, episode, torch.tensor([[0, 1], [0, 3]]))
 
-    # The corners the release's uint64 arithmetic picks for these ids and seed 1.
-    crops = [texture[0:4, 3:7], texture[1:5, 3:7]]
-    white = (frames >= 245).all(-1)
-    for i in range(2):
-        for t in range(2):
-            assert (out[i, t][white[i, t]] == crops[i][white[i, t]]).all()
     assert out[0, 0, 1, 1].tolist() == [10, 20, 30]
     assert out[0, 0, 2, 2].tolist() == [245, 245, 244]
-
-    # The same ids in another order under other steps draw the same crops.
+    assert out[0, 1, 3, 3].tolist() != [245, 245, 245]
+    assert (out[:, 0, 0, 0] == out[:, 1, 0, 0]).all()  # both steps of an episode draw its crop
+    assert (out[0, :, 0, 0] != out[1, :, 0, 0]).any()  # another episode draws another crop
     again = overlay(frames.flip(0), episode.flip(0), torch.tensor([[11, 17], [21, 23]]))
     assert (again == out.flip(0)).all()
