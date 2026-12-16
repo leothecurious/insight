@@ -130,8 +130,9 @@ def lewm_sequence(
     observed-frame loss and k = ``num_preds`` the full rollout. k is that of the last pair whose fraction
     the current step has reached; without a schedule the rollout is never restarted.
 
-    ``target_stopgrad`` stops the latent term's gradient through the target embedding ``emb[:, 1:]``, so
-    the scored frames' embeddings train through the predictor's inputs and SIGReg only.
+    ``target_stopgrad`` stops the latent term's gradient through the target embedding ``emb[:, 1:]``. A
+    scored frame then trains through the latent term only where the rollout restarts from it, and through
+    SIGReg.
     """
     output, emb, pred_emb = _sequence_predictions(
         self,

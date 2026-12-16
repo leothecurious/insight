@@ -224,7 +224,6 @@ def sequence_module(first, rest, actions, step=0):
     model = SimpleNamespace(
         encode=lambda info: {**info, "emb": torch.cat([first, rest], 1), "act_emb": info["action"]},
         predict=lambda emb, act_emb: predictor(emb + act_emb),
-        predictor=predictor,
         action_encoder=torch.nn.Identity(),
     )
     model.rollout = lambda info, actions, history_size: LeWM.rollout(
@@ -415,10 +414,10 @@ def test_reset_schedule_restarts_the_rollout_from_observed_frames_on_its_steps()
     "name, extra", [("lewm_sequence", {"rollout": True}), ("lewm_grounded", {"beta": 1.0})]
 )
 def test_target_stopgrad_stops_the_latent_terms_gradient_at_the_target(name, extra):
-    """With ``target_stopgrad``, the latent term's gradient must reach the predictor and the rollout's
-    input embedding but not the target embeddings; with the flag off the targets train too, and the loss
-    value is the same either way. Detaching the rollout input instead of the target would leave the
-    encoder untrained from the start and train without error."""
+    """With ``target_stopgrad`` and a rollout restarting every two frames, the latent term's gradient must
+    reach frame 2's embedding, a restart input and a scored frame at once, and must not reach frames 1, 3
+    and 4, which are scored only. A detach placed before the rollout, inside ``_sequence_predictions`` for
+    instance, would cut the restart inputs' gradient as well and still train without error."""
     from insight.losses import lewm as lewm_losses
 
     torch.manual_seed(0)
@@ -427,33 +426,23 @@ def test_target_stopgrad_stops_the_latent_terms_gradient_at_the_target(name, ext
     actions = torch.randn(B, T, D)
     module, batch = sequence_module(first, rest, actions)
     module.decoder = torch.nn.Sequential(torch.nn.Linear(D, 12), torch.nn.Unflatten(1, (3, 2, 2)))
-
-    def latent_grads(target_stopgrad):
-        output = getattr(lewm_losses, name)(
-            module,
-            batch,
-            "fit",
-            history_size=1,
-            num_preds=T - 1,
-            sigreg_weight=0.0,
-            target_stopgrad=target_stopgrad,
-            **extra,
-        )
-        grad_first, grad_rest, *grad_pred = torch.autograd.grad(
-            output["pred_loss"],
-            [first, rest, *module.model.predictor.parameters()],
-            allow_unused=True,
-        )
-        return output["pred_loss"], grad_first, grad_rest, grad_pred
-
-    loss_off, _, rest_off, _ = latent_grads(False)
-    loss_on, first_on, rest_on, pred_on = latent_grads(True)
-    # A full rollout feeds only the first frame to the predictor, so ``rest`` is pure target.
-    torch.testing.assert_close(loss_on, loss_off)
-    assert rest_off.abs().sum() > 0
-    assert rest_on is None or rest_on.abs().sum() == 0
-    assert first_on.abs().sum() > 0
-    assert sum(g.abs().sum() for g in pred_on) > 0
+    output = getattr(lewm_losses, name)(
+        module,
+        batch,
+        "fit",
+        history_size=1,
+        num_preds=T - 1,
+        sigreg_weight=0.0,
+        reset_schedule=[[0, 2]],
+        target_stopgrad=True,
+        **extra,
+    )
+    grad_first, grad_rest = torch.autograd.grad(output["pred_loss"], [first, rest])
+    assert grad_first.abs().sum() > 0
+    # With k = 2 the rollout restarts at frames 0 and 2, so frame 2 is both an input and a target, while
+    # frames 1, 3 and 4 are targets only and the detached target leaves them no gradient.
+    assert grad_rest[:, 1].abs().sum() > 0
+    assert grad_rest[:, [0, 2, 3]].abs().sum() == 0
 
 
 @pytest.mark.parametrize("condition", ["clean", "noise_episode", "noise_frame"])
