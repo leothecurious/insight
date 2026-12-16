@@ -1,0 +1,10 @@
+# @package data.frames.nuisance
+# Three corner tags whose colours drift linearly within an episode: colour(t) = colour(0) + t * velocity,
+# with one velocity drawn per episode. Colours wrap modulo 256, so a drifted tag stays in range.
+tag:
+  _target_: insight.data.nuisance.CornerSquare
+  size: 6 # patch side, px
+  vary: drift # temporal mode: episode | frame | drift | walk
+  positions: [[0, 0], [0, 16], [16, 0]] # top-left (row, col) of each tag, px; fits a 28 px frame
+  rate: 2.0 # drift speed, colour units (0-255) per step, velocity uniform in (-rate, rate)
+  seed: ${seed}
