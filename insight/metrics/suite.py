@@ -171,11 +171,12 @@ def rollout_probe(lat, max_train=None, max_test=None, seed=0, targets=None, fits
     summary averages timestep Euclidean RMSEs, rather than pooling frames.
     ``r`` is the mean RMSE over that of a predictor that always says the centre.
 
-    ``fits`` selects the readouts to report: ``shared`` is the joint fit, ``per_step`` one readout
-    per open-loop step, ``shared_matched`` the shared fit on a random subsample of one step's train
-    frames and ``observed`` a readout fit on the observed embeddings of the train frames and
-    applied to the predictions. Without ``fits`` the result is the shared fit's; with it, every fit
-    name maps to the same fields. ``targets`` reports the one shared readout whatever ``fits`` says.
+    The joint fit's fields stay at the top level of the result, unchanged key for key, so old and
+    new records compare. ``fits`` adds readouts under one ``fits`` key, each with the same fields:
+    ``per_step`` one readout per open-loop step, ``shared_matched`` the joint fit on a random
+    subsample of one step's train frames and ``observed`` a readout fit on the observed embeddings
+    of the train frames and applied to the predictions. Listing ``shared`` adds nothing. ``targets``
+    reports the one shared readout whatever ``fits`` says.
 
     ``targets`` maps a name to the ``(x, y)`` target names of one dot. It reads every dot from one
     readout fitted on all their coordinates, as Sobal et al.'s 3-dots probe does (a linear readout's
@@ -251,9 +252,13 @@ def rollout_probe(lat, max_train=None, max_test=None, seed=0, targets=None, fits
         }
         return results
 
+    shared = scored("shared")
     if targets is not None or fits is None:
-        return scored("shared")
-    return {fit: scored(fit) for fit in fits}
+        return shared
+    extra = {fit: scored(fit) for fit in fits if fit != "shared"}
+    if not extra:
+        return shared
+    return {**shared, "fits": extra}
 
 
 def frame_probe(lat, **params):

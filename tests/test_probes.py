@@ -167,17 +167,17 @@ def test_rollout_probe_per_step_and_observed_fits():
         predicted_z=torch.tensor(target + shift[None], dtype=torch.float32),
     )
     result = suite.run(
-        lat,
-        [{"name": "rollout_probe", "fits": ["shared", "per_step", "shared_matched", "observed"]}],
+        lat, [{"name": "rollout_probe", "fits": ["per_step", "shared_matched", "observed"]}]
     )["rollout_probe"]
 
+    # The top level keeps the shared readout's fields; the extra fits report under fits.
     # Each step's readout undoes its own shift exactly on that step's frames.
-    np.testing.assert_allclose(result["per_step"]["rmse_per_step"], [0.0, 0.0], atol=1e-9)
+    np.testing.assert_allclose(result["fits"]["per_step"]["rmse_per_step"], [0.0, 0.0], atol=1e-9)
     # The identity readout of the observed embeddings errs by the step's shift on the predictions.
-    np.testing.assert_allclose(result["observed"]["rmse_per_step"], [0.0, 0.25], atol=1e-6)
+    np.testing.assert_allclose(result["fits"]["observed"]["rmse_per_step"], [0.0, 0.25], atol=1e-6)
     # One step of the 12 train windows is 12 frames, the size shared_matched fits on.
-    assert result["shared_matched"]["n_train"] == 12
-    assert result["shared"]["r"] > result["per_step"]["r"]
+    assert result["fits"]["shared_matched"]["n_train"] == 12
+    assert result["r"] > result["fits"]["per_step"]["r"]
 
 
 def test_rollout_probe_reads_each_dot_from_its_own_targets():
