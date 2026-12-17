@@ -1,0 +1,11 @@
+# @package data.frames.nuisance
+# Uniform noise whose background is redrawn at each transition with probability 1 - p: the refresh event
+# at step t is a pure function of (seed, episode, t), and the background at t is the draw keyed by the
+# last refresh step at or before t. Adjacent frames share the background with probability p, and the
+# chance of no refresh over h transitions is p^h.
+noise:
+  _target_: insight.data.nuisance.UniformNoise
+  alpha: 1.5 # signal-to-noise ratio; uint8 frames are rescaled by 1 / (1 + alpha)
+  vary: refresh # temporal mode: episode | frame | drift | walk | mixture | refresh
+  p: 0.8 # keep probability: the background survives a transition with probability p
+  seed: ${seed}

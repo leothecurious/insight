@@ -16,10 +16,16 @@ tag, where each patch sits (``positions``):
 - ``drift``: the state moves by a per-episode velocity, ``state(t) = state(0) + t * velocity``.
 - ``walk``: the state accumulates seeded Gaussian steps of std ``sigma``,
   ``state(t) = state(0) + sum_{i=1..t} N(0, sigma^2)``.
+- ``mixture``: one Bernoulli(p) per episode holds the state through the episode, else it is redrawn every
+  frame; ``UniformNoise`` only.
+- ``refresh``: each transition keeps the state with probability p, else redraws it, so the state at step t
+  is the draw keyed by the last refresh step at or before t; ``UniformNoise`` only.
 
 ``episode`` and ``frame`` draw the state from ``(seed, episode)`` or ``(seed, episode, step)``; ``drift``
-and ``walk`` build on the same draws. States are wrapped into range when drawn -- colours modulo 256, noise
-offsets modulo the frame -- so a drifted or walked state still renders valid pixels.
+and ``walk`` build on the same draws; ``mixture`` and ``refresh`` choose between or key those draws with
+seeded Bernoulli draws of hold probability ``p``, so an adjacent pair shares the state with probability
+``p`` in both. States are wrapped into range when drawn -- colours modulo 256, noise offsets modulo the
+frame -- so a drifted or walked state still renders valid pixels.
 """
 
 import math
@@ -64,6 +70,7 @@ def draw(seed, episode, step, k):
 _FIELD = 1 << 22
 _TAG_COLOUR, _TAG_VELOCITY, _TAG_WALK = 0, _FIELD, 2 * _FIELD
 _NOISE_OFFSET, _NOISE_VELOCITY, _NOISE_WALK = 3 * _FIELD, 4 * _FIELD, 5 * _FIELD
+_NOISE_HOLD, _NOISE_REFRESH = 6 * _FIELD, 7 * _FIELD
 
 
 def _unit(seed, episode, step, index):
@@ -122,6 +129,28 @@ def _walk(seed, episode, step, n, sigma, index):
     cum = torch.cat([cum.new_zeros(*episode.shape, 1, n), cum], dim=-2)
     at = step.unsqueeze(-1).unsqueeze(-1).expand(*step.shape, 1, n)
     return cum.gather(-2, at).squeeze(-2).float()
+
+
+def _last_refresh(seed, episode, step, p, index):
+    """The last refresh step at or before each row's ``step``, shaped like ``step``.
+
+    The transition into step ``t >= 1`` keeps the state with probability ``p``: its refresh event is a
+    uniform draw at ``index`` of ``(seed, episode, t)``, which refreshes once it reaches ``p``, and step 0
+    always refreshes. Each row scans the events at steps 1..max_step, takes the running max of the
+    refreshing steps and gathers its own entry, so its key is a pure function of ``(seed, episode)`` and
+    the steps up to the row's, not of the batch's longest step. ``step`` None gives step 0 everywhere.
+    """
+    if step is None:
+        return episode.new_zeros(*episode.shape)
+    episode, step = episode.long(), step.long()
+    max_step = int(step.max().item())
+    steps = torch.arange(1, max_step + 1, device=step.device, dtype=step.dtype)
+    u = _unit(seed, episode[..., None, None], steps.view(1, -1, 1), index).squeeze(-1)
+    refresh = u >= p
+    refresh = torch.cat([refresh.new_ones(*episode.shape, 1), refresh], dim=-1)
+    pos = torch.arange(max_step + 1, device=step.device, dtype=step.dtype)
+    last = torch.cummax(torch.where(refresh, pos, -1), dim=-1).values
+    return last.gather(-1, step[..., None]).squeeze(-1)
 
 
 class CornerSquare:
@@ -189,35 +218,53 @@ class UniformNoise:
 
     Z is drawn per pixel and shared by the three channels, and its marginal is U[0, 1) for every ``k``, so
     ``alpha`` sets the noise amplitude whatever the other knobs are. ``vary`` is the temporal mode of the
-    noise state (``episode``, ``frame``, ``drift``, ``walk``); see the module docstring. ``k`` is the number
-    of independent noise components, each a per-episode pattern rolled by its own seeded offset and summed
-    modulo 1; it needs ``drift`` or ``walk``, which carry the components. ``patch`` is a
-    ``(size, row, col)`` box to blend inside, or None for the whole frame; the pixels outside keep their
-    values. ``rate`` and ``sigma`` are the drift speed and walk step size, in fractions of H * W per step,
-    and a raster-order roll: one unit of offset moves the pattern a whole frame, so the same ``rate`` moves
-    about as many pixels per step as the frame is wide. ``episode`` and ``frame`` draw Z per pixel from
-    ``(seed, episode)`` or ``(seed, episode, step)``; ``drift`` and ``walk`` keep a per-episode pattern and
-    move its offset. Dividing by ``1 + alpha`` keeps a uint8 frame in range at the paper's signal-to-noise
-    ratio. A float frame has no range to keep and gets ``o + alpha * 255 * Z``, following the authors' code
+    noise state (``episode``, ``frame``, ``drift``, ``walk``, ``mixture``, ``refresh``); see the module
+    docstring. ``k`` is the number of independent noise components, each a per-episode pattern rolled by
+    its own seeded offset and summed modulo 1; it needs ``drift`` or ``walk``, which carry the components.
+    ``patch`` is a ``(size, row, col)`` box to blend inside, or None for the whole frame; the pixels outside
+    keep their values. ``rate`` and ``sigma`` are the drift speed and walk step size, in fractions of H * W
+    per step, and a raster-order roll: one unit of offset moves the pattern a whole frame, so the same
+    ``rate`` moves about as many pixels per step as the frame is wide. ``episode`` and ``frame`` draw Z per
+    pixel from ``(seed, episode)`` or ``(seed, episode, step)``; ``drift`` and ``walk`` keep a per-episode
+    pattern and move its offset; ``mixture`` and ``refresh`` draw a seeded Bernoulli of hold probability
+    ``p``: ``mixture`` holds the per-episode pattern through the episode with probability ``p`` and
+    redraws it per frame otherwise, and ``refresh`` keeps the pattern across a transition with probability
+    ``p``, so the pattern at ``step`` is the draw keyed by the last refresh step at or before it. Dividing
+    by ``1 + alpha`` keeps a uint8 frame in range at the paper's signal-to-noise ratio. A float frame has
+    no range to keep and gets ``o + alpha * 255 * Z``, following the authors' code
     (vladisai/JEPA_SSL_NeurIPS_2022 at 03eb1730, ``data/single.py``).
     """
 
-    def __init__(self, alpha, vary="frame", seed=0, k=1, rate=None, sigma=None, patch=None):
-        assert vary in ("episode", "frame", "drift", "walk"), vary
-        if vary in ("episode", "frame"):
+    def __init__(self, alpha, vary="frame", seed=0, k=1, rate=None, sigma=None, patch=None, p=0.8):
+        assert vary in ("episode", "frame", "drift", "walk", "mixture", "refresh"), vary
+        if vary in ("episode", "frame", "mixture", "refresh"):
             assert k == 1, "k components need drift or walk, which carry the offsets"
         if vary == "drift":
             assert rate is not None, "drift needs an explicit rate"
         if vary == "walk":
             assert sigma is not None, "walk needs an explicit sigma"
         self.alpha, self.vary, self.seed = alpha, vary, seed
-        self.k, self.rate, self.sigma, self.patch = k, rate, sigma, patch
+        self.k, self.rate, self.sigma, self.patch, self.p = k, rate, sigma, patch, p
 
     def pattern(self, episode, step, height, width):
         """Z of ``(..., H, W)`` for the int tensors of dataset ids ``episode`` and ``step``."""
-        if self.vary in ("episode", "frame"):
+        if self.vary == "mixture":
             pixel = torch.arange(height * width, device=episode.device)
-            z = _uniform(self.seed, episode, step if self.vary == "frame" else None, pixel)
+            held = _uniform(self.seed, episode, None, _NOISE_HOLD) < self.p
+            z = torch.where(
+                held,
+                _uniform(self.seed, episode, None, pixel),
+                _uniform(self.seed, episode, step, pixel),
+            )
+            return z.reshape(*episode.shape, height, width)
+        if self.vary in ("episode", "frame", "refresh"):
+            pixel = torch.arange(height * width, device=episode.device)
+            key = None
+            if self.vary == "frame":
+                key = step
+            elif self.vary == "refresh":
+                key = _last_refresh(self.seed, episode, step, self.p, _NOISE_REFRESH)
+            z = _uniform(self.seed, episode, key, pixel)
             return z.reshape(*episode.shape, height, width)
         return self._shifted(episode, step, height, width)
 

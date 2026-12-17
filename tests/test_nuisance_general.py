@@ -71,3 +71,21 @@ def test_state_depends_only_on_episode_and_step():
     one = CornerSquare(5, "walk", 7, sigma=4.0, positions=[[0, 0]])
     two = CornerSquare(5, "walk", 7, sigma=4.0, positions=[[0, 0], [16, 0]])
     assert torch.equal(one.state(episode, step), two.state(episode, step)[..., :1, :])
+
+
+def test_persistence_endpoints_render_like_episode_and_frame():
+    """A flipped hold comparison or a mis-keyed refresh scan would silently change the persistence law:
+    mixture at p = 1 holds every episode, so it must render exactly as episode, and mixture and refresh at
+    p = 0 redraw every frame, so they must render exactly as frame."""
+    episode, step = torch.tensor([[0, 1], [2, 3]]), torch.tensor([[0, 6], [7, 8]])
+    frames = torch.zeros(2, 2, 8, 8, 3, dtype=torch.uint8)
+    episode_mode = UniformNoise(1.5, "episode", 5)(frames, episode)
+    frame_mode = UniformNoise(1.5, "frame", 5)(frames, episode, step)
+    cases = [
+        (1.0, "mixture", episode_mode),
+        (0.0, "mixture", frame_mode),
+        (0.0, "refresh", frame_mode),
+    ]
+    for p, vary, want in cases:
+        got = UniformNoise(1.5, vary, 5, p=p)(frames, episode, step)
+        assert torch.equal(got, want), (vary, p)
