@@ -4,6 +4,10 @@
 # shuffled_rollout_probe from predictions started at another sequence's frame, and action_probe from the
 # actions alone.
 # The readout is fit on 30,000 probe sequences where Sobal et al. use 300,000.
+# The extra rollout_probe fits separate a position error from embeddings that keep the shared readout's
+# coordinates: one readout per step, the shared fit at one step's size, and a readout fit on the
+# observed embeddings. They report under one fits key; the shared readout stays at the top level.
+# latent_spread compares the observed and predicted embeddings' spread.
 windows:
   frames: 17
   min_frames: 17
@@ -13,9 +17,10 @@ windows:
   batch_size: 256
 # The rollout readouts run before state_probe, whose idle worker processes keep their memory.
 metrics:
-  - {name: rollout_probe}
+  - {name: rollout_probe, fits: [per_step, shared_matched, observed]}
   - {name: shuffled_rollout_probe}
   - {name: action_probe}
+  - {name: latent_spread}
   - {name: state_probe, groups: [state], kinds: [linear, mlp], windows: [1]}
   - {name: rank_spectrum, frame: null, max_frames: 20000}
 pairs: null
