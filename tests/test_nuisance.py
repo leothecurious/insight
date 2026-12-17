@@ -2,9 +2,10 @@ import pytest
 import torch
 from stable_pretraining.data import dataset_stats
 from torch.utils.data import DataLoader
+from torchvision.io import write_png
 from toy import DEVICE, STEPS, build_toy_dot, draw, rgb
 
-from insight.data.nuisance import UniformNoise
+from insight.data.nuisance import UniformNoise, WoodBackground
 from insight.envs.moving_dot import SIGMA
 
 
@@ -109,3 +110,27 @@ def test_noise_is_fixed_per_episode_or_redrawn_per_frame(tmp_path, monkeypatch, 
     assert within.mean() > 0.1 if vary == "frame" else within.max() < 0.01
     assert (z[0, 0] - z[-1, 0]).abs().mean() > 0.1
     assert 0.4 < z.mean() < 0.6
+
+
+def test_wood_replaces_the_white_background_per_episode(tmp_path):
+    """A crop keyed by step or by batch position, or a mask that also catches the foreground or stops
+    below the threshold, would train on other pixels without failing."""
+    grid = torch.arange(48, dtype=torch.uint8).reshape(6, 8)
+    path = tmp_path / "wood.png"
+    write_png(torch.stack([grid, 255 - grid, grid]), str(path))
+    overlay = WoodBackground(path, seed=1, threshold=245)
+
+    frames = torch.full((2, 2, 4, 4, 3), 255, dtype=torch.uint8)
+    frames[0, 0, 1, 1] = torch.tensor([10, 20, 30], dtype=torch.uint8)
+    frames[0, 0, 2, 2] = torch.tensor([245, 245, 244], dtype=torch.uint8)
+    frames[0, 1, 3, 3] = torch.tensor([245, 245, 245], dtype=torch.uint8)
+    episode = torch.tensor([[4, 4], [9, 9]])
+    out = overlay(frames, episode, torch.tensor([[0, 1], [0, 3]]))
+
+    assert out[0, 0, 1, 1].tolist() == [10, 20, 30]
+    assert out[0, 0, 2, 2].tolist() == [245, 245, 244]
+    assert out[0, 1, 3, 3].tolist() != [245, 245, 245]
+    assert (out[:, 0, 0, 0] == out[:, 1, 0, 0]).all()  # both steps of an episode draw its crop
+    assert (out[0, :, 0, 0] != out[1, :, 0, 0]).any()  # another episode draws another crop
+    again = overlay(frames.flip(0), episode.flip(0), torch.tensor([[11, 17], [21, 23]]))
+    assert (again == out.flip(0)).all()
