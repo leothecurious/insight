@@ -498,3 +498,33 @@ def test_motionjepa_trains_both_branches_on_signed_differences_of_consecutive_fr
     grad = torch.autograd.grad(output["pred_loss"], emb)[0]
     assert grad[:, 0].abs().sum() > 0  # the main prediction reads the first frame's embedding
     assert grad[:, -1].abs().sum() > 0  # and its target stays in the graph
+
+
+def test_inverse_dynamics_scores_action_t_on_the_pair_t_t_plus_one_and_trains_every_frame():
+    """The head must read frames t and t + 1 and be scored against action t, with the window's last action
+    unused, and the term must reach the embedding of every frame, both as the start and as the end of a
+    pair. A pairing off by one or a detached end would train and log without error."""
+    torch.manual_seed(0)
+    with initialize_config_dir(str(CONFIGS), version_base=None):
+        cfg = compose(
+            "train",
+            overrides=["+experiment=inverse_dynamics/lewm_idm", "model.action_encoder.input_dim=2"],
+        )
+    models = {"model": instantiate(cfg.model)}
+    models |= {name: instantiate(c) for name, c in cfg.loss.modules.items()}
+    models |= {name: instantiate(c) for name, c in cfg.loss.regularizers.items()}
+    module = SimpleNamespace(**models, log=lambda *a, **k: None, log_dict=lambda *a, **k: None)
+    batch = {"pixels": torch.randn(2, 4, 3, 224, 224), "action": torch.randn(2, 4, 2)}
+    action = batch["action"].clone()
+    output = instantiate(cfg.loss.forward)(module, batch, "fit")
+
+    emb = output["emb"]
+    expected = torch.stack(
+        [
+            (module.inverse_head(emb[:, t], emb[:, t + 1]) - action[:, t]).pow(2).mean()
+            for t in range(emb.shape[1] - 1)
+        ]
+    ).mean()
+    torch.testing.assert_close(output["inverse_loss"], expected)
+    grad = torch.autograd.grad(output["inverse_loss"], emb)[0]
+    assert (grad.abs().sum((0, 2)) > 0).all()
