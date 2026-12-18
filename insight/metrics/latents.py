@@ -56,7 +56,9 @@ def extract(model, loader, transform, precision="fp32", rollout=False, *, embedd
     ``history`` frames and the actions after them, as LeWM's rollout takes them: ``history - 1``
     executed action blocks, then the candidates from the block that leaves the last context frame.
     ``predicted_z`` holds the projected embeddings. ``shuffled_z`` holds the same rollout started from
-    the context frames of the previous window of the batch.
+    the context frames and executed actions of the previous window of the batch, followed by this
+    window's candidates. With ``rollout`` the result also holds ``history``, which the readouts use
+    to start at the last context frame.
     """
     device = next(model.parameters()).device
     transform.to(device)
@@ -87,7 +89,8 @@ def extract(model, loader, transform, precision="fp32", rollout=False, *, embedd
                 # The fork gives both rollouts the same random draws, for models that sample.
                 with torch.random.fork_rng([device] if device.type == "cuda" else []):
                     shuffled = model.rollout(
-                        {"pixels": context.roll(1, 0), "action_history": past}, candidates
+                        {"pixels": context.roll(1, 0), "action_history": past.roll(1, 0)},
+                        candidates,
                     )
                 predicted = model.rollout({"pixels": context, "action_history": past}, candidates)
                 out["predicted_z"].append(predicted["predicted_emb"][:, 0].float().cpu())
