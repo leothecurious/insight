@@ -79,13 +79,26 @@ def control_mae(state_tr, y_tr, state_te, y_te, angle, seed=0):
     return mae(decode_target(m.predict(state_te), angle), y_te, angle)
 
 
-def probe_errors(kind, X_tr, y_tr, X_te, y_te, angle, control, seed=0):
+def probe_errors(kind, X_tr, y_tr, X_te, y_te, angle, control, seed=0, steps=None, n_steps=None):
     """Fit one probe for one target; MAE, eps, R^2 and Pearson r on test.
 
-    For angles R^2 and r are taken over the (cos, sin) outputs.
+    For angles R^2 and r are taken over the (cos, sin) outputs. With ``steps``, the step of each
+    test row, the same fit is also scored on each step's rows, as a list of ``n_steps`` scores
+    (None where a step has no test rows) under ``per_step``, against the same control.
     """
     m = fit_probe(kind, X_tr, encode_target(y_tr, angle), seed)
     p = m.predict(X_te).reshape(len(X_te), -1)
+    out = _scores(p, y_te, angle, control)
+    if steps is not None:
+        out["per_step"] = [
+            _scores(p[steps == k], y_te[steps == k], angle, control) if (steps == k).any() else None
+            for k in range(n_steps)
+        ]
+    return out
+
+
+def _scores(p, y_te, angle, control):
+    """MAE, eps, R^2 and Pearson r of probe outputs ``p`` against the targets ``y_te``."""
     y = encode_target(y_te, angle)
     err = mae(decode_target(p, angle), y_te, angle)
     r = [
