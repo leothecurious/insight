@@ -16,10 +16,12 @@ Each knob is off by default and then leaves the release unchanged:
 - ``decoy``: a second cactus, in its own lane above the jump, with the real cactus's sprite and speed law
   and its own phase and speed. It never collides.
 - ``ceiling``: ``(low, high)`` of a per-episode height, uniform and constant within the episode. It is
-  drawn as a bar and stops the jump there, so the dino lands sooner and may jump again.
-- ``lamp``: an indicator that row ``t + 1`` draws, lit when action ``t`` was a jump, on every row. With
-  ``"replay"`` it is lit by the jump of the previous environment in the batch instead, so it has the
-  actions' marginal and is independent of the episode's own actions when the episodes' actions are.
+  drawn as a bar and stops the jump there, so the dino lands sooner and may jump again. Start states are
+  drawn without it, so a start may hold the dino above the bar, and the first step caps it.
+- ``lamp``: an indicator that row ``t + 1`` draws, lit when action ``t`` was a jump; the first row's lamp
+  is off. With ``"replay"`` it is lit by the jump of the previous environment in the batch instead, so
+  it has the actions' marginal and is independent of the episode's own actions when the episodes'
+  actions are.
   Replay needs a batch of at least two environments to step.
 - ``cloud_scale``: a scale on the cloud shapes; 1 is the release.
 """
@@ -410,7 +412,7 @@ class Dino(snv.Env):
 
         Clouds, cactus and tint are drawn uniformly, the dino starts on the ground with all hearts, and
         64 steps of random jumps scatter them; a random one of those rows is the start, with hearts, cloud
-        height and tint redrawn.
+        height and tint redrawn. The decoy and the ceiling are drawn after that, and the lamp starts off.
         """
 
         def uniform(low=0.0, high=1.0):
@@ -420,11 +422,7 @@ class Dino(snv.Env):
         for column in (CLOUD0, CACTUS_X, CACTUS_V, CLOUD_H, TINT, CLOUD1, CLOUD2):
             warm[:, column] = uniform()
         warm[:, DINO_VY], warm[:, HEARTS] = 0.5, 1.0
-        warm[:, CEILING] = 1.0  # no cap
-        if self.decoy:
-            warm[:, DECOY_X], warm[:, DECOY_V] = uniform(), uniform()
-        if self.ceiling is not None:
-            warm[:, CEILING] = uniform(*self.ceiling)
+        warm[:, CEILING] = 2.0  # above any reachable height: the warm-up is the release's, uncapped
         jumps = torch.from_numpy(rng.integers(0, 2, size=(n, WARMUP_STEPS))).float()
         history = [warm]
         for i in range(WARMUP_STEPS - 1):
@@ -434,6 +432,13 @@ class Dino(snv.Env):
             torch.from_numpy(rng.integers(1, N_HEARTS + 1, size=n)).float() / N_HEARTS
         )
         start[:, CLOUD_H], start[:, TINT] = uniform(), uniform()
+        # The knobs' fields come last and are drawn whether or not a knob is on, so the other columns and
+        # the stream of later resets are the same for every knob setting.
+        decoy_x, decoy_v = uniform(), uniform()
+        ceiling = uniform(*(self.ceiling or (1.0, 1.0)))
+        start[:, DECOY_X], start[:, DECOY_V] = (decoy_x, decoy_v) if self.decoy else (0.0, 0.0)
+        start[:, CEILING] = ceiling  # 1 (no cap) when the ceiling is off
+        start[:, LAMP] = 0.0  # no action precedes the first row
         return start
 
     def sample_states(self, batch, rng=None):
