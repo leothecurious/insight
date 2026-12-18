@@ -147,9 +147,8 @@ def test_two_frame_rollout_continues_from_the_last_context_frame_with_the_action
     )
     result = suite.run(lat, [{"name": "rollout_probe"}])["rollout_probe"]
     assert result["n_test_per_step"] == [10, 10, 10]
-    copy = result["copy_first_control"]["rmse_per_step"]
-    assert copy[0] == 0.0
-    assert copy[1] > 0.0
+    # The predictions equal the true positions, so a readout aligned with the targets is exact.
+    assert result["mean_rmse"] < 1e-6
 
 
 @pytest.mark.parametrize(("lag", "readable"), [(1, True), (0, False)])
