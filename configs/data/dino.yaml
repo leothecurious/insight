@@ -1,6 +1,7 @@
 # Dino (insight.envs.dino) recorded by scripts/collect.py data=dino policy=bernoulli. The state column holds
-# the release's 10 fields in its order, then the knobs' decoy x and speed, ceiling height and lamp; the knobs
-# are env kwargs of the frame spec, off by default, and a knob that is off leaves its columns constant.
+# the release's 10 fields in its order, then the knobs' decoy x and speed, ceiling height and lamp. The knobs
+# are env kwargs of the frame spec, off by default; a knob that is off leaves its columns constant, so
+# measure, which refuses constant targets, needs the targets of the knobs that are off removed.
 dataset:
   name: dino_train.h5
   frameskip: 1

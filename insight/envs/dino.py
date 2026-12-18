@@ -420,7 +420,9 @@ class Dino(snv.Env):
         for column in (CLOUD0, CACTUS_X, CACTUS_V, CLOUD_H, TINT, CLOUD1, CLOUD2):
             warm[:, column] = uniform()
         warm[:, DINO_VY], warm[:, HEARTS] = 0.5, 1.0
-        warm[:, DECOY_X], warm[:, DECOY_V], warm[:, CEILING] = uniform(), uniform(), 1.0
+        warm[:, CEILING] = 1.0  # no cap
+        if self.decoy:
+            warm[:, DECOY_X], warm[:, DECOY_V] = uniform(), uniform()
         if self.ceiling is not None:
             warm[:, CEILING] = uniform(*self.ceiling)
         jumps = torch.from_numpy(rng.integers(0, 2, size=(n, WARMUP_STEPS))).float()
