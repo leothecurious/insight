@@ -10,10 +10,15 @@ The file is written with h5py, as stable-envs ``examples/lewm/make_dataset.py`` 
 file takes 10.4 GB of RAM at peak, against 0.9 GB for contiguous columns.
 """
 
+import json
+
 import h5py
 import numpy as np
 import stable_envs as snv
 import torch
+from omegaconf import OmegaConf
+
+KWARGS_ATTR = "env_kwargs"
 
 
 def collect(path, frames, policy, sequences, steps, seed, first_episode, chunk, device="cpu"):
@@ -32,6 +37,11 @@ def collect(path, frames, policy, sequences, steps, seed, first_episode, chunk, 
     length = steps + 1
     path.parent.mkdir(parents=True, exist_ok=True)
     with h5py.File(path, "x") as f:
+        if spec.get("kwargs"):
+            # The settings that shaped the rows; ``insight.data.build`` refuses to draw them with others.
+            f.attrs[KWARGS_ATTR] = json.dumps(
+                OmegaConf.to_container(OmegaConf.create(spec["kwargs"])), sort_keys=True
+            )
         f["ep_len"] = np.full(sequences, length, np.int32)
         f["ep_offset"] = np.arange(sequences, dtype=np.int64) * length
         for first in range(0, sequences, chunk):

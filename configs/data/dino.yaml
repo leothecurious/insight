@@ -12,7 +12,7 @@ normalize: [action]
 split: {val: {name: dino_val.h5}}
 frames:
   env: Dino
-  size: ${img_size}
+  size: ${img_size} # the release draws at 112; a Dino experiment sets img_size: 112
   kwargs: {decoy: false, ceiling: null, lamp: null, cloud_scale: 1.0}
   leaves:
     cloud0_scroll: {leaf: clouds.scroll0, column: state, columns: [0, 1]}
