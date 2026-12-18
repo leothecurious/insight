@@ -48,8 +48,6 @@ class ThreeDots(snv.Env):
     action_dim = 2  # the action dot's move; the random dot's moves are drawn inside the environment
     action_low, action_high = -MAX_STEP, MAX_STEP
     default_size = 32
-    MARGIN = MARGIN
-    action_leaf = "action_dot.position"
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
