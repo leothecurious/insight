@@ -1,7 +1,6 @@
 # Dino (insight.envs.dino) recorded by scripts/collect.py data=dino policy=bernoulli. The state column holds
 # the release's 10 fields in its order, then the knobs' decoy x and speed, ceiling height and lamp. The knobs
-# are env kwargs of the frame spec, off by default; a knob that is off leaves its columns constant, so
-# measure, which refuses constant targets, needs the targets of the knobs that are off removed.
+# are env kwargs of the frame spec, off by default.
 dataset:
   name: dino_train.h5
   frameskip: 1
@@ -32,7 +31,7 @@ frames:
     lamp: {leaf: lamp.on, column: state, columns: [13, 14]}
 # Measure fits its probes on the windows of the first file and scores them on the second; the action
 # scalers still come from the training file. The targets are the release's state groups (Cactus, Clouds,
-# Dino, Hearts, Sky), then the knobs' fields.
+# Dino, Hearts, Sky).
 measure:
   files: [dino_probe.h5, dino_test.h5]
   columns:
@@ -46,6 +45,3 @@ measure:
     - {name: dino_y, column: state, index: 1}
     - {name: hearts, column: state, index: 5}
     - {name: sky_tint, column: state, index: 7}
-    - {name: decoy_x, column: state, index: 10}
-    - {name: ceiling_height, column: state, index: 12}
-    - {name: lamp, column: state, index: 13}
