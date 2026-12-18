@@ -31,16 +31,21 @@ def test_the_physics_ignore_the_render_size():
     assert (states[0] == states[1]).all()
 
 
-def test_the_lamp_replay_ignores_the_actions_that_the_coupled_lamp_shows():
-    """The replay arm is a control only while its lamp is independent of the episode's actions."""
+def test_the_replayed_lamp_is_independent_of_the_episodes_own_actions():
+    """The replay arm is a control only while its lamp does not follow the episode's own actions, and the
+    coupled lamp must keep following them on dead rows too."""
     jumps = torch.randint(0, 2, (32, 24, 1), generator=torch.Generator().manual_seed(0)).float()
+    flipped = jumps.clone()
+    flipped[5] = 1 - flipped[5]
     lamps = {}
-    for mode, actions in (("coupled", jumps), ("replay", jumps), ("replay_flipped", 1 - jumps)):
-        with snv.make("Dino", num_envs=32, device="cpu", lamp=mode.split("_")[0]) as env:
-            start = env.reset(seed=0)
-            start["hearts"] = torch.ones_like(start["hearts"])  # a dead row holds still
-            env.set_state(start)
-            lamps[mode] = env.step(actions, frames=None)["states", "lamp", "on"][..., 0]
+    for name, mode, actions in (
+        ("coupled", "coupled", jumps),
+        ("replay", "replay", jumps),
+        ("flipped", "replay", flipped),
+    ):
+        with snv.make("Dino", num_envs=32, device="cpu", lamp=mode) as env:
+            env.reset(seed=0)
+            lamps[name] = env.step(actions, frames=None)["states", "lamp", "on"][..., 0]
     assert (lamps["coupled"] == jumps[..., 0]).all()
-    assert (lamps["replay"] == lamps["replay_flipped"]).all()
+    assert (lamps["replay"][5] == lamps["flipped"][5]).all()
     assert (lamps["replay"] != jumps[..., 0]).any()

@@ -17,9 +17,10 @@ Each knob is off by default and then leaves the release unchanged:
   and its own phase and speed. It never collides.
 - ``ceiling``: ``(low, high)`` of a per-episode height, uniform and constant within the episode. It is
   drawn as a bar and stops the jump there, so the dino lands sooner and may jump again.
-- ``lamp``: an indicator that row ``t + 1`` draws, lit when action ``t`` was a jump. ``"replay"`` lights
-  it with independent draws of probability ``replay_rate``, which matches the jump policy's 0.5, so only
-  the coupling to the actions differs.
+- ``lamp``: an indicator that row ``t + 1`` draws, lit when action ``t`` was a jump, on every row. With
+  ``"replay"`` it is lit by the jump of the previous environment in the batch instead, so it has the
+  actions' marginal and is independent of the episode's own actions when the episodes' actions are.
+  Replay needs a batch of at least two environments to step.
 - ``cloud_scale``: a scale on the cloud shapes; 1 is the release.
 """
 
@@ -38,7 +39,7 @@ from stable_envs.registry import register
 PHYSICS_SIZE = 112  # px; the render size the collision constants come from
 SPEED_STEP = 0.5 * (math.sqrt(5.0) - 1.0)  # golden-ratio conjugate: low-discrepancy cactus speeds
 N_HEARTS = 10
-CLOUD_SCROLL = 0.022  # mean of the three cloud speeds, per step
+CLOUD_SCROLL = 0.022  # base scroll per step, the middle layer's; the multipliers scale it
 CLOUD_SPEED_MULTS = (0.45, 1.0, 1.85)  # highest, middle, lowest cloud
 CLOUD_Y_SHIFT = 0.08
 HEARTS_PER_ROW = 5
@@ -355,7 +356,6 @@ class Dino(snv.Env):
         decoy=False,
         ceiling=None,
         lamp=None,
-        replay_rate=0.5,
         cloud_scale=1.0,
         **kwargs,
     ):
@@ -369,7 +369,7 @@ class Dino(snv.Env):
                     f"well-timed jump still clears the cactus; got {ceiling}"
                 )
         self.decoy, self.ceiling, self.lamp = bool(decoy), ceiling, lamp
-        self.replay_rate, self.cloud_scale = float(replay_rate), float(cloud_scale)
+        self.cloud_scale = float(cloud_scale)
         on = {DECOY_X: self.decoy, CEILING: ceiling is not None, LAMP: lamp is not None}
         self._drawn = [c for c in range(len(FIELDS)) if c in DRAWN or on.get(c)]
         self._hidden_columns = [c for c in range(len(FIELDS)) if c not in self._drawn]
@@ -428,7 +428,7 @@ class Dino(snv.Env):
         jumps = torch.from_numpy(rng.integers(0, 2, size=(n, WARMUP_STEPS))).float()
         history = [warm]
         for i in range(WARMUP_STEPS - 1):
-            history.append(self._advance(history[-1], jumps[:, i], rng))
+            history.append(self._advance(history[-1], jumps[:, i]))
         start = torch.stack(history, 1)[torch.arange(n), rng.integers(0, WARMUP_STEPS, size=n)]
         start[:, HEARTS] = (
             torch.from_numpy(rng.integers(1, N_HEARTS + 1, size=n)).float() / N_HEARTS
@@ -449,14 +449,18 @@ class Dino(snv.Env):
         return self.state
 
     def _step(self, actions):
+        if self.lamp == "replay" and self.B < 2:
+            raise ValueError(
+                "the replayed lamp shows another environment's jump, so it needs num_envs >= 2"
+            )
         jump = torch.as_tensor(actions, dtype=torch.float32, device=self.device)[:, 0]
-        self._scatter(self._advance(self._gather(), jump, self.rng))
+        self._scatter(self._advance(self._gather(), jump))
         return snv.StepResult({"state": self.get_state()}, batch_size=[self.num_envs])
 
-    def _advance(self, prev, jump, rng):
+    def _advance(self, prev, jump):
         """One step of ``(n, 14)`` rows; the release's ``simulate`` loop body, knobs added.
 
-        A row with no hearts left holds still. Only the lamp's replay reads ``rng``.
+        A row with no hearts left holds still, except for its lamp.
         """
         alive = _heart_count(prev[:, HEARTS]) > 0
         s = prev.clone()
@@ -509,12 +513,11 @@ class Dino(snv.Env):
         hearts = torch.where(hit, hearts - 1.0, hearts).clamp(min=0.0)
         s[:, HEARTS] = hearts / float(N_HEARTS)
 
-        if self.lamp == "coupled":
-            s[:, LAMP] = (jump >= 0.5).to(s.dtype)
-        elif self.lamp == "replay":
-            s[:, LAMP] = torch.from_numpy(rng.random(len(s)) < self.replay_rate).to(s.dtype)
-
-        return torch.where(alive.unsqueeze(-1), s, prev)
+        s = torch.where(alive.unsqueeze(-1), s, prev)
+        if self.lamp is not None:
+            shown = jump if self.lamp == "coupled" else jump.roll(1)
+            s[:, LAMP] = (shown >= 0.5).to(s.dtype)
+        return s
 
     @torch.no_grad()
     def _render(
