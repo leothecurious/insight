@@ -156,6 +156,8 @@ def test_rollout_readouts_score_each_step_against_the_state_after_the_last_conte
     for name in ("dot_x", "dot_y"):
         scores = result["rollout_state_probe"][name]["linear_w1"]
         assert scores["mae"] < 1e-5
+        # One entry per step from the last context frame on; context frames are not rollout steps.
+        assert len(scores["per_step"]) == 3
         assert scores["per_step"][0] is None
         assert all(step["mae"] < 1e-5 for step in scores["per_step"][1:])
 
