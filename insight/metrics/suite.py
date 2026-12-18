@@ -32,6 +32,15 @@ def _frames(lat, min_t=0):
     return n, t, lat.train.numpy()[n]
 
 
+def _from_context(lat):
+    """``lat`` from its last context frame on, so step k is k steps after that frame."""
+    start = lat.history - 1
+    if not start:
+        return lat
+    cut = {name: getattr(lat, name)[:, start:] for name in ("z", "action", "valid", "target")}
+    return replace(lat, **cut, predicted_z=lat.predicted_z[:, start:], shuffled_z=None, history=1)
+
+
 def _split(train, max_train, max_test, seed):
     """Index arrays of train and test frames, subsampled to the given caps."""
     rng = np.random.default_rng(seed)
@@ -167,6 +176,7 @@ def rollout_probe(lat, max_train=None, max_test=None, seed=0, targets=None, fits
 
     The linear readout is fit in float64, since a float32 fit inflates r.
 
+    Step k is k steps after the last context frame, which is step 0 for a one-frame context.
     Dot coordinates are fractions of the image side length. The paper-style
     summary averages timestep Euclidean RMSEs, rather than pooling frames.
     ``r`` is the mean RMSE over that of a predictor that always says the centre.
@@ -188,6 +198,7 @@ def rollout_probe(lat, max_train=None, max_test=None, seed=0, targets=None, fits
     """
     if lat.predicted_z is None:
         raise ValueError("rollout_probe requires predicted_z from rollout extraction")
+    lat = _from_context(lat)
     dots = {"dot": ("dot_x", "dot_y")} if targets is None else dict(targets)
     names = [name for pair in dots.values() for name in pair]
     if any(lat.target_names.count(name) != 1 for name in names):
@@ -347,7 +358,7 @@ def latent_spread(lat, max_test=None, seed=0):
     of the observed and the predicted embeddings on the test frames."""
     if lat.predicted_z is None:
         raise ValueError("latent_spread requires predicted_z from rollout extraction")
-    n, t, side = _frames(lat)
+    n, t, side = _frames(lat, lat.history - 1)
     _, te = _split(side, None, max_test, seed)
     out = {"n_test": len(te)}
     for name, embeddings in (("observed", lat.z), ("predicted", lat.predicted_z)):
