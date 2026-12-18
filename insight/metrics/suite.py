@@ -8,7 +8,7 @@ Sources:
   rollout_probe Sobal et al., arXiv 2211.10831: each dot's position read from open-loop predictions
   frame_probe, shuffled_rollout_probe, action_probe
                 rollout_probe's readout on other inputs: what one frame shows, what its score owes to the
-                right first frame, and what the actions alone give
+                right context, and what the actions alone give
   rank_spectrum EpiWM worldmodel/analysis/probes.py (the-puzzler/epijepa@0d43616)
   latent_spread the observed and the predicted embeddings' spread and norm, on test frames
 """
@@ -211,7 +211,7 @@ def rollout_probe(lat, max_train=None, max_test=None, seed=0, targets=None, fits
     predicted_z, target = lat.predicted_z.numpy(), lat.target.numpy()[:, :, columns]
     y = target[n[te], t[te]]
     centre = np.full_like(y, 0.5)
-    # The first frame's true position at every step: what a rollout that never moves the dot scores.
+    # The last context frame's true position at every step: what a rollout that never moves the dot scores.
     copy_first = target[n[te], 0]
     steps = lat.valid.shape[1]
 
@@ -278,7 +278,7 @@ def frame_probe(lat, **params):
 
 
 def shuffled_rollout_probe(lat, **params):
-    """``rollout_probe``'s readout, fitted as there, scored on rollouts from another window's first frame."""
+    """``rollout_probe``'s readout, fitted as there, scored on rollouts from another window's context."""
     test_shuffled = torch.where(lat.train[:, None, None], lat.predicted_z, lat.shuffled_z)
     return rollout_probe(replace(lat, predicted_z=test_shuffled), **params)
 
