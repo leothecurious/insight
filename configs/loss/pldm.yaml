@@ -1,0 +1,31 @@
+# PLDM: LeWM's prediction loss plus VICReg-style variance and covariance, temporal alignment and an inverse
+# head on the pair (z_t, z_{t+1}), without SIGReg. Each experiment sets the six weights.
+forward:
+  _target_: insight.losses.pldm.pldm
+  _partial_: true
+  history_size: ${wm.history_size}
+  num_preds: ${wm.num_preds}
+  std_weight: ???
+  cov_weight: ???
+  temp_align_weight: ???
+  std_t_weight: ???
+  cov_t_weight: ???
+  idm_weight: ???
+regularizers:
+  pldm:
+    _target_: stable_worldmodel.wm.loss.PLDMLoss
+modules:
+  inverse_head:
+    _target_: insight.losses.inverse_dynamics.InverseDynamicsHead
+    latent_dim: ${embed_dim}
+    action_dim: ${model.action_encoder.input_dim} # the action block of one step, set by train.py
+    input_form: pair
+    hidden_dim: 512
+    depth: 1 # one hidden layer, as stable-worldmodel's idm
+    norm_every_layer: false
+    norm_fn:
+      _target_: torch.nn.LayerNorm
+      _partial_: true
+    act_fn:
+      _target_: torch.nn.GELU
+      _partial_: true
