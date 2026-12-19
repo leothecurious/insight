@@ -1,7 +1,8 @@
 # @package _global_
 # SMWM as in the MotionJEPA release (src/models/smwm, configs/dino_smwm_default.yaml): the pair input, one
-# 256-wide ReLU hidden layer without a norm, the inverse term at weight 1 and no SIGReg. Data is chosen on the
-# command line (data=pusht or data=dino).
+# 256-wide ReLU hidden layer without a norm, the inverse term at weight 1 on the z-scored action and no SIGReg.
+# Data is chosen on the command line; smwm_dino sets Dino's data and the weight that matches the release's raw
+# actions.
 defaults:
   - override /loss: inverse_dynamics
 loss:
