@@ -45,16 +45,19 @@ def test_a_reversal_pair_differs_in_one_field_and_flips_when_resimulated():
                 assert ((hearts < before).any(1).numpy() == hit[:, world, slot]).all()
 
 
-def test_donors_follow_the_item_and_not_the_batch_order():
-    """The replayed lamp of a history must be the same whatever it is batched with: the env's own replay
-    shows the previous row's jump, so the recorded donor has to be a property of the item."""
+def test_a_history_has_one_donor_whatever_the_batch_order_or_kinds():
+    """The replayed lamp of a history must be the same in every kind that draws on it and whatever it is
+    batched with: the env's own replay shows the previous row's jump, so the recorded donor has to be a
+    property of the history."""
     rng = np.random.default_rng(0)
-    commands = (rng.random((60, 10)) < 0.5).astype(np.uint8)
+    commands = (rng.random((30, 10)) < 0.5).astype(np.uint8)
     history = np.repeat(np.arange(30), 2)
-    kind = np.tile([0, 1], 30)
-    donor = reversals.assign_donors(commands, history, kind)
+    commands = np.repeat(commands, 2, axis=0)
+    donor, donor_commands = reversals.assign_donors(commands, history)
     shuffled = rng.permutation(60)
-    again = reversals.assign_donors(commands[shuffled], history[shuffled], kind[shuffled])
-    np.testing.assert_array_equal(commands[donor][shuffled], commands[shuffled][again])
-    assert (history[donor] != history).all()
-    assert (commands[donor].sum(1) == commands.sum(1)).mean() > 0.9
+    again, again_commands = reversals.assign_donors(commands[shuffled], history[shuffled])
+    np.testing.assert_array_equal(donor[shuffled], again)
+    np.testing.assert_array_equal(donor_commands[shuffled], again_commands)
+    np.testing.assert_array_equal(donor[::2], donor[1::2])
+    assert (donor != history).all()
+    assert (donor_commands.sum(1) == commands.sum(1)).mean() > 0.9

@@ -4,7 +4,12 @@ Each item holds two worlds that share every state field except the one under tes
 ceiling height) over a three-frame context, and two candidate schedules of 0/1 actions that follow the last
 context frame. Families, per factor:
 
-- ``reversal``: schedule A is safe and B loses a heart in world 0, and the opposite in world 1.
+Safe means no heart lost within the horizon (8 steps by default). A schedule that is safe there can still hit
+soon after: for most ceiling cases the cactus has not passed the dino at the horizon, so the outcome is not
+settled (the stored end rows show where it is).
+
+- ``reversal``: schedule A is safe and B loses a heart in world 0, and the opposite in world 1 (before the order
+  of the two slots is randomized).
 - ``effect`` (ceiling only): one schedule loses a heart in one world and not in the other, and no reversal
   exists for the start. It is never a reversal.
 - ``stable``: A is safe and B loses a heart in both worlds, so the best choice does not change.
@@ -15,8 +20,9 @@ grounded in at least one world, so every other press is the same trajectory and 
 branches only at those steps. Among the schedules that qualify, the simplest are kept: fewest presses, then
 earliest, with a seeded tie-break. The order of the two candidates is randomized per item.
 
-Each item also stores one donor command sequence for the replayed lamp: another item's commands with the same
-number of jumps, the same for both worlds and both schedules and independent of any batch.
+Each history (a start, however many kinds draw on it) has one donor command sequence for the replayed lamp:
+another history's commands with the same number of jumps, the same for both worlds and both schedules and
+independent of any batch.
 
 The simulator is called through ``Dino._advance`` on ``(n, 14)`` rows, the step the environment itself runs,
 so that every schedule of every start is stepped as one batch.
@@ -209,6 +215,10 @@ def build(
     Chunk ``c`` draws from ``default_rng([seed, c])``, so the bank depends on ``chunk`` but not on how the
     chunks are scheduled. Returns the arrays of the bank, with the counts in ``meta``.
     """
+    if horizon < EFFECT_STEPS:
+        raise ValueError(
+            f"the jump effect is scored over {EFFECT_STEPS} steps, so horizon must be at least that"
+        )
     envs = environments()
     reps = {
         "low": distinct_heights(envs["ceiling"], *low),
@@ -296,6 +306,13 @@ def build(
     return finish(items, counts, seed, horizon, target, cap, chunk)
 
 
+def _first_hit(lost):
+    """1-based step of the first ``True`` along the last axis, 0 where there is none."""
+    return torch.where(
+        lost.any(-1), lost.float().argmax(-1) + 1, torch.zeros_like(lost[..., 0], dtype=torch.long)
+    )
+
+
 def _items(
     env, kind, chunk, starts, ctx_a, ctx_b, ctx_actions, future, changed, schedules, trajs, h0, h
 ):
@@ -304,9 +321,7 @@ def _items(
     ctx = torch.stack([ctx_a[starts], ctx_b[starts]], 1)  # (n, 2, 3, 14)
     rows = torch.stack([t[:, :h].transpose(1, 2) for t in trajs], 2)  # (n, world, slot, h, 14)
     lost = hearts_of(rows) < h0[:, :, None, None]
-    hit = torch.where(
-        lost.any(-1), lost.float().argmax(-1) + 1, torch.zeros(n, 2, 2, dtype=torch.long)
-    )
+    hit = _first_hit(lost)
     last = ctx[:, :, -1].reshape(-1, ctx.shape[-1])
     jump = torch.zeros(EFFECT_STEPS, dtype=torch.long)
     jump[0] = 1
@@ -317,13 +332,7 @@ def _items(
         ],
         1,
     )  # (2n, 2 schedules, steps, 14)
-    effect_hearts = hearts_of(effect)
-    effect_lost = effect_hearts < hearts_of(last)[:, None, None]
-    effect_hit = torch.where(
-        effect_lost.any(-1),
-        effect_lost.float().argmax(-1) + 1,
-        torch.zeros(len(last), 2, dtype=torch.long),
-    )
+    effect_hit = _first_hit(hearts_of(effect) < hearts_of(last)[:, None, None])
     commands = torch.cat([ctx_actions[starts].to(torch.uint8), future[starts]], 1)
     return {
         "kind": torch.full((n,), kind, dtype=torch.int8),
@@ -342,39 +351,31 @@ def _items(
     }
 
 
-def assign_donors(commands, history, kind):
-    """Per item the index of another history's commands with the same number of jumps.
+def assign_donors(commands, history):
+    """Per item the history and the commands of its donor: another history's commands with the same number of
+    jumps.
 
-    Items are ordered by jump count, history and kind, which depends on what an item is and not on where it
-    sits in the arrays. A jump count held by one item joins the next one; each group is shifted by one, or by
-    more past any item of the same history, and a group that cannot be shifted joins the next.
+    A history has one donor, shared by all its items. Histories are ordered by jump count and key, which does
+    not depend on where an item sits in the arrays; a count held by one history joins its neighbour's group, and
+    each group is shifted by one.
     """
-    count = commands.sum(1)
-    order = np.lexsort((kind, history, count))
-    groups, current = [], []
-    for i in order:
-        if len(current) >= 2 and count[i] != count[current[-1]]:
-            groups.append(current)
-            current = []
-        current.append(i)
-    if len(current) < 2 and groups:
-        groups[-1] += current
-    else:
-        groups.append(current)
-    donor = np.empty(len(count), dtype=np.int64)
-    while groups:
-        g = np.array(groups.pop(0))
-        for shift in range(1, len(g)):
-            other = np.roll(g, -shift)
-            if (history[g] != history[other]).all():
-                donor[g] = other
-                break
+    keys, first = np.unique(history, return_index=True)
+    if len(keys) < 2:
+        raise ValueError("donors need at least two histories")
+    sequences = commands[first]
+    count = sequences.sum(1)
+    order = np.argsort(count, kind="stable")
+    groups = []
+    for group in np.split(order, np.flatnonzero(np.diff(count[order])) + 1):
+        if groups and (len(group) < 2 or len(groups[-1]) < 2):
+            groups[-1] = np.concatenate([groups[-1], group])
         else:
-            # Every shift leaves an item with its own history: borrow the next group's items.
-            if not groups:
-                raise ValueError("no donor assignment avoids an item's own history")
-            groups[0] = list(g) + groups[0]
-    return donor
+            groups.append(group)
+    donor = np.empty(len(keys), dtype=np.int64)
+    for group in groups:
+        donor[group] = np.roll(group, -1)
+    item = np.searchsorted(keys, history)
+    return keys[donor][item], sequences[donor][item]
 
 
 def finish(items, counts, seed, horizon, target, cap, chunk):
@@ -382,9 +383,7 @@ def finish(items, counts, seed, horizon, target, cap, chunk):
     parts = [p for kind in items for p in items[kind]]
     keys = parts[0].keys()
     bank = {k: torch.cat([p[k] for p in parts]).numpy() for k in keys}
-    donor = assign_donors(bank["commands"], bank["history"], bank["kind"])
-    bank["donor_item"] = donor
-    bank["donor"] = bank["commands"][donor]
+    bank["donor_history"], bank["donor"] = assign_donors(bank["commands"], bank["history"])
     meta = {
         "seed": seed,
         "horizon": horizon,
