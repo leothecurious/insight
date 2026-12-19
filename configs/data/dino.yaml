@@ -1,0 +1,47 @@
+# Dino (insight.envs.dino) recorded by scripts/collect.py data=dino policy=bernoulli. The state column holds
+# the release's 10 fields in its order, then the knobs' decoy x and speed, ceiling height and lamp. The knobs
+# are env kwargs of the frame spec, off by default.
+dataset:
+  name: dino_train.h5
+  frameskip: 1
+  num_steps: ${eval:'${wm.history_size} + ${wm.num_preds}'}
+  keys_to_load: [action, state, episode_idx, step_idx]
+  keys_to_cache: ${.keys_to_load}
+ids: {episode: episode_idx, step: step_idx}
+normalize: [action]
+split: {val: {name: dino_val.h5}}
+frames:
+  env: Dino
+  size: ${img_size} # the release draws at 112; a Dino experiment sets img_size: 112
+  kwargs: {decoy: false, ceiling: null, lamp: null, cloud_scale: 1.0}
+  leaves:
+    cloud0_scroll: {leaf: clouds.scroll0, column: state, columns: [0, 1]}
+    dino_y: {leaf: dino.y, column: state, columns: [1, 2]}
+    dino_vy: {leaf: dino.vy, column: state, columns: [2, 3]}
+    cactus_x: {leaf: cactus.x, column: state, columns: [3, 4]}
+    cactus_speed: {leaf: cactus.speed, column: state, columns: [4, 5]}
+    hearts: {leaf: hearts, column: state, columns: [5, 6]}
+    cloud_height: {leaf: clouds.height, column: state, columns: [6, 7]}
+    sky_tint: {leaf: sky.tint, column: state, columns: [7, 8]}
+    cloud1_scroll: {leaf: clouds.scroll1, column: state, columns: [8, 9]}
+    cloud2_scroll: {leaf: clouds.scroll2, column: state, columns: [9, 10]}
+    decoy_x: {leaf: decoy.x, column: state, columns: [10, 11]}
+    decoy_speed: {leaf: decoy.speed, column: state, columns: [11, 12]}
+    ceiling_height: {leaf: ceiling.height, column: state, columns: [12, 13]}
+    lamp: {leaf: lamp.on, column: state, columns: [13, 14]}
+# Measure fits its probes on the windows of the first file and scores them on the second; the action
+# scalers still come from the training file. The targets are the release's state groups (Cactus, Clouds,
+# Dino, Hearts, Sky).
+measure:
+  files: [dino_probe.h5, dino_test.h5]
+  columns:
+    - {column: state, dim: 14}
+  targets:
+    - {name: cactus_x, column: state, index: 3}
+    - {name: cloud0_scroll, column: state, index: 0}
+    - {name: cloud_height, column: state, index: 6}
+    - {name: cloud1_scroll, column: state, index: 8}
+    - {name: cloud2_scroll, column: state, index: 9}
+    - {name: dino_y, column: state, index: 1}
+    - {name: hearts, column: state, index: 5}
+    - {name: sky_tint, column: state, index: 7}

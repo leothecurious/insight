@@ -1,0 +1,2 @@
+_target_: insight.policies.bernoulli.Bernoulli
+p: 0.5
