@@ -1,13 +1,13 @@
 """PLDM: LeWM's prediction loss with VICReg-style variance and covariance, temporal alignment and an
 inverse-dynamics term in place of SIGReg (Sobal et al., https://arxiv.org/abs/2502.14819).
 
-The terms are stable-worldmodel's ``PLDMLoss`` (``scripts/train/pldm.py``) and the inverse head is the
-pair-input head of ``insight.losses.inverse_dynamics``. The Dino overrides follow the MotionJEPA release
-(mkarmann/motion-jepa at 6ac707d, ``src/models/pldm/jepa.py``; CC BY-NC 4.0, so this module is
-non-commercial) in two ways that differ from stable-worldmodel: the head reads the pair in
-chronological order [z_t; z_{t+1}], where stable-worldmodel concatenates [z_{t+1}; z_t], and the
-temporal variance and covariance act on embeddings centred over time, where stable-worldmodel
-centres over the batch.
+The terms are ``stable_worldmodel.wm.loss.PLDMLoss`` (used by stable-worldmodel's
+``scripts/train/pldm.py``) and the pair-input head of ``insight.losses.inverse_dynamics``. This loss
+differs from stable-worldmodel's in two ways, for every config that uses it, both following the
+MotionJEPA release (mkarmann/motion-jepa at 6ac707d, ``src/models/pldm/jepa.py``; CC BY-NC 4.0, so this
+module is non-commercial). The head reads the pair in chronological order [z_t; z_{t+1}], where
+stable-worldmodel concatenates [z_{t+1}; z_t]. The temporal variance and covariance act on embeddings
+centred over time, where stable-worldmodel centres over the batch.
 """
 
 from __future__ import annotations
