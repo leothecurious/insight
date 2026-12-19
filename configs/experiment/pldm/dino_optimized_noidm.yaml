@@ -1,7 +1,7 @@
 # @package _global_
 # dino_optimized with the inverse term at 0, so the inverse term is the only change.
 defaults:
-  - pldm/dino_optimized
+  - /experiment/pldm/dino_optimized
 loss:
   forward:
     idm_weight: 0.0
