@@ -521,38 +521,11 @@ def test_inverse_dynamics_scores_action_t_on_the_pair_t_t_plus_one_and_trains_ev
 
 
 def test_pldm_temporal_covariance_ignores_offsets_that_do_not_vary_over_time():
-    """The temporal terms read each sample's embeddings across time, so embeddings that are constant over
-    time have zero temporal covariance. stable-worldmodel's ``PLDMLoss`` leaves the time mean in them and
-    scores about ``T / (T - 1)`` times their squared norm; it would train and log without error."""
-    from stable_worldmodel.wm.loss import PLDMLoss
+    """The temporal terms read each sample's embeddings across time, so frames repeated over time have
+    zero temporal covariance. Terms left with the time mean in them, as stable-worldmodel's ``PLDMLoss``
+    computes them, would penalize each sample's offset and still train and log without error."""
+    module, batch, _, forward = loss_module("+experiment=pldm/dino_optimized")
+    batch["pixels"] = batch["pixels"][:, :1].expand_as(batch["pixels"])
+    output = forward(module, batch, "fit")
 
-    from insight.losses.inverse_dynamics import InverseDynamicsHead
-    from insight.losses.pldm import pldm
-
-    emb = torch.randn(B, 1, D).expand(B, T, D)
-    model = SimpleNamespace(
-        encode=lambda info: {**info, "emb": emb, "act_emb": info["action"]},
-        predict=lambda emb, act_emb: emb,
-    )
-    module = SimpleNamespace(
-        model=model,
-        inverse_head=InverseDynamicsHead(D, D, hidden_dim=8, depth=1),
-        pldm=PLDMLoss(),
-        log_dict=lambda *a, **k: None,
-    )
-    batch = {"pixels": torch.zeros(B, T), "action": torch.randn(B, T, D)}
-    output = pldm(
-        module,
-        batch,
-        "fit",
-        history_size=T - 1,
-        num_preds=1,
-        std_weight=0.0,
-        cov_weight=0.0,
-        temp_align_weight=0.0,
-        std_t_weight=0.0,
-        cov_t_weight=1.0,
-        idm_weight=0.0,
-    )
-    assert module.pldm(emb, None, None)["cov_t_loss"] > 0.1
     assert output["cov_t_loss"].abs() < 1e-6
