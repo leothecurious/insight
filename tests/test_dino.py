@@ -1,5 +1,6 @@
 from pathlib import Path
 
+import h5py
 import pytest
 import stable_envs as snv
 import torch
@@ -8,7 +9,7 @@ from stable_envs.testing import conformance
 
 import insight.envs  # noqa: F401
 from insight.data.build import build
-from insight.data.collect import collect
+from insight.data.collect import KWARGS_ATTR, collect
 from insight.data.frames import Frames
 from insight.envs.dino import FIELDS
 from insight.policies.bernoulli import Bernoulli
@@ -86,11 +87,32 @@ def test_a_dataset_is_not_drawn_with_other_knobs_than_it_was_collected_with(tmp_
     and nothing downstream would say so."""
     monkeypatch.setenv("STABLEWM_HOME", str(tmp_path))
     with initialize_config_dir(str(CONFIGS), version_base=None):
-        cfg = compose("train", overrides=["data=dino", "data.frames.kwargs.ceiling=[0.75,0.95]"])
+        cfg = compose(
+            "train",
+            overrides=["paths.data=null", "data=dino", "data.frames.kwargs.ceiling=[0.75,0.95]"],
+        )
     frames = Frames(cfg.data.frames, cfg.data.ids)
     for name in (cfg.data.dataset.name, cfg.data.split.val.name):
         collect(tmp_path / "datasets" / name, frames, Bernoulli(), 4, 6, 0, 0, 4)
     build(cfg.data, seed=0)
     cfg.data.frames.kwargs.ceiling = None
+    with pytest.raises(ValueError, match="collected with env kwargs"):
+        build(cfg.data, seed=0)
+
+
+def test_a_file_without_recorded_kwargs_loads_as_knobs_off(tmp_path, monkeypatch):
+    """Files collected before the kwargs were recorded hold the knob-free game; they load for a spec
+    with every knob off and are refused by one with a knob on."""
+    monkeypatch.setenv("STABLEWM_HOME", str(tmp_path))
+    with initialize_config_dir(str(CONFIGS), version_base=None):
+        cfg = compose("train", overrides=["paths.data=null", "data=dino"])
+    frames = Frames(cfg.data.frames, cfg.data.ids)
+    for name in (cfg.data.dataset.name, cfg.data.split.val.name):
+        path = tmp_path / "datasets" / name
+        collect(path, frames, Bernoulli(), 4, 6, 0, 0, 4)
+        with h5py.File(path, "a") as f:
+            del f.attrs[KWARGS_ATTR]
+    build(cfg.data, seed=0)
+    cfg.data.frames.kwargs.ceiling = [0.75, 0.95]
     with pytest.raises(ValueError, match="collected with env kwargs"):
         build(cfg.data, seed=0)
