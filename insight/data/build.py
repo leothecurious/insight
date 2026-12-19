@@ -64,16 +64,15 @@ def fit_pixel_stats(cfg, dataset, mask):
 
 def _non_default(env, kwargs):
     """``kwargs`` without the entries at the env constructor's default, which a file collected before
-    kwargs were recorded (none stored) was drawn with."""
+    kwargs were recorded (none stored) was drawn with. Both sides are compared in their JSON form, where
+    a tuple is a list; a default JSON cannot hold matches nothing."""
     kwargs = json.loads(json.dumps(kwargs or {}))
     if not kwargs:
         return kwargs
     params = inspect.signature(REGISTRY[env].__init__).parameters
-    return {
-        k: v
-        for k, v in kwargs.items()
-        if k not in params or params[k].default is inspect.Parameter.empty or params[k].default != v
-    }
+    defaults = {k: p.default for k, p in params.items() if p.default is not p.empty}
+    defaults = json.loads(json.dumps(defaults, default=repr))
+    return {k: v for k, v in kwargs.items() if k not in defaults or defaults[k] != v}
 
 
 def _load(cfg, **overrides):
@@ -85,7 +84,8 @@ def _load(cfg, **overrides):
     given = cfg["frames"].get("kwargs")
     if _non_default(env, recorded) != _non_default(env, given):
         raise ValueError(
-            f"{dataset.h5_path} was collected with env kwargs {recorded}, but the frame spec has {json.loads(json.dumps(given or {}))}"
+            f"{dataset.h5_path} was collected with env kwargs {recorded}, "
+            f"but the frame spec has {given or {}}"
         )
     return dataset
 
