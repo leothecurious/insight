@@ -47,7 +47,12 @@ def pldm(
 
     # Action t carries frame t to frame t + 1, so the window's last action has no pair.
     pred_action = self.inverse_head(emb[:, :-1], emb[:, 1:])
-    output.update(self.pldm(emb, pred_action, batch["action"][:, :-1]))
+    terms = self.pldm(emb, pred_action, batch["action"][:, :-1])
+    if emb.shape[0] < 2:
+        # The batch variance and covariance of one sample are NaN, as in a validation loader's one-sample
+        # tail, and would turn the epoch mean of every logged loss into NaN. That batch scores them as zero.
+        terms["std_loss"] = terms["cov_loss"] = emb.sum() * 0.0
+    output.update(terms)
     # VCReg centres the first axis of its input. PLDMLoss's temporal terms reuse the batch-centred (B, T, D)
     # input and keep the time mean; given (T, B, D), VCReg centres over time.
     temporal = self.pldm.vc_reg(emb.transpose(0, 1))
