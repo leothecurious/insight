@@ -50,7 +50,8 @@ def fit_readouts(lat, max_train=20000, max_test=5000, seed=0):
         "dino_y": targets[n, t, lat.target_names.index("dino_y")],
         "hearts": np.rint(targets[n, t, lat.target_names.index("hearts")] * d.N_HEARTS),
     }
-    x_tr, x_te = z[n[tr], t[tr]], z[n[te], t[te]]
+    # float64: LinearRegression drops directions below max(X.shape) * eps of X's dtype, which loses rank in float32.
+    x_tr, x_te = (z[n[i], t[i]].astype(np.float64) for i in (tr, te))
     readout, r2 = {}, {}
     for name, y in labels.items():
         readout[name] = probes.fit_probe("linear", x_tr, y[tr])
@@ -61,7 +62,9 @@ def fit_readouts(lat, max_train=20000, max_test=5000, seed=0):
 
 def fit_classifier(z, hearts):
     """Multinomial logistic regression of the heart count on standardized embeddings."""
-    return make_pipeline(StandardScaler(), LogisticRegression(max_iter=500)).fit(z, hearts)
+    return make_pipeline(StandardScaler(), LogisticRegression(max_iter=500)).fit(
+        z.astype(np.float64), hearts
+    )
 
 
 def loss_probability(classifier, z, start_hearts):
