@@ -15,16 +15,20 @@ if TYPE_CHECKING:
     from stable_pretraining import Module
 
 
-def lewm(
+def _lewm_terms(
     self: Module,
     batch: dict[str, Any],
-    stage: str,
     *,
     history_size: int,
     num_preds: int,
     sigreg_weight: float,
-) -> dict[str, Any]:
-    """Predict the next embeddings from ``history_size`` frames and regularise the embeddings with SIGReg."""
+) -> tuple[dict[str, Any], torch.Tensor, torch.Tensor]:
+    """LeWM's loss terms on a window of ``history_size + num_preds`` frames.
+
+    Returns the encode output with ``pred_loss``, ``sigreg_loss`` and ``loss``, the embeddings ``(B, T, D)``
+    and the predictions ``(B, history_size, D)``, where prediction ``t`` is scored against frame
+    ``t + num_preds``.
+    """
     # NaN actions mark the start of an episode.
     batch["action"] = torch.nan_to_num(batch["action"], 0.0)
 
@@ -35,6 +39,26 @@ def lewm(
     output["pred_loss"] = (pred_emb - emb[:, num_preds:]).pow(2).mean()
     output["sigreg_loss"] = self.sigreg(rearrange(emb, "b t d -> t b d"))
     output["loss"] = output["pred_loss"] + sigreg_weight * output["sigreg_loss"]
+    return output, emb, pred_emb
+
+
+def lewm(
+    self: Module,
+    batch: dict[str, Any],
+    stage: str,
+    *,
+    history_size: int,
+    num_preds: int,
+    sigreg_weight: float,
+) -> dict[str, Any]:
+    """Predict the next embeddings from ``history_size`` frames and regularise the embeddings with SIGReg."""
+    output, emb, _ = _lewm_terms(
+        self,
+        batch,
+        history_size=history_size,
+        num_preds=num_preds,
+        sigreg_weight=sigreg_weight,
+    )
     return log_step(self, stage, output, emb)
 
 
@@ -194,4 +218,41 @@ def lewm_grounded(
     output["pixel_loss"] = _pixel_mse_stepwise(self.decoder, pred_emb, batch["pixels"])
     terms = {"latent": latent_weight * output["pred_loss"], "pixel": beta * output["pixel_loss"]}
     output["loss"] = sum(terms.values()) + sigreg_weight * output["sigreg_loss"]
+    return log_step(self, stage, output, emb, terms, grad_share_every)
+
+
+def lewm_future_pixels(
+    self: Module,
+    batch: dict[str, Any],
+    stage: str,
+    *,
+    history_size: int,
+    num_preds: int,
+    sigreg_weight: float,
+    beta: float,
+    grad_share_every: int | None = None,
+) -> dict[str, Any]:
+    """``lewm``'s loss plus ``beta`` times the pixel error of decoding its predictions.
+
+    The predictions are the teacher-forced ones ``lewm`` scores, made from up to ``history_size`` observed
+    frames. Prediction ``t`` is decoded and scored against the frame ``num_preds`` after its context
+    position, the frame its latent target is the embedding of. At ``beta`` 0 the loss and every gradient
+    on ``lewm``'s modules are ``lewm``'s. On the training steps ``grad_share_every`` picks, the two
+    prediction terms' shares of the gradient norm at the frame embeddings and their cosine are logged.
+    """
+    output, emb, pred_emb = _lewm_terms(
+        self,
+        batch,
+        history_size=history_size,
+        num_preds=num_preds,
+        sigreg_weight=sigreg_weight,
+    )
+    # The helper reads frame t + 1 for prediction t, so it gets the window from the frame before the first
+    # target.
+    output["pixel_loss"] = _pixel_mse_stepwise(
+        self.decoder, pred_emb, batch["pixels"][:, num_preds - 1 :]
+    )
+    pixel_term = beta * output["pixel_loss"]
+    output["loss"] = output["loss"] + pixel_term
+    terms = {"latent": output["pred_loss"], "pixel": pixel_term}
     return log_step(self, stage, output, emb, terms, grad_share_every)
