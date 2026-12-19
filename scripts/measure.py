@@ -17,8 +17,9 @@ import torch
 from joblib import parallel_config
 from omegaconf import OmegaConf
 
+from insight.data import reversals as bank
 from insight.data.build import build
-from insight.metrics import data, pairs, predictor, stimuli, suite
+from insight.metrics import data, pairs, predictor, reversals, stimuli, suite
 from insight.metrics.latents import Latents, extract
 
 
@@ -84,6 +85,26 @@ def measure_colour(cfg, train, model, ds):
     )
 
 
+def measure_reversals(cfg, train, model, lat, ds):
+    """Score the model on the Dino reversal bank; the readouts are fitted on the latents."""
+    path = Path(
+        swm.data.utils.get_cache_dir(cfg.paths.data, "datasets"), f"{cfg.reversals.bank}.npz"
+    )
+    params = OmegaConf.to_container(cfg.reversals, resolve=True)
+    params.pop("bank")
+    return reversals.measure(
+        model,
+        lat,
+        bank.load(path),
+        ds.gpu_transform,
+        ds.transform,
+        OmegaConf.to_container(train.data.ids),
+        device=cfg.device,
+        seed=cfg.seed,
+        **params,
+    )
+
+
 @hydra.main(version_base=None, config_path="../configs", config_name="measure")
 def run(cfg):
     if cfg.get("pred_copy") and cfg.embedding != "projector":
@@ -119,6 +140,8 @@ def run(cfg):
             metrics["pairs"] = measure_pairs(cfg, train, model, dataset)
         if cfg.get("colour"):
             metrics["colour_probe"] = measure_colour(cfg, train, model, dataset)
+        if cfg.get("reversals"):
+            metrics["reversals"] = measure_reversals(cfg, train, model, lat, dataset)
     seconds = time.perf_counter() - start
 
     print(json.dumps(metrics, indent=1))

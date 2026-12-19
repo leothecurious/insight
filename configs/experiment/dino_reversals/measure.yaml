@@ -1,0 +1,17 @@
+# @package _global_
+# Score a Dino model on the reversal bank (scripts/bank.py). The probes are fitted on the real encoded frames of
+# the probe file's 4-frame episodes; phase worlds only, for a model whose frames show no ceiling.
+windows:
+  frames: 4
+  min_frames: 4
+  n_train: 5000
+  n_val: 1000
+  batch_size: 64
+metrics: []
+pred_copy: null
+pairs: null
+colour: null
+reversals:
+  bank: dino_bank
+  factors: [phase]
+  lamp: "off"
