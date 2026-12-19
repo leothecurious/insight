@@ -1,0 +1,19 @@
+defaults:
+  - _self_
+  - launcher: local
+  - optional local: local
+
+# Natural starts are screened in chunks of `chunk` until every kind holds `target` items or `cap` starts are
+# screened (a shortfall is recorded in the bank's meta). Chunk c draws from default_rng([seed, c]).
+seed: 5150 # the dino datasets use seeds 10 to 13
+horizon: 8 # steps after the last context frame
+target: 200 # items per kind
+cap: 60000 # natural starts screened at most
+chunk: 2000
+count_horizons: [6, 7, 8, 9, 10, 11, 12] # horizons whose eligible starts are counted
+low: [0.68, 0.72] # ceiling heights drawn for the lower world, one per distinct drawn bar row
+high: [0.95, 1.0]
+name: dino_bank # file name without .npz
+
+paths:
+  data: null # holds datasets/
