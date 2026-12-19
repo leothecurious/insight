@@ -53,7 +53,7 @@ pairs:
 # Probes are fitted on the real frames of the windows above. factors: the worlds the model's frames can show.
 reversals: null
 #  bank: dino_bank # name of the bank file in datasets/
-#  factors: [phase] # add ceiling for a model whose frame spec draws it
+#  factors: [phase] # worlds to score; ceiling for a model whose frame spec draws it, phase otherwise (refused for such a model)
 #  lamp: "off" # off | coupled | replay
 #  batch_size: 32
 #  gate_r2: 0.5 # a part is scored only where its real-frame probe has at least this R^2

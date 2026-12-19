@@ -92,6 +92,13 @@ def measure_reversals(cfg, train, model, lat, ds):
     )
     params = OmegaConf.to_container(cfg.reversals, resolve=True)
     params.pop("bank")
+    if "phase" in params.get("factors", ["phase"]) and (train.data.frames.get("kwargs") or {}).get(
+        "ceiling"
+    ):
+        # Phase worlds store a cap of 1.0, which this spec would draw as a bar the model has no ceiling episode for.
+        raise ValueError(
+            "this model's frames draw a ceiling; score it on the ceiling worlds only (factors=[ceiling])"
+        )
     return reversals.measure(
         model,
         lat,

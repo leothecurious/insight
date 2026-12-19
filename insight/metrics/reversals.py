@@ -14,7 +14,12 @@ latents) and applied unchanged:
 
 A part is scored only where its readout is good on held-out real frames (linear R^2 at least ``gate_r2``).
 Ranking is also read through real endpoints (the simulator's end frame), a copy of the last context frame and
-the schedule alone (more or fewer presses riskier, whichever scores higher), and through a second head fitted on predicted endpoints of ordinary random rollouts.
+the schedule alone (more presses riskier, then later presses, or the reverse, whichever scores higher), and
+through a second head fitted on predicted endpoints of ordinary random rollouts.
+
+"Safe" means no heart lost within the bank's horizon. The outcomes of a ceiling pair are mostly not settled
+then, since the cactus has not yet passed the dino; the stable family only checks that a choice does not flip,
+so it is read beside its schedule-only score.
 """
 
 import numpy as np
@@ -162,8 +167,6 @@ def jump_effect(bank, factor, emb, readout):
     for name, rows in (("grounded", ground), ("airborne", ~ground)):
         m = rows[..., None] & valid
         out[name] = _stats(pred, true, m)
-        if name == "airborne":
-            out[name]["false_effect_mean_abs"] = out[name]["pooled"]["mean_abs_pred"]
         both = rows.all(1)[:, None] & valid.all(1)
         diff = pred[:, 0] - pred[:, 1]
         true_diff = true[:, 0] - true[:, 1]
@@ -176,11 +179,16 @@ def _factor_items(bank, factor):
     return np.isin(bank["kind"], kinds)
 
 
+def _gap(p, hits):
+    """Loss probability of the schedule that loses a heart minus that of the safe one, per world."""
+    lost = np.take_along_axis(p, hits.argmax(-1, keepdims=True), -1)[..., 0]
+    return lost - np.take_along_axis(p, (~hits).argmax(-1, keepdims=True), -1)[..., 0]
+
+
 def _ranking(p, hits, family, tol):
     """Accuracy of probabilities ``p`` (n, world, slot) against which schedule loses a heart."""
     if family in ("reversal", "stable"):
-        gap = np.take_along_axis(p, hits.argmax(-1, keepdims=True), -1)[..., 0]
-        gap = gap - np.take_along_axis(p, (~hits).argmax(-1, keepdims=True), -1)[..., 0]
+        gap = _gap(p, hits)
         correct = gap > tol
         return {
             "n": len(p),
@@ -232,7 +240,9 @@ def heart_ranking(bank, factor, sources, tol=1e-6, real_min=0.9):
     return out
 
 
-def ordinary_head(model, transform, normalize, ids, envs, factor, horizon, n, seed, mode, device):
+def ordinary_head(
+    model, transform, normalize, ids, envs, factor, horizon, n, seed, mode, device, batch_size
+):
     """A heart classifier fitted on predicted endpoints of random rollouts from independent natural starts."""
     env = envs[factor]
     rng = np.random.default_rng([seed, 2**30])
@@ -242,7 +252,9 @@ def ordinary_head(model, transform, normalize, ids, envs, factor, horizon, n, se
     ctx = bank_lib.context(env, rows, own)
     donor = torch.cat([own, plan[:, 0]], 1).roll(1, 0)
     end = bank_lib.simulate(env, ctx[:, -1], plan[:, 0])[:, -1]
-    emb = rollouts(model, transform, normalize, ids, ctx[:, None], own, donor, plan, mode, device)
+    emb = rollouts(
+        model, transform, normalize, ids, ctx[:, None], own, donor, plan, mode, device, batch_size
+    )
     labels = bank_lib.hearts_of(end).numpy()
     return fit_classifier(emb[:, 0, 0, -1], labels)
 
@@ -269,8 +281,16 @@ def measure(
     ``factors`` are the worlds the model's frames can show: ``ceiling`` only for a model whose frame spec
     draws it. ``lamp`` is ``off``, ``coupled`` or ``replay``, the rendering of the recorded histories.
     """
-    readout, r2 = fit_readouts(lat, seed=seed)
+    if lat.embedding != "projector":
+        raise ValueError(
+            "the readouts are applied to rollout predictions, which are projector embeddings"
+        )
     horizon = bank_lib.meta(bank)["horizon"]
+    if horizon < STEPS:
+        raise ValueError(
+            f"the jump effect is scored over {STEPS} steps, so the bank's horizon must be at least that"
+        )
+    readout, r2 = fit_readouts(lat, seed=seed)
     envs = bank_lib.environments()
     gate = {"dino_y_r2": r2["dino_y"], "hearts_r2": r2["hearts"], "threshold": gate_r2}
     out = {"gate": gate, "lamp": lamp, "bank": bank_lib.meta(bank)["counts"], "factors": {}}
@@ -315,15 +335,17 @@ def measure(
                 seed,
                 lamp,
                 device,
+                batch_size,
             )
 
             def probability(z, head=readout["classifier"], start=start):
                 return loss_probability(head, z, start[:, :, None])
 
             predicted = emb[:, :, :2, 3 + horizon - 1]
-            presses = np.broadcast_to(
-                part["schedules"].sum(-1)[:, None].astype(float), predicted.shape[:3]
-            )
+            steps = np.arange(1, horizon + 1)
+            # More presses are riskier, and among equal counts the later ones; a world-blind rule.
+            risk = part["schedules"].sum(-1) * 1000.0 + (part["schedules"] * steps).sum(-1)
+            presses = np.broadcast_to(risk[:, None], predicted.shape[:3])
             sources = {
                 "model": probability(predicted),
                 "model_ordinary_head": probability(predicted, second),
@@ -380,6 +402,4 @@ def nuisance_invariance(
 
 
 def _correct(p, hits, tol):
-    gap = np.take_along_axis(p, hits.argmax(-1, keepdims=True), -1)[..., 0]
-    gap = gap - np.take_along_axis(p, (~hits).argmax(-1, keepdims=True), -1)[..., 0]
-    return (gap > tol).all(1)
+    return (_gap(p, hits) > tol).all(1)
