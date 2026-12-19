@@ -7,7 +7,8 @@ latents) and applied unchanged:
 
 - a linear probe for the dino's height (``probes.fit_probe``), for part a: the effect of jumping now against
   waiting, at steps 1 to 5 before contact, grounded and airborne histories apart, and its interaction between
-  the two worlds of a pair;
+  the two worlds of a pair (for phase pairs the true interaction is zero, since the cactus does not move the
+  dino before contact, so the interaction there is a false-interaction control);
 - a linear heart-count classifier, for part b: the probability of having lost a heart at the end of a
   schedule, which ranks the schedules of a pair.
 
@@ -213,8 +214,12 @@ def heart_ranking(bank, factor, sources, tol=1e-6, real_min=0.9):
             continue
         rows = bank["kind"] == bank_lib.KINDS.index(kind)
         if rows.any():
+            # Schedules alone give no probability to compare on the controls without a right answer.
+            alone = family in ("both_safe", "both_unsafe")
             out[kind] = {
-                name: _ranking(p[rows], hits[rows], family, tol) for name, p in sources.items()
+                name: _ranking(p[rows], hits[rows], family, tol)
+                for name, p in sources.items()
+                if not (alone and name.startswith("action_only"))
             }
             # A schedule-only rule has no world to look at, so either direction may be the right one.
             fewer = out[kind].pop("action_only_fewer", None)
