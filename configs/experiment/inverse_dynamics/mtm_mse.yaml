@@ -1,0 +1,9 @@
+# @package _global_
+# action-contrastive-jepa's MTM-MSE (config lewm_masked): the pair input, a 512-wide head of two hidden layers,
+# the inverse term at weight 1 and no SIGReg. Data is chosen on the command line (data=pusht or data=dino).
+defaults:
+  - override /loss: inverse_dynamics
+loss:
+  forward:
+    sigreg_weight: 0.0
+    inverse_weight: 1.0
