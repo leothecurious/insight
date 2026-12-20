@@ -1,8 +1,8 @@
 """PLDM: LeWM's prediction loss with VICReg-style variance and covariance, temporal alignment and an
 inverse-dynamics term in place of SIGReg (Sobal et al., https://arxiv.org/abs/2502.14819).
 
-The terms are ``stable_worldmodel.wm.loss.PLDMLoss`` (used by stable-worldmodel's
-``scripts/train/pldm.py``) and the pair-input head of ``insight.losses.inverse_dynamics``. This loss
+The terms are ``stable_worldmodel.wm.loss.PLDMLoss``, used as in stable-worldmodel's
+``scripts/train/pldm.py``, and an ``MLP`` inverse head on each pair of consecutive embeddings. This loss
 differs from stable-worldmodel's in two ways, for every config that uses it, both following the
 MotionJEPA release (mkarmann/motion-jepa at 6ac707d, ``src/models/pldm/jepa.py``; CC BY-NC 4.0, so this
 module is non-commercial). The head reads the pair in chronological order [z_t; z_{t+1}], where
@@ -46,7 +46,7 @@ def pldm(
     output["pred_loss"] = (pred_emb - emb[:, num_preds:]).pow(2).mean()
 
     # Action t carries frame t to frame t + 1, so the window's last action has no pair.
-    pred_action = self.inverse_head(emb[:, :-1], emb[:, 1:])
+    pred_action = self.inverse_head(torch.cat([emb[:, :-1], emb[:, 1:]], dim=-1))
     terms = self.pldm(emb, pred_action, batch["action"][:, :-1])
     if emb.shape[0] < 2:
         # The batch variance and covariance of one sample are NaN, as in a validation loader's one-sample
