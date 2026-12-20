@@ -13,7 +13,7 @@ both classifiers see the same number of labelled examples.
   a balanced mean of the two, which no constant interaction can win. ``fresh`` repeats it one step ahead from the true
   frames that end just before the press: good there and poor from the original history points to rollout error. ``real``
   reads the simulator's own frames after the press, so its error is the readout's on real frames, which includes what
-  the encoder leaves out. Its local contrast, by bar and lamp, is stored beside the height R^2 and gates nothing yet.
+  the encoder leaves out. Its local contrast, by bar and lamp, is stored beside the height R^2 and gates nothing.
   With a coupled lamp an ignored press changes only the lamp of those frames, and an effect read there is the probe's
   response to it.
 - **Decision.** The probability of having lost a heart at the endpoint, the later of settlement and the last scheduled
@@ -78,10 +78,12 @@ def head_identity(head):
 
 
 def fit_classifier(z, hearts):
-    """Multinomial logistic regression of the heart count on standardized embeddings."""
-    return make_pipeline(StandardScaler(), LogisticRegression(max_iter=500)).fit(
+    """Multinomial logistic regression of the heart count on standardized embeddings; ``n_labels`` counts its labels."""
+    head = make_pipeline(StandardScaler(), LogisticRegression(max_iter=500)).fit(
         z.astype(np.float64), hearts
     )
+    head.n_labels = len(hearts)
+    return head
 
 
 def loss_probability(classifier, z, start_hearts):
@@ -164,7 +166,7 @@ def check_frames(frames, lamps, bank):
     if not trained:
         return "free"
     decisions, presses = (bank_lib.section(bank, f"{k}_capped") for k in ("decision", "press"))
-    used = decisions["ctx"][..., d.CEILING], presses["ceilings"][presses["observable"]]
+    used = decisions["ctx"][..., d.CEILING], presses["ceilings"]
     heights = np.unique(np.concatenate([x.ravel() for x in used]))
     if not in_range(heights, trained).all():
         raise ValueError(f"the bank's ceilings {heights} leave the trained range {list(trained)}")
@@ -219,11 +221,11 @@ def _ranking(risk, hits, templates):
     }
 
 
-def score_decisions(part, sources, rows):
-    """Scores per kind of the families ``rows`` from risks ``(n, 4, 2)`` per source."""
+def score_decisions(part, sources):
+    """Scores per kind of the families from risks ``(n, 4, 2)`` per source."""
     out = {}
     for k, kind in enumerate(bank_lib.KINDS):
-        m = rows & (part["kind"] == k)
+        m = part["kind"] == k
         if not m.any():
             continue
         out[kind] = {
@@ -288,33 +290,27 @@ def _fork(pred, true, templates):
     return out
 
 
-def score_presses(part, effects, rows):
+def score_presses(part, effects):
     """Errors of the predicted second-press effect ``(n, world, stratum)`` per fork, against predicting none."""
     true = part["height"][..., 0] - part["height"][..., 1]
-    out = {}
-    for where, observable in (("observable", True), ("stress", False)):
-        m = rows & (part["observable"] == observable)
-        if not m.any():
-            continue
-        out[where] = {"cases": int(m.sum()), "timings": len(np.unique(part["template"][m]))}
-        for s, stratum in enumerate(part["stratum"][0]):
-            cell = out[where][bank_lib.STRATA[stratum]] = {}
-            for fork, pred in effects.items():
-                p, t = pred[m][..., s], true[m][..., s]
-                if true.shape[1] == 4:
-                    cell[fork] = _fork(p, t, part["template"][m])
-                else:
-                    cell[fork] = {"free": _error(p[:, 0], t[:, 0])}
+    out = {"cases": len(true), "timings": len(np.unique(part["template"]))}
+    for s, stratum in enumerate(part["stratum"][0]):
+        cell = out[bank_lib.STRATA[stratum]] = {}
+        for fork, pred in effects.items():
+            p, t = pred[..., s], true[..., s]
+            if true.shape[1] == 4:
+                cell[fork] = _fork(p, t, part["template"])
+            else:
+                cell[fork] = {"free": _error(p[:, 0], t[:, 0])}
     return out
 
 
 def local_contrast(part, real, threshold):
     """What the effect read from real frames shows of the true one, by bar height: the mean read where the press acts
     minus where it does not, as a share of the true change (``ACTS``). ``min`` is over the bar heights, and ``passed``
-    compares it with ``threshold``. Observable cases only."""
-    keep = part["observable"]
-    true = (part["height"][..., 0] - part["height"][..., 1])[keep]
-    read, bar = real[keep], np.broadcast_to(part["ceilings"][keep][..., None], true.shape)
+    compares it with ``threshold``."""
+    true = part["height"][..., 0] - part["height"][..., 1]
+    read, bar = real, np.broadcast_to(part["ceilings"][..., None], true.shape)
     by_bar = {}
     for c in np.unique(bar):
         at = bar == c
@@ -329,27 +325,23 @@ def local_contrast(part, real, threshold):
     return {"by_bar": by_bar, "min": low, "threshold": threshold, "passed": bool(low >= threshold)}
 
 
-def rollout_head(roller, ceiling, horizon, n, seed, condition, levels=None, donors=None):
-    """A heart classifier fitted on predicted frames, one random step each, of ``n`` random rollouts from natural starts,
-    shown under ``condition``.
-
-    The bars are drawn uniformly from ``ceiling`` or, as the training sampler of a discrete ceiling would, from the
-    heights ``levels``; ``donors`` maps the commands ``(n, 2 + horizon)`` to the commands a replayed lamp shows, and by
-    default rotates them by one episode.
-    """
+def rollout_head(roller, ceiling, horizon, n, seed, condition):
+    """A heart classifier fitted on predicted frames, one random step each, of ``n`` random rollouts from natural starts
+    with the runner below its bar, shown under ``condition``. Starts are drawn until ``n`` of them are valid."""
     env = bank_lib.environment(bool(ceiling))
     rng = np.random.default_rng([seed, 2**30])
-    rows = env._start(n, rng)
-    if ceiling:
-        bars = rng.choice(levels, n) if levels is not None else rng.uniform(*ceiling, size=n)
-        rows[:, d.CEILING] = torch.from_numpy(bars).float()
-        rows = rows[rows[:, d.DINO_Y] < rows[:, d.CEILING]]
-    n = len(rows)
+    rows = []
+    while sum(map(len, rows)) < n:
+        start = env._start(n, rng)
+        if ceiling:
+            start[:, d.CEILING] = torch.from_numpy(rng.uniform(*ceiling, size=n)).float()
+            start = start[start[:, d.DINO_Y] < start[:, d.CEILING]]
+        rows.append(start)
+    rows = torch.cat(rows)[:n]
     commands = (rng.random((n, 2 + horizon)) < 0.5).astype(np.uint8)
     ctx = bank_lib.context(env, rows, torch.from_numpy(commands[:, :2]))
     true = bank_lib.simulate(env, ctx[:, -1], torch.from_numpy(commands[:, 2:]))
-    donor = np.roll(commands, 1, 0) if donors is None else donors(commands)
-    drawn = display(ctx, commands[:, :2], donor[:, :2], condition)
+    drawn = display(ctx, commands[:, :2], np.roll(commands, 1, 0)[:, :2], condition)
     emb = roller.rollout(drawn, commands[:, :2], commands[:, None, 2:])[:, 0, 3:]
     step = rng.integers(0, horizon, n)
     return fit_classifier(
@@ -374,7 +366,8 @@ def measure(
     ``display`` is the lamp the model trained on (by default the one its frames draw, else ``off``): it must be among
     ``lamps``, the readouts of rollouts are fitted on it and the nuisance swaps are applied to it. ``lat`` holds the
     real encoded frames the readouts are fitted on, and ``budget`` is the number of labelled examples each of the two
-    heart classifiers sees. ``families`` limits the cases per section, for a smoke run.
+    heart classifiers is fitted on (``head_labels`` records the counts). ``families`` limits the cases per section, for a
+    smoke run.
     """
     if lat.embedding != "projector":
         raise ValueError("the readouts are applied to rollout predictions, which are projector embeddings")  # fmt: skip
@@ -414,17 +407,13 @@ def measure(
     keep, keep_press = select(decisions), select(presses)
     rules = {k: v[keep] for k, v in rules.items()}
     decisions = {k: v[keep] for k, v in decisions.items()}
-    # Stress cases under a ceiling the model never saw are recorded without a score.
-    unseen = keep_press & (~in_range(presses["ceilings"], ceiling).all(1) if ceiling else False)
-    skipped = {k: v[unseen] for k, v in presses.items()}
-    presses = {k: v[keep_press & ~unseen] for k, v in presses.items()}
+    presses = {k: v[keep_press] for k, v in presses.items()}
     out = {
         **shared,
         "section": name,
         "frozen_rules": chosen,
         "heads": heads,
-        "head_budget": budget,
-        "press_cases_skipped": int(unseen.sum()),
+        "head_labels": {k: v.n_labels for k, v in readout.items() if hasattr(v, "n_labels")},
         "conditions": {},
     }
     out["gate"] = {"dino_y_r2": r2["dino_y"], "hearts_r2": r2["hearts"], "threshold": gate_r2}
@@ -441,17 +430,15 @@ def measure(
             "press": r2["dino_y"] >= gate_r2,
             "decision": r2["hearts"] >= gate_r2 and min(recall.values()) >= real_min,
         }
-        everyone = np.ones(len(hits), bool)
         result = out["conditions"][condition] = {"gate_passed": ok, **recall}
-        if len(presses["family"]):
-            result["local_contrast"] = local_contrast(presses, press["real"], local_min)
+        result["local_contrast"] = local_contrast(presses, press["real"], local_min)
         result["press"] = (
-            score_presses(presses, press, np.ones(len(presses["family"]), bool))
+            score_presses(presses, press)
             if ok["press"]
             else "not measurable: the height probe fails on real frames"
         )
         shown = sources if ok["decision"] else {k: v for k, v in sources.items() if k == "real"}
-        result["decision"] = score_decisions(decisions, {**shown, **rules}, everyone)
+        result["decision"] = score_decisions(decisions, {**shown, **rules})
         right = correct(sources["model"], hits)[0].all(1)
         if position == 0:
             before = right if ok["decision"] else None
@@ -473,15 +460,13 @@ def measure(
                 "tied": {k: correct(v[i], hits[i])[1].tolist() for k, v in sources.items()},
                 "height": heights[i].tolist(), "true_height": decisions["end"][i, ..., d.DINO_Y].tolist(),
             })  # fmt: skip
-        for cases, i in [(c, i) for c in (presses, skipped) for i in range(len(c["family"]))]:
-            scored = cases is presses
+        for i in range(len(presses["family"])):
             records.append({
-                **common, "section": f"press_{name}", "kind": "observable" if cases["observable"][i] else "stress",
-                **{k: cases[k][i].tolist() for k in ("family", "template", "ceilings", "ctx_actions", "base", "donor", "step")},
-                "stratum": [bank_lib.STRATA[s] for s in cases["stratum"][i]], "gate_passed": scored and ok["press"],
-                "skipped": None if scored else "ceiling outside the trained range",
-                "true_height": cases["height"][i].tolist(),
-                "effect": {k: v[i].tolist() for k, v in press.items()} if scored else None,
+                **common, "section": f"press_{name}",
+                **{k: presses[k][i].tolist() for k in ("family", "template", "ceilings", "ctx_actions", "base", "donor", "step")},
+                "stratum": [bank_lib.STRATA[s] for s in presses["stratum"][i]], "gate_passed": ok["press"],
+                "true_height": presses["height"][i].tolist(),
+                "effect": {k: v[i].tolist() for k, v in press.items()},
             })  # fmt: skip
     return out, records
 

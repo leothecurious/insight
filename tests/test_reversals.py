@@ -152,12 +152,11 @@ def test_every_fork_has_both_signs_and_no_constant_interaction_wins(bank):
     assert (np.abs(interaction) > 0.4).all()
     constant = np.zeros_like(true)
     constant[:, ::2] = reversals.ACTS
-    everyone = np.ones(len(true), bool)
     scored = {
-        k: scoring.score_presses(press, {"f": v}, everyone)
+        k: scoring.score_presses(press, {"f": v})
         for k, v in (("true", true), ("constant", constant))
     }
-    balanced = {k: v["observable"]["decisive"]["f"]["balanced"] for k, v in scored.items()}
+    balanced = {k: v["decisive"]["f"]["balanced"] for k, v in scored.items()}
     assert balanced["true"]["sign_correct"] == 1
     assert balanced["constant"]["sign_correct"] == 0.5
     assert balanced["constant"]["rmse"] >= balanced["constant"]["zero_rmse"] - 1e-9
