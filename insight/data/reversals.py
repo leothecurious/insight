@@ -16,18 +16,16 @@ background and two candidate schedules of equal press count and equal last press
 A branch is settled when the dino has lost a heart or the cactus has passed it; ``settled`` is the step by which all
 eight branches of a family are, and ``endpoint``, the step the risks are read at, is the later of that and the last
 scheduled press, so that both candidates have shown all their presses. A family is kept only if no branch meets another
-hazard by then, a hit costs one heart, the candidates differ and agree in press count and last press up to the endpoint,
-and the hearts lost at the endpoint are the same under every motion on a grid that draws the same frames (and, under a
-ceiling, at every bar height that draws the same frame). A frame shows the cactus only to the pixel, so the three frames
-admit a polygon of (position, speed) pairs. All but the stress families have the same outcomes over the whole polygon.
+hazard by then, a hit costs one heart, and the hearts lost at the endpoint are the same at the corners and along the
+edges of the polygon of motions that draw the same frames (and, under a ceiling, at bar heights that draw the same
+frame). A frame shows the cactus only to the pixel, so the three frames admit a polygon of (position, speed) pairs.
 
 **Press sections** (``press_capped``, ``press_free``). A case presses once more or not, on top of commands shared by all
 its worlds, and reads the dino's height at that step. Under a ceiling its four worlds are two runner states of the last
 frame crossed with a low and a high bar, and the decisive press acts under one bar of each state and not under the other:
 the low-minus-high interaction has the opposite sign in the two states. ``ignored`` and ``landed`` controls, each with
-presses of its own, act in no world or in all. Without a ceiling there is one world and no decisive press.
-``observable`` marks cases whose effects are the same at every bar height that draws the same frame. Each case also
-stores the true history that ends just before the press.
+presses of its own, act in no world or in all, at every bar height that draws the same frame. Without a ceiling there
+is one world and no decisive press. Each case also stores the true history that ends just before the press.
 
 A ``template`` is the timing of a family: the dino's state in the last frame with the steps at which the cactus of each
 of the four worlds, as it really moves, overlaps the dino (decision), or the commands of the fork (press: context
@@ -38,6 +36,7 @@ of the replayed lamp come from a stream of their own per family, independent of 
 The simulator is called through ``Dino._advance`` on ``(n, 14)`` rows, the step the environment itself runs.
 """
 
+import functools
 import hashlib
 import itertools
 import json
@@ -263,32 +262,36 @@ def _place(cactus, rng, ids, central=False):
     return cactus.column[ids] + CACTUS_PX / 2 + offset, np.array(v * 2)
 
 
-MOTIONS = (
-    torch.cartesian_prod(torch.linspace(-0.95, 0.95, 81), torch.linspace(-0.95, 0.95, 81)) / SIZE
-)
+@functools.cache
+def _boundary(d1, d2):
+    """``(m, 2)`` (offset, speed) points of the corners of the admissible polygon of ``_admissible(d1, d2)`` and along its
+    edges, pulled towards the centre by a hundred-thousandth, which single precision needs to keep them inside."""
+    corners = np.unique(np.round(_admissible(d1, d2)[1], 9), axis=0)
+    centre = corners.mean(0)
+    corners = corners[np.argsort(np.arctan2(*(corners - centre).T[::-1]))]
+    along = np.linspace(0, 1, 6)[:-1, None]
+    ring = np.concatenate(
+        [a + along * (b - a) for a, b in zip(corners, np.roll(corners, -1, 0), strict=True)]
+    )
+    return centre + (ring - centre) * (1 - 1e-5)
 
 
-def _alike(env, ctx, own, heights):
-    """Last-frame rows ``(m, 14)`` and their world, one per motion of the grid ``MOTIONS`` (offset, speed) that draws the
-    same cactus columns in the three context frames of a world; with a ceiling, at a bar height that draws the same frame."""
-
-    def column(x):
-        return torch.round(x * SIZE - CACTUS_PX / 2)
-
+def _alike(ctx, heights):
+    """Last-frame rows ``(m, 14)`` of each world of ``ctx`` ``(4, 3, 14)`` under every ``_boundary`` motion, with the
+    world of each; under a ceiling the bar height cycles through ``heights``, which draw the same frame."""
     rows, world = [], []
     for w, frames in enumerate(ctx):
-        x = frames[0, d.CACTUS_X] + MOTIONS[:, 0]
-        v = d._cactus_step(frames[0, d.CACTUS_V]) + MOTIONS[:, 1]
-        ok = (v >= d.CACTUS_SPEED_LO) & (v <= d.CACTUS_SPEED_HI) & (x > 0) & (x <= 1)
-        start = frames[:1].repeat(int(ok.sum()), 1)
-        start[:, d.CACTUS_X] = x[ok]
-        start[:, d.CACTUS_V] = (v[ok] - d.CACTUS_SPEED_LO) / (d.CACTUS_SPEED_HI - d.CACTUS_SPEED_LO)
+        column = torch.round(frames[:, d.CACTUS_X] * SIZE - CACTUS_PX / 2)
+        offset, speed = torch.as_tensor(
+            _boundary(int(column[0] - column[1]), int(column[1] - column[2])), dtype=torch.float32
+        ).T
+        last = frames[-1:].repeat(len(offset), 1)
+        last[:, d.CACTUS_X] = (column[2] + CACTUS_PX / 2 + offset) / SIZE
+        last[:, d.CACTUS_V] = (speed - SPEEDS[0]) / (SPEEDS[1] - SPEEDS[0])
         if heights is not None:
-            start[:, d.CEILING] = heights[torch.arange(len(start)) % len(heights)]
-        moved = context(env, start, own.expand(len(start), -1))
-        keep = (column(moved[..., d.CACTUS_X]) == column(frames[:, d.CACTUS_X])).all(1)
-        rows.append(moved[keep][:, -1])
-        world += [w] * int(keep.sum())
+            last[:, d.CEILING] = heights[torch.arange(len(last)) % len(heights)]
+        rows.append(last)
+        world += [w] * len(last)
     return torch.cat(rows), torch.tensor(world)
 
 
@@ -384,8 +387,8 @@ def _decisions(seed, capped, horizon, per_template, stress):
 
     def item(kind, family, state, dino, ctx, pair, control=-1):
         """One simulated family read at its endpoint, or None, with its cause counted: a branch meets another hazard before
-        the endpoint, loses other than the heart a hit costs, loses a different count under a motion that draws the same
-        frames (``stress`` families depend on the motion), or the schedules differ in count, last press or content."""
+        the endpoint, loses other than the heart a hit costs, or loses a different count under a motion that draws the
+        same frames (``stress`` families depend on the motion)."""
         template = _timing(state, ctx[:, -1], horizon)
         order = list(pair)[:: rng.choice([1, -1])]
         plan = schedules[order]
@@ -394,25 +397,17 @@ def _decisions(seed, capped, horizon, per_template, stress):
         assert (past > 0).all()
         settled, steps = int(past.max()), torch.arange(1, horizon + 1)
         endpoint = max(settled, int((plan * steps).max()))
-        scored = steps <= endpoint
         x = rows[..., d.CACTUS_X]
         # The dino's horizontal band is entered again after the first cactus has passed or hit.
-        again = ((x - d.DINO_X).abs() < REACH / SIZE) & (steps > past[..., None]) & scored
-        lost = hearts_of(ctx[:, -1])[:, None, None] - hearts_of(rows[:, :, endpoint - 1])
-        prefix = (plan * scored).int()
-        causes = {
-            "hazard": bool(again.any()),
-            "hearts": bool((lost != (hit > 0).int()).any()),
-            "count": int(prefix[0].sum()) != int(prefix[1].sum()),
-            "last": int((prefix[0] * steps).max()) != int((prefix[1] * steps).max()),
-            "identical": bool((prefix[0] == prefix[1]).all()),
-        }
+        again = (
+            ((x - d.DINO_X).abs() < REACH / SIZE) & (steps > past[..., None]) & (steps <= endpoint)
+        )
+        lost = hearts_of(ctx[:, -1])[:, None] - hearts_of(rows[:, :, endpoint - 1])
+        causes = {"hazard": bool(again.any()), "hearts": bool((lost != (hit > 0).int()).any())}
         if kind != "stress" and not any(causes.values()):
-            rows_alike, world = _alike(env, ctx, torch.tensor(dino[2]), heights)
-            final = simulate(
-                env, rows_alike.repeat_interleave(2, 0), plan.repeat(len(rows_alike), 1)
-            )
-            gone = hearts_of(rows_alike).repeat_interleave(2) - hearts_of(final[:, endpoint - 1])
+            last, world = _alike(ctx, heights)
+            final = simulate(env, last.repeat_interleave(2, 0), plan.repeat(len(last), 1))
+            gone = hearts_of(last).repeat_interleave(2) - hearts_of(final[:, endpoint - 1])
             causes["motion"] = bool((gone.reshape(-1, 2) != (hit > 0).int()[world]).any())
         for cause, failed in causes.items():
             counts[f"rejected_{kind}_{cause}"] += failed
@@ -527,15 +522,8 @@ def _effect(env, last, ceiling, schedules, horizon):
 
 
 def _presses(seed, capped, horizon, per_press, timings):
-    """The arrays of a press section and its counts.
-
-    A case may press once more at the end of ``base`` (at ``step``) and reads the dino's height there, in worlds that share
-    the cactus, the background and every command. With a ceiling they are two runner states crossed with a low and a high
-    ceiling (first state low, first state high, second state low, second state high); without one, a single world.
-    A timing is the commands of a signed fork: the context commands, the presses before the compared step and that step.
-    Strata: ``decisive`` (the press acts under the low ceiling of one runner state and the high ceiling of the other),
-    then ``ignored`` and ``landed`` controls, each with a prefix of its own, where the press acts in no world or in all.
-    """
+    """The arrays of a press section and its counts. The worlds of a case, in order: first runner state low and high
+    ceiling, second runner state low and high ceiling; without a ceiling, one world."""
     env = environment(capped)
     rng = np.random.default_rng([seed, 2 + int(capped)])
     cactus = Cactus(horizon)
@@ -670,10 +658,10 @@ def _presses(seed, capped, horizon, per_press, timings):
                 )
                 cols["fresh"].append(whole[:, step - 1 : step + 2])
                 cols["fresh_actions"].append(torch.cat([commands, base], 1)[0, step - 1 : step + 1])
-            observable = all(steady(s, c, p, j) for s, c in worlds for _, p, j in strata)
+            assert all(steady(s, c, p, j) for s, c in worlds for _, p, j in strata)
             template = ("fork" if capped else "free", *key)
             items.append({
-                "family": family, "template": repr(template), "split": _split(template), "observable": observable,
+                "family": family, "template": repr(template), "split": _split(template),
                 "ceilings": np.array([c for _, c in worlds], np.float32), "ctx": ctx.numpy(), "ctx_actions": commands[0].numpy(),
                 "base": torch.stack(cols["base"]).numpy(), "stratum": np.array([STRATA.index(n) for n, _, _ in strata], np.int8),
                 "step": np.array(cols["step"]), "height": torch.stack(cols["height"], 1).numpy(),
