@@ -85,31 +85,29 @@ def measure_colour(cfg, train, model, ds):
     )
 
 
-def measure_reversals(cfg, train, model, lat, ds):
-    """Score the model on the Dino reversal bank; the readouts are fitted on the latents."""
+def measure_reversals(cfg, train, model, lat, ds, records_path):
+    """Score the model on the Dino bank, with the readouts fitted on the latents, and write a record per family."""
     path = Path(
         swm.data.utils.get_cache_dir(cfg.paths.data, "datasets"), f"{cfg.reversals.bank}.npz"
     )
     params = OmegaConf.to_container(cfg.reversals, resolve=True)
     params.pop("bank")
-    if "phase" in params.get("factors", ["phase"]) and (train.data.frames.get("kwargs") or {}).get(
-        "ceiling"
-    ):
-        # Phase worlds store a cap of 1.0, which this spec would draw as a bar the model has no ceiling episode for.
-        raise ValueError(
-            "this model's frames draw a ceiling; score it on the ceiling worlds only (factors=[ceiling])"
-        )
-    return reversals.measure(
+    scores, records = reversals.measure(
         model,
         lat,
         bank.load(path),
         ds.gpu_transform,
         ds.transform,
         OmegaConf.to_container(train.data.ids),
+        OmegaConf.to_container(train.data.frames.get("kwargs") or OmegaConf.create({})),
+        checkpoint=f"{cfg.run}/{cfg.weights}",
         device=cfg.device,
         seed=cfg.seed,
         **params,
     )
+    with records_path.open("w") as f:
+        f.writelines(json.dumps(record) + "\n" for record in records)
+    return {**scores, "records": str(records_path)}
 
 
 @hydra.main(version_base=None, config_path="../configs", config_name="measure")
@@ -148,7 +146,9 @@ def run(cfg):
         if cfg.get("colour"):
             metrics["colour_probe"] = measure_colour(cfg, train, model, dataset)
         if cfg.get("reversals"):
-            metrics["reversals"] = measure_reversals(cfg, train, model, lat, dataset)
+            metrics["reversals"] = measure_reversals(
+                cfg, train, model, lat, dataset, run_dir / f"{stem}_reversals.jsonl"
+            )
     seconds = time.perf_counter() - start
 
     print(json.dumps(metrics, indent=1))

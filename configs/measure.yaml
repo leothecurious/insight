@@ -49,15 +49,16 @@ pred_copy:
 pairs:
   suite: colour # colour | t_position
   n: 256
-# Score the model on the Dino reversal bank (insight.metrics.reversals), built by scripts/bank.py; null skips it.
-# Probes are fitted on the real frames of the windows above. factors: the worlds the model's frames can show.
+# Score the model on the Dino bank (insight.metrics.reversals), built by scripts/bank.py; null skips it. Probes are
+# fitted on the real frames of the windows above. A record per family is written beside the results.
 reversals: null
 #  bank: dino_bank # name of the bank file in datasets/
-#  factors: [phase] # worlds to score; ceiling for a model whose frame spec draws it, phase otherwise (refused for such a model)
-#  lamp: "off" # off | coupled | replay
+#  lamps: ["off"] # off | coupled | replay; the display the model trained on first. Refused if its frames draw no lamp
+#  split: evaluation # development | evaluation
+#  families: null # cases per section, for a smoke run
 #  batch_size: 32
 #  gate_r2: 0.5 # a part is scored only where its real-frame probe has at least this R^2
-#  real_min: 0.9 # pair accuracy the real endpoints must reach for a heart ranking to count
+#  real_min: 0.9 # share of real hit and of real pass endpoints the heart classifier must recognise
 #  ordinary: 2000 # random rollouts for the second head
 
 tag_size: 5 # corner tag of the pair metric and the colour probe; a run trained with a tag uses its own size

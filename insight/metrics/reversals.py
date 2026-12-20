@@ -1,26 +1,22 @@
-"""Score a world model on the Dino reversal bank (``insight.data.reversals``).
+"""Score a world model on the Dino bank (``insight.data.reversals``): the second press first, then the safe schedule.
 
-The model is rolled out from the three context frames and the two executed context actions with
-``LeWM.rollout``, whose first candidate action leaves the last context frame. Two readouts decode the
-predictions, both fitted on real encoded frames of independent episodes (the train side of the measure's
-latents) and applied unchanged:
+The model is rolled out from three frames and two executed actions with ``LeWM.rollout``, whose first candidate action
+leaves the last frame. The readouts are fitted once, on real encoded frames of independent episodes drawn as the model
+was trained, and stay fixed when only the display changes: a linear probe of the dino's height and a linear classifier
+of the heart count. A second classifier is fitted on predicted frames of ordinary random rollouts and reported apart.
 
-- a linear probe for the dino's height (``probes.fit_probe``), for part a: the effect of jumping now against
-  waiting, at steps 1 to 5 before contact, grounded and airborne histories apart, and its interaction between
-  the two worlds of a pair (for phase pairs the true interaction is zero, since the cactus does not move the
-  dino before contact, so the interaction there is a false-interaction control);
-- a linear heart-count classifier, for part b: the probability of having lost a heart at the end of a
-  schedule, which ranks the schedules of a pair.
+- **Press.** Predicted height after pressing again minus after waiting, at the step of the press, by world, and its
+  difference between the two ceilings beside the error of predicting none. ``fresh`` repeats it one step ahead from the
+  true frames that end just before the press: good there and poor from the original history points to rollout error.
+- **Decision.** The probability of having lost a heart when all branches are settled ranks the two schedules of each
+  world. The primary score is the share of crossed families with all four worlds right; ties are wrong.
 
-A part is scored only where its readout is good on held-out real frames (linear R^2 at least ``gate_r2``).
-Ranking is also read through real endpoints (the simulator's end frame), a copy of the last context frame and
-the schedule alone (more presses riskier, then later presses, or the reverse, whichever scores higher), and
-through a second head fitted on predicted endpoints of ordinary random rollouts.
-
-"Safe" means no heart lost within the bank's horizon. The outcomes of a ceiling pair are mostly not settled
-then, since the cactus has not yet passed the dino; the stable family only checks that a choice does not flip,
-so it is read beside its schedule-only score.
+The references are the real endpoints, a copy of the last frame, and two rules frozen on the development split: the
+schedules alone, and the cactus column of the last frame with an assumed speed. A part whose readout fails on real
+frames gets no score, and its records say so.
 """
+
+import hashlib
 
 import numpy as np
 import torch
@@ -34,7 +30,7 @@ from insight.envs import dino as d
 from insight.metrics import probes
 from insight.metrics.suite import _frames, _split
 
-STEPS = bank_lib.EFFECT_STEPS
+SWAPS = ("tint", "clouds")
 
 
 def fit_readouts(lat, max_train=20000, max_test=5000, seed=0):
@@ -69,340 +65,337 @@ def fit_classifier(z, hearts):
 
 def loss_probability(classifier, z, start_hearts):
     """Probability that the count read from embeddings ``z`` is below ``start_hearts``, per row."""
-    probabilities = classifier.predict_proba(z.reshape(-1, z.shape[-1]))
+    probabilities = classifier.predict_proba(z.reshape(-1, z.shape[-1]).astype(np.float64))
     start = np.broadcast_to(start_hearts, z.shape[:-1]).reshape(-1, 1)
     below = classifier.classes_[None] < start
     return (probabilities * below).sum(1).reshape(z.shape[:-1])
 
 
-def _normalize(normalize, actions):
-    """Actions in the units the model trained on, by the dataset's own transform."""
-    return normalize({"action": actions.reshape(-1, 1).float()})["action"].reshape(actions.shape)
+class Roller:
+    """Draws state rows as the model's dataset does, encodes them and rolls the model out."""
+
+    def __init__(self, model, transform, normalize, ids, device, batch_size):
+        self.model, self.ids, self.device, self.batch_size = model, ids, device, batch_size
+        self.transform, self.normalize = transform.to(device), normalize
+
+    def pixels(self, rows):
+        batch = {"state": torch.as_tensor(rows).to(self.device)}
+        for name in self.ids.values():
+            batch[name] = torch.zeros(rows.shape[:2], dtype=torch.long, device=self.device)
+        return self.transform(batch)["pixels"]
+
+    def actions(self, actions):
+        """Actions in the units the model trained on, by the dataset's own transform."""
+        flat = torch.as_tensor(actions).reshape(-1, 1).float()
+        return self.normalize({"action": flat})["action"].reshape(*actions.shape, 1).to(self.device)
+
+    @torch.inference_mode()
+    def rollout(self, ctx, own, candidates):
+        """Embeddings ``(n, K, 3 + T, D)`` of ``(n, K, T)`` schedules from drawn context rows ``(n, 3, 14)`` with
+        executed actions ``(n, 2)``; the first three are the encoded context frames."""
+        out = []
+        for i in range(0, len(ctx), self.batch_size):
+            part = slice(i, i + self.batch_size)
+            history = self.actions(own[part])[:, None].expand(-1, candidates.shape[1], -1, -1)
+            info = {"pixels": self.pixels(ctx[part])[:, None], "action_history": history}
+            out.append(self.model.rollout(info, self.actions(candidates[part]))["predicted_emb"])
+        return torch.cat(out).float().cpu().numpy()
+
+    @torch.inference_mode()
+    def encode(self, rows):
+        """Embeddings ``(..., D)`` of ``(..., 14)`` rows, each drawn as a one-frame window."""
+        flat = torch.as_tensor(rows).reshape(-1, 1, rows.shape[-1])
+        out = [
+            self.model.encode({"pixels": self.pixels(part)})["emb"]
+            for part in flat.split(self.batch_size)
+        ]
+        return torch.cat(out).float().cpu().reshape(*rows.shape[:-1], -1).numpy()
 
 
-def _pixels(transform, ids, rows, device):
-    batch = {"state": rows.to(device)}
-    for name in ids.values():
-        batch[name] = torch.zeros(rows.shape[:2], dtype=torch.long, device=device)
-    return transform(batch)["pixels"]
+def display(rows, own, donor, condition):
+    """Context rows ``(..., T, 14)`` under a condition, ``<lamp>`` or ``<lamp>+<swap>``. Only drawn nuisances change."""
+    lamp, _, swap = condition.partition("+")
+    rows = bank_lib.lamp_rows(torch.as_tensor(rows), own, donor, lamp)
+    return bank_lib.swap_nuisance(rows, swap) if swap else rows
 
 
-@torch.inference_mode()
-def rollouts(
-    model, transform, normalize, ids, ctx, own, donor, candidates, mode, device, batch_size=32
-):
-    """Predicted embeddings ``(n, W, K, 3 + T, D)`` of ``K`` candidate schedules ``(n, K, T)`` from each of
-    the ``W`` worlds' context rows ``(n, W, 3, 14)``; the first three are the encoded context frames.
-
-    ``own`` are the executed context actions ``(n, 2)`` and ``donor`` the donor commands ``(n, >= 2)``.
-    """
-    transform.to(device)
-    n, w = ctx.shape[:2]
-    out = []
-    for i in range(0, n, batch_size):
-        part = slice(i, i + batch_size)
-        rows = torch.as_tensor(ctx[part]).flatten(0, 1)
-        past = torch.as_tensor(own[part]).repeat_interleave(w, 0)
-        shown = torch.as_tensor(donor[part])[:, :2].repeat_interleave(w, 0)
-        pixels = _pixels(transform, ids, bank_lib.lamp_rows(rows, past, shown, mode), device)
-        k = candidates.shape[1]
-        history = _normalize(normalize, past.float())[:, None, :, None].expand(-1, k, -1, -1)
-        plan = torch.as_tensor(candidates[part]).repeat_interleave(w, 0).float()
-        info = {"pixels": pixels[:, None], "action_history": history.to(device)}
-        plan = _normalize(normalize, plan)[..., None].to(device)
-        emb = model.rollout(info, plan)["predicted_emb"]
-        out.append(emb.float().cpu().unflatten(0, (-1, w)))
-    return torch.cat(out).numpy()
-
-
-@torch.inference_mode()
-def encode_rows(model, transform, ids, rows, device, batch_size=256):
-    """Embeddings ``(..., D)`` of ``(..., 14)`` state rows, each drawn as a one-frame window."""
-    transform.to(device)
-    flat = torch.as_tensor(rows).reshape(-1, 1, rows.shape[-1])
-    out = [
-        model.encode({"pixels": _pixels(transform, ids, flat[i : i + batch_size], device)})["emb"]
-        for i in range(0, len(flat), batch_size)
-    ]
-    return torch.cat(out).float().cpu().reshape(*rows.shape[:-1], -1).numpy()
-
-
-def _stats(pred, true, valid):
-    """Error of predicted against true effects ``(..., STEPS)`` over the valid steps, against predicting none."""
-    per_step = []
-    for k in range(STEPS):
-        m = valid[..., k]
-        p, t = pred[..., k][m], true[..., k][m]
-        err = p - t
-        per_step.append(
-            {
-                "n": int(m.sum()),
-                "true_mean": float(t.mean()) if m.any() else None,
-                "pred_mean": float(p.mean()) if m.any() else None,
-                "mae": float(np.abs(err).mean()) if m.any() else None,
-                "rmse": float(np.sqrt((err**2).mean())) if m.any() else None,
-                "zero_rmse": float(np.sqrt((t**2).mean())) if m.any() else None,
-            }
+def check_frames(kwargs, lamps):
+    """The section suffix for a model with these frame settings; refuses a lamp its frames do not draw."""
+    if not (kwargs or {}).get("lamp") and set(lamps) != {"off"}:
+        raise ValueError(
+            f"this model's frames draw no lamp, so lamps {list(lamps)} would all look alike"
         )
-    p, t = pred[valid], true[valid]
-    pooled = {"n": int(valid.sum()), "mean_abs_pred": float(np.abs(p).mean()) if len(p) else None}
-    if len(p) > 1 and t.std() > 0:
-        pooled["slope"] = float(np.polyfit(t, p, 1)[0])
-        pooled["r2"] = float(1 - ((p - t) ** 2).sum() / ((t - t.mean()) ** 2).sum())
-    return {"per_step": per_step, "pooled": pooled}
+    return "capped" if (kwargs or {}).get("ceiling") else "free"
 
 
-def jump_effect(bank, factor, emb, readout):
-    """Part a for one factor. ``emb`` is ``(n, 2, 4, 3 + T, D)`` for the schedules A, B, jump now, wait."""
-    items = np.flatnonzero(_factor_items(bank, factor))
-    first = items[np.unique(bank["history"][items], return_index=True)[1]]
-    z = emb[first][:, :, 2:, 3 : 3 + STEPS]
-    flat = z.reshape(-1, z.shape[-1])
-    y = readout["dino_y"].predict(flat).reshape(z.shape[:-1])  # (m, world, jump/wait, steps)
-    pred = y[:, :, 0] - y[:, :, 1]
-    true = bank["effect_y"][first, :, 0] - bank["effect_y"][first, :, 1]
-    hit = bank["effect_hit"][first].astype(int)  # (m, world, jump/wait)
-    contact = np.where(hit > 0, hit, 99).min(-1)  # first step with a hit under either schedule
-    valid = np.arange(1, STEPS + 1)[None, None] < contact[..., None]  # (m, world, steps)
-    ground = bank_lib.grounded(torch.as_tensor(bank["ctx"][first][:, :, -1]).flatten(0, 1))
-    ground = ground.reshape(len(first), 2).numpy()
-    out = {"histories": len(first)}
-    for name, rows in (("grounded", ground), ("airborne", ~ground)):
-        m = rows[..., None] & valid
-        out[name] = _stats(pred, true, m)
-        both = rows.all(1)[:, None] & valid.all(1)
-        diff = pred[:, 0] - pred[:, 1]
-        true_diff = true[:, 0] - true[:, 1]
-        out[name]["interaction"] = _stats(diff, true_diff, both)
-    return out
+def correct(risk, hits, tol=1e-6):
+    """Per world, whether the schedule that loses a heart has the higher risk, and whether the two are tied."""
+    gap = np.where(hits[..., 0], risk[..., 0] - risk[..., 1], risk[..., 1] - risk[..., 0])
+    return gap > tol, np.abs(gap) <= tol
 
 
-def _factor_items(bank, factor):
-    kinds = [i for i, k in enumerate(bank_lib.KINDS) if k.startswith(factor)]
-    return np.isin(bank["kind"], kinds)
+def frozen_rules(part):
+    """Risks ``(n, 4, 2)`` of the two rules that see no motion, each with its setting chosen on development families.
+
+    ``schedules`` prefers the later or the earlier presses. ``last_frame`` reads the cactus column, assumes one speed
+    and counts the steps at which the cactus would meet a low dino.
+    """
+    hits = part["first_hit"] > 0
+    fit = (part["split"] == 0) & np.isin(part["kind"], [0, 1])
+    time = np.arange(1, part["schedules"].shape[-1] + 1)
+    late = (part["schedules"] * time).sum(-1)[:, None].repeat(4, 1).astype(float)
+    x = np.rint(part["ctx"][:, :, -1, d.CACTUS_X] * bank_lib.SIZE) - d.DINO_X * bank_lib.SIZE
+    options = {"schedules": {"earlier safer": late, "later safer": -late}, "last_frame": {}}
+    for speed in np.linspace(*bank_lib.SPEEDS, 25):
+        meets = np.abs(x[..., None] - speed * time) < bank_lib.REACH
+        risk = (meets[:, :, None] & ~part["clear"][:, None]).sum(-1).astype(float)
+        options["last_frame"][round(float(speed), 3)] = risk
+    chosen = {
+        name: max(o, key=lambda k, o=o: correct(o[k][fit], hits[fit])[0].mean())
+        for name, o in options.items()
+    }
+    return {name: options[name][k] for name, k in chosen.items()}, chosen
 
 
-def _gap(p, hits):
-    """Loss probability of the schedule that loses a heart minus that of the safe one, per world."""
-    lost = np.take_along_axis(p, hits.argmax(-1, keepdims=True), -1)[..., 0]
-    return lost - np.take_along_axis(p, (~hits).argmax(-1, keepdims=True), -1)[..., 0]
-
-
-def _ranking(p, hits, family, tol):
-    """Accuracy of probabilities ``p`` (n, world, slot) against which schedule loses a heart."""
-    if family in ("reversal", "stable"):
-        gap = _gap(p, hits)
-        correct = gap > tol
-        return {
-            "n": len(p),
-            "pair_accuracy": float(correct.all(1).mean()),
-            "single_accuracy": float(correct.mean()),
-            "tie_rate": float((np.abs(gap) <= tol).mean()),
-        }
-    if family == "effect":
-        gap = np.take_along_axis(p[..., 0], hits[..., 0].argmax(1)[:, None], 1)[:, 0]
-        gap = gap - np.take_along_axis(p[..., 0], (~hits[..., 0]).argmax(1)[:, None], 1)[:, 0]
-        return {
-            "n": len(p),
-            "single_accuracy": float((gap > tol).mean()),
-            "tie_rate": float((np.abs(gap) <= tol).mean()),
-        }
+def _ranking(risk, hits, templates):
+    """Families with all four worlds right, world pairs that differ in one factor, single worlds and ties."""
+    right, tied = correct(risk, hits)
+    by_template = [right.all(1)[templates == t].mean() for t in np.unique(templates)]
+    pairs = {"position": ((0, 2), (1, 3)), "speed": ((0, 1), (2, 3))}
     return {
-        "n": len(p),
-        "false_effect": float(np.abs(p[..., 0] - p[..., 1]).mean()),
-        "mean_loss_probability": float(p.mean()),
+        "family": float(right.all(1).mean()),
+        "family_by_template": float(np.mean(by_template)),
+        **{f"{k}_pair": float(np.mean([right[:, p].all(1) for p in v])) for k, v in pairs.items()},
+        "world": float(right.mean()),
+        "tie": float(tied.mean()),
     }
 
 
-def heart_ranking(bank, factor, sources, tol=1e-6, real_min=0.9):
-    """Part b for one factor. ``sources`` maps a name to ``(n, world, slot)`` loss probabilities of every item."""
-    in_factor = _factor_items(bank, factor)
-    hits = bank["first_hit"] > 0
+def score_decisions(part, sources, rows):
+    """Scores per kind of the families ``rows`` from risks ``(n, 4, 2)`` per source."""
     out = {}
-    for family in bank_lib.FAMILIES:
-        kind = f"{factor}_{family}"
-        if kind not in bank_lib.KINDS:
+    for k, kind in enumerate(bank_lib.KINDS):
+        m = rows & (part["kind"] == k)
+        if not m.any():
             continue
-        rows = bank["kind"] == bank_lib.KINDS.index(kind)
-        if rows.any():
-            # Schedules alone give no probability to compare on the controls without a right answer.
-            alone = family in ("both_safe", "both_unsafe")
-            out[kind] = {
-                name: _ranking(p[rows], hits[rows], family, tol)
-                for name, p in sources.items()
-                if not (alone and name.startswith("action_only"))
-            }
-            # A schedule-only rule has no world to look at, so either direction may be the right one.
-            fewer = out[kind].pop("action_only_fewer", None)
-            if fewer and "single_accuracy" in fewer:
-                more = out[kind]["action_only"]
-                out[kind]["action_only"] = max(more, fewer, key=lambda r: r["single_accuracy"])
-    real = out.get(f"{factor}_reversal", {}).get("real")
-    out["instrument_ok"] = bool(real and real["pair_accuracy"] >= real_min)
-    out["items"] = int(in_factor.sum())
+        out[kind] = {
+            "families": int(m.sum()),
+            "templates": len(np.unique(part["template"][m])),
+            "effective_templates": bank_lib.effective(part["template"][m]),
+        }
+        for name, risk in sources.items():
+            if kind == "no_effect":
+                # The right answer is no difference, so a rule's risk units mean nothing here.
+                if name not in ("schedules", "last_frame"):
+                    gap = np.abs(risk[m][..., 0] - risk[m][..., 1])
+                    out[kind][name] = {"false_effect": float(gap.mean())}
+            else:
+                out[kind][name] = _ranking(risk[m], part["first_hit"][m] > 0, part["template"][m])
     return out
 
 
-def ordinary_head(
-    model, transform, normalize, ids, envs, factor, horizon, n, seed, mode, device, batch_size
-):
-    """A heart classifier fitted on predicted endpoints of random rollouts from independent natural starts."""
-    env = envs[factor]
+def _error(pred, true):
+    return {
+        "n": len(true),
+        "true_mean": float(true.mean()),
+        "pred_mean": float(pred.mean()),
+        "rmse": float(np.sqrt(((pred - true) ** 2).mean())),
+        "zero_rmse": float(np.sqrt((true**2).mean())),
+    }
+
+
+def score_presses(part, effects, rows):
+    """Errors of the predicted second-press effect ``(n, world, stratum)`` per fork, against predicting none."""
+    true = part["height"][..., 0] - part["height"][..., 1]
+    worlds = ("low", "high") if true.shape[1] == 2 else ("free",)
+    out = {}
+    for where, observable in (("observable", True), ("stress", False)):
+        m = rows & (part["observable"] == observable)
+        if not m.any():
+            continue
+        out[where] = {"cases": int(m.sum()), "templates": len(np.unique(part["template"][m]))}
+        for s, stratum in enumerate(part["stratum"][0]):
+            cell = out[where][bank_lib.STRATA[stratum]] = {}
+            for fork, pred in effects.items():
+                p, t = pred[m][..., s], true[m][..., s]
+                cell[fork] = {w: _error(p[:, i], t[:, i]) for i, w in enumerate(worlds)}
+                if len(worlds) == 2:
+                    cell[fork]["interaction"] = _error(p[:, 0] - p[:, 1], t[:, 0] - t[:, 1])
+    return out
+
+
+def rollout_head(roller, kwargs, horizon, n, seed, condition):
+    """A heart classifier fitted on predicted frames, one random step each, of random rollouts from natural starts."""
+    ceiling = (kwargs or {}).get("ceiling")
+    env = bank_lib.environment(bool(ceiling))
     rng = np.random.default_rng([seed, 2**30])
     rows = env._start(n, rng)
-    own = torch.from_numpy((rng.random((n, 2)) < 0.5).astype(np.int64))
-    plan = torch.from_numpy((rng.random((n, 1, horizon)) < 0.5).astype(np.int64))
-    ctx = bank_lib.context(env, rows, own)
-    donor = torch.cat([own, plan[:, 0]], 1).roll(1, 0)
-    end = bank_lib.simulate(env, ctx[:, -1], plan[:, 0])[:, -1]
-    emb = rollouts(
-        model, transform, normalize, ids, ctx[:, None], own, donor, plan, mode, device, batch_size
+    if ceiling:
+        rows[:, d.CEILING] = torch.from_numpy(rng.uniform(*ceiling, size=n)).float()
+        rows = rows[rows[:, d.DINO_Y] < rows[:, d.CEILING]]
+    n = len(rows)
+    commands = (rng.random((n, 2 + horizon)) < 0.5).astype(np.uint8)
+    ctx = bank_lib.context(env, rows, torch.from_numpy(commands[:, :2]))
+    true = bank_lib.simulate(env, ctx[:, -1], torch.from_numpy(commands[:, 2:]))
+    drawn = display(ctx, commands[:, :2], np.roll(commands, 1, 0)[:, :2], condition)
+    emb = roller.rollout(drawn, commands[:, :2], commands[:, None, 2:])[:, 0, 3:]
+    step = rng.integers(0, horizon, n)
+    return fit_classifier(
+        emb[np.arange(n), step], bank_lib.hearts_of(true)[torch.arange(n), step].numpy()
     )
-    labels = bank_lib.hearts_of(end).numpy()
-    return fit_classifier(emb[:, 0, 0, -1], labels)
+
+
+def _flat_worlds(x, w):
+    """``(n, ...)`` arrays repeated for ``w`` worlds, ``(n w, ...)``."""
+    return np.repeat(x, w, 0)
 
 
 def measure(
-    model,
-    lat,
-    bank,
-    transform,
-    normalize,
-    ids,
-    factors=("phase",),
-    lamp="off",
-    device="cuda",
-    batch_size=32,
-    gate_r2=0.5,
-    real_min=0.9,
-    tol=1e-6,
-    ordinary=2000,
-    seed=0,
-):
-    """Score ``model`` on ``bank``. ``lat`` holds the real encoded frames the readouts are fitted on.
+    model, lat, bank, transform, normalize, ids, kwargs,
+    lamps=("off",), split="evaluation", families=None, checkpoint=None, device="cuda",
+    batch_size=32, gate_r2=0.5, real_min=0.9, ordinary=2000, seed=0,
+):  # fmt: skip
+    """Scores of ``model`` on one split of ``bank``, and one record per family and condition.
 
-    ``factors`` are the worlds the model's frames can show: ``ceiling`` only for a model whose frame spec
-    draws it. ``lamp`` is ``off``, ``coupled`` or ``replay``, the rendering of the recorded histories.
+    ``kwargs`` are the frame settings of the model's data; they choose the sections with or without a ceiling. The
+    first of ``lamps`` is the display the model trained on; the nuisance swaps are applied to it. ``lat`` holds the
+    real encoded frames the readouts are fitted on. ``families`` limits the cases per section, for a smoke run.
     """
     if lat.embedding != "projector":
-        raise ValueError(
-            "the readouts are applied to rollout predictions, which are projector embeddings"
-        )
-    horizon = bank_lib.meta(bank)["horizon"]
-    if horizon < STEPS:
-        raise ValueError(
-            f"the jump effect is scored over {STEPS} steps, so the bank's horizon must be at least that"
-        )
+        raise ValueError("the readouts are applied to rollout predictions, which are projector embeddings")  # fmt: skip
+    name = check_frames(kwargs, lamps)
+    conditions = [*lamps, *(f"{lamps[0]}+{s}" for s in SWAPS)]
+    spec = bank_lib.meta(bank)["spec"]
+    horizon = spec["horizon"]
+    roller = Roller(model, transform, normalize, ids, device, batch_size)
     readout, r2 = fit_readouts(lat, seed=seed)
-    envs = bank_lib.environments()
-    gate = {"dino_y_r2": r2["dino_y"], "hearts_r2": r2["hearts"], "threshold": gate_r2}
-    out = {"gate": gate, "lamp": lamp, "bank": bank_lib.meta(bank)["counts"], "factors": {}}
-    for factor in factors:
-        rows = np.flatnonzero(_factor_items(bank, factor))
-        part = {k: v[rows] for k, v in bank.items() if k not in ("meta",)}
-        jump = np.zeros((len(rows), 1, horizon), dtype=np.uint8)
-        jump[..., 0] = 1
-        wait = np.zeros_like(jump)
-        candidates = np.concatenate([part["schedules"], jump, wait], 1)
-        args = (model, transform, normalize, ids, part["ctx"], part["ctx_actions"], part["donor"])
-        emb = rollouts(*args, candidates, lamp, device, batch_size)
-        result = {}
-        if r2["dino_y"] >= gate_r2:
-            result["jump_effect"] = jump_effect(part, factor, emb, readout)
-        else:
-            result["jump_effect"] = "not measurable: dino height probe fails on real frames"
-        if r2["hearts"] >= gate_r2:
-            start = bank_lib.hearts_of(torch.as_tensor(part["ctx"][:, :, -1])).numpy()  # (n, world)
-            end = torch.as_tensor(part["end"])
-            own_full = torch.cat(
-                [
-                    torch.as_tensor(part["ctx_actions"])[:, None].expand(-1, 2, -1),
-                    torch.as_tensor(part["schedules"]),
-                ],
-                -1,
-            )
-            donor_full = torch.as_tensor(part["donor"])[:, None, :].expand(-1, 2, -1)
-            last = bank_lib.shown_lamp(own_full, donor_full, lamp)[..., -1]
-            end = end.clone()
-            end[..., d.LAMP] = last[:, None].to(end.dtype)
-            real = encode_rows(model, transform, ids, end, device)
-            second = ordinary_head(
-                model,
-                transform,
-                normalize,
-                ids,
-                envs,
-                factor,
-                horizon,
-                ordinary,
-                seed,
-                lamp,
-                device,
-                batch_size,
-            )
+    readout["rollout_classifier"] = rollout_head(roller, kwargs, horizon, ordinary, seed, lamps[0])
+    identity = hashlib.sha256(b"".join(readout[k][-1].coef_.tobytes() for k in sorted(readout)))
+    shared = {
+        "bank": bank_lib.digest(bank), "spec": spec, "checkpoint": checkpoint, "seed": seed,
+        "readout": identity.hexdigest()[:16], "split": split,
+    }  # fmt: skip
 
-            def probability(z, head=readout["classifier"], start=start):
-                return loss_probability(head, z, start[:, :, None])
+    def select(part):
+        family = np.unique(part["family"][part["split"] == bank_lib.SPLITS.index(split)])
+        return np.isin(part["family"], family[:families])
 
-            predicted = emb[:, :, :2, 3 + horizon - 1]
-            steps = np.arange(1, horizon + 1)
-            # More presses are riskier, and among equal counts the later ones; a world-blind rule.
-            risk = part["schedules"].sum(-1) * 1000.0 + (part["schedules"] * steps).sum(-1)
-            presses = np.broadcast_to(risk[:, None], predicted.shape[:3])
-            sources = {
-                "model": probability(predicted),
-                "model_ordinary_head": probability(predicted, second),
-                "real": probability(real),
-                "copy": probability(np.repeat(emb[:, :, 0, 2][:, :, None], 2, 2)),
-                "action_only": presses,
-                "action_only_fewer": -presses,
-            }
-            ranking = heart_ranking(part, factor, sources, tol, real_min)
-            if ranking["instrument_ok"]:
-                ranking["nuisance"] = nuisance_invariance(
-                    part, factor, args, candidates, lamp, readout, horizon, start, sources["model"],
-                    device, batch_size, tol,
-                )  # fmt: skip
-            else:
-                for scores in ranking.values():
-                    if isinstance(scores, dict):
-                        for name in ("model", "model_ordinary_head"):
-                            scores.pop(name, None)
-                ranking["model"] = "no score: real endpoints fail the readout"
-            result["heart_ranking"] = ranking
-        else:
-            result["heart_ranking"] = "not measurable: heart probe fails on real frames"
-        out["factors"][factor] = result
-    return out
-
-
-def nuisance_invariance(
-    part, factor, args, candidates, lamp, readout, horizon, start, base, device, bs, tol
-):
-    """Share of correctly ranked reversal pairs that stay correct after the sky tint or the cloud phase is
-    moved. The physics, hence the right answer, does not change."""
-    kind = bank_lib.KINDS.index(f"{factor}_reversal")
-    rows = part["kind"] == kind
-    hits = part["first_hit"][rows] > 0
-    res = {}
-    for which in ("tint", "clouds"):
-        ctx = bank_lib.swap_nuisance(torch.as_tensor(part["ctx"][rows]), which).numpy()
-        model, transform, normalize, ids = args[:4]
-        emb = rollouts(
-            model, transform, normalize, ids, ctx, part["ctx_actions"][rows], part["donor"][rows],
-            candidates[rows][:, :2], lamp, device, bs,
-        )  # fmt: skip
-        p = loss_probability(
-            readout["classifier"], emb[:, :, :2, 3 + horizon - 1], start[rows][:, :, None]
-        )
-        was = _correct(base[rows], hits, tol)
-        now = _correct(p, hits, tol)
-        res[which] = {
-            "pairs_correct_before": int(was.sum()),
-            "kept": float(now[was].mean()) if was.any() else None,
+    decisions, presses = (
+        bank_lib.section(bank, f"{kind}_{name}") for kind in ("decision", "press")
+    )
+    rules, chosen = frozen_rules(decisions)
+    keep, keep_press = select(decisions), select(presses)
+    rules = {k: v[keep] for k, v in rules.items()}
+    decisions = {k: v[keep] for k, v in decisions.items()}
+    presses = {k: v[keep_press] for k, v in presses.items()}
+    out = {**shared, "section": name, "frozen_rules": chosen, "conditions": {}}
+    out["gate"] = {"dino_y_r2": r2["dino_y"], "hearts_r2": r2["hearts"], "threshold": gate_r2}
+    records, before = [], None
+    for condition in conditions:
+        press = _press_effects(roller, presses, readout, condition)
+        sources, heights, changed = _decision_risks(roller, decisions, readout, condition)
+        if "+" in condition and not changed.all():
+            raise ValueError(f"{condition} leaves the frames of some families unchanged")
+        hits = decisions["first_hit"] > 0
+        real = sources["real"] > 0.5
+        recall = {"real_hit_recall": float(real[hits].mean()), "real_pass_recall": float((~real[~hits]).mean())}  # fmt: skip
+        ok = {
+            "press": r2["dino_y"] >= gate_r2,
+            "decision": r2["hearts"] >= gate_r2 and min(recall.values()) >= real_min,
         }
-    return res
+        everyone = np.ones(len(hits), bool)
+        result = out["conditions"][condition] = {"gate_passed": ok, **recall}
+        result["press"] = (
+            score_presses(presses, press, np.ones(len(presses["family"]), bool))
+            if ok["press"]
+            else "not measurable: the height probe fails on real frames"
+        )
+        shown = sources if ok["decision"] else {k: v for k, v in sources.items() if k == "real"}
+        result["decision"] = score_decisions(decisions, {**shown, **rules}, everyone)
+        right = correct(sources["model"], hits)[0].all(1)
+        before = right if before is None else before
+        crossed = decisions["kind"] == 0
+        if ok["decision"]:
+            # Over every family, so a change of display can also turn a wrong family right.
+            table = [[int((crossed & (before == a) & (right == b)).sum()) for b in (True, False)] for a in (True, False)]  # fmt: skip
+            result["crossed_right_before_and_after"] = table
+        common = {**shared, "condition": condition}
+        for i in range(len(hits)):
+            records.append({
+                **common, "section": f"decision_{name}", "kind": bank_lib.KINDS[decisions["kind"][i]],
+                **{k: decisions[k][i].tolist() for k in ("family", "template", "control", "ctx_actions", "schedules", "donor", "first_hit", "settled")},
+                "gate_passed": ok["decision"], "right": right[i].item(), "changed_pixels": int(changed[i]),
+                "loss_probability": {k: v[i].round(5).tolist() for k, v in sources.items()},
+                "height": heights[i].round(4).tolist(), "true_height": decisions["end"][i, ..., d.DINO_Y].round(4).tolist(),
+            })  # fmt: skip
+        for i in range(len(presses["family"])):
+            records.append({
+                **common, "section": f"press_{name}", "kind": "observable" if presses["observable"][i] else "stress",
+                **{k: presses[k][i].tolist() for k in ("family", "template", "ceilings", "ctx_actions", "base", "donor", "step")},
+                "stratum": [bank_lib.STRATA[s] for s in presses["stratum"][i]], "gate_passed": ok["press"],
+                "true_height": presses["height"][i].round(4).tolist(),
+                "effect": {k: v[i].round(4).tolist() for k, v in press.items()},
+            })  # fmt: skip
+    return out, records
 
 
-def _correct(p, hits, tol):
-    return (_gap(p, hits) > tol).all(1)
+def _press_effects(roller, part, readout, condition):
+    """Predicted height, second press minus wait, at the step of the press: ``(n, world, stratum)`` per fork."""
+    n, w, s = part["height"].shape[:3]
+    second = np.repeat(part["base"][:, None], s + 1, 1)
+    for k in range(s):
+        second[np.arange(n), k, part["step"][:, k] - 1] = 1
+    second = second[:, :, : part["step"].max()]
+    own, donor = (_flat_worlds(x, w) for x in (part["ctx_actions"], part["donor"]))
+    ctx = display(part["ctx"].reshape(n * w, 3, -1), own, donor[:, :2], condition)
+    emb = roller.rollout(ctx, own, _flat_worlds(second, w))[:, :, 3:]
+    at = _flat_worlds(part["step"], w) - 1
+    rows = np.arange(n * w)[:, None]
+
+    def height(z):
+        flat = z.reshape(-1, z.shape[-1]).astype(np.float64)
+        return readout["dino_y"].predict(flat).reshape(z.shape[:-1])
+
+    jump, wait = emb[rows, np.arange(s)[None], at], emb[rows, s, at]
+    effects = {"original": (height(jump) - height(wait)).reshape(n, w, s)}
+    own = _flat_worlds(part["fresh_actions"], w).reshape(-1, 2)
+    shown = np.stack([donor[rows, at + k] for k in range(2)], -1).reshape(-1, 2)
+    ctx = display(part["fresh"].reshape(n * w * s, 3, -1), own, shown, condition)
+    once = np.tile(np.array([[[1], [0]]], np.uint8), (len(own), 1, 1))
+    z = height(roller.rollout(ctx, own, once)[:, :, 3])
+    effects["fresh"] = (z[:, 0] - z[:, 1]).reshape(n, w, s)
+    return effects
+
+
+def _decision_risks(roller, part, readout, condition):
+    """Loss probabilities ``(n, 4, 2)`` per source, predicted end heights, and drawn pixels changed by the swap."""
+    n = len(part["family"])
+    own, donor, schedules = (
+        _flat_worlds(part[k], 4) for k in ("ctx_actions", "donor", "schedules")
+    )
+    rows = part["ctx"].reshape(n * 4, 3, -1)
+    ctx = display(rows, own, donor[:, :2], condition)
+    plain = display(rows, own, donor[:, :2], condition.partition("+")[0])
+    changed = np.array([
+        int((roller.pixels(a[None]) != roller.pixels(b[None])).any(2).sum()) for a, b in zip(ctx[::4], plain[::4], strict=True)
+    ])  # fmt: skip
+    emb = roller.rollout(ctx, own, schedules)
+    settled = _flat_worlds(part["settled"], 4)
+    end = emb[np.arange(n * 4), :, 2 + settled].reshape(n, 4, 2, -1)
+    copy = np.repeat(emb[:, :1, 2], 2, 1).reshape(n, 4, 2, -1)
+    # The endpoint's lamp shows the last command before it, of the branch itself or of the donor.
+    last = part["settled"][:, None] - 1
+    shown = np.take_along_axis(part["schedules"], last[..., None], -1)[..., 0]  # (n, 2)
+    other = np.repeat(np.take_along_axis(part["donor"], last + 2, 1), 2, 1)
+    frames = np.repeat(part["end"][:, :, :, None], 2, 3)  # the lamp lights the second row of a pair
+    own_end, donor_end = (np.repeat(x[:, None], 4, 1)[..., None] for x in (shown, other))
+    real = roller.encode(display(frames, own_end, donor_end, condition)[..., 1, :])
+    start = bank_lib.hearts_of(torch.as_tensor(part["ctx"][:, :, -1])).numpy()[..., None]
+    risks = {
+        "model": loss_probability(readout["classifier"], end, start),
+        "model_rollout_head": loss_probability(readout["rollout_classifier"], end, start),
+        "real": loss_probability(readout["classifier"], real, start),
+        "copy": loss_probability(readout["classifier"], copy, start),
+    }
+    heights = readout["dino_y"].predict(end.reshape(-1, end.shape[-1]).astype(np.float64))
+    return risks, heights.reshape(n, 4, 2), changed
