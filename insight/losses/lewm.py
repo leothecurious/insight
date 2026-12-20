@@ -168,18 +168,17 @@ def lewm_sequence(
     return log_step(self, stage, output, emb)
 
 
-def _pixel_mse_stepwise(decoder, pred_emb, pixels):
+def _pixel_mse_stepwise(decoder, pred_emb, targets):
     """Mean squared error of decoding each predicted embedding against the frame it predicts.
 
-    ``pixels`` holds the first frame and one frame per prediction; prediction ``t`` is scored against
-    frame ``t + 1``. Each decode runs under ``checkpoint``, so backward recomputes it and only one
-    time step's decoder activations are held at a time.
+    ``targets`` holds one frame per prediction. Each decode runs under ``checkpoint``, so backward
+    recomputes it and only one time step's decoder activations are held at a time.
     """
     decode = partial(checkpoint, decoder, use_reentrant=False)
     total = 0
     for t in range(pred_emb.shape[1]):
         pred_pixels = decode(pred_emb[:, t]).float()
-        total = total + (pred_pixels - pixels[:, t + 1].float()).pow(2).mean()
+        total = total + (pred_pixels - targets[:, t].float()).pow(2).mean()
     return total / pred_emb.shape[1]
 
 
@@ -215,7 +214,7 @@ def lewm_grounded(
     )
     output["pred_loss"] = (pred_emb - emb[:, 1:]).pow(2).mean()
     output["sigreg_loss"] = self.sigreg(rearrange(emb, "b t d -> t b d"))
-    output["pixel_loss"] = _pixel_mse_stepwise(self.decoder, pred_emb, batch["pixels"])
+    output["pixel_loss"] = _pixel_mse_stepwise(self.decoder, pred_emb, batch["pixels"][:, 1:])
     terms = {"latent": latent_weight * output["pred_loss"], "pixel": beta * output["pixel_loss"]}
     output["loss"] = sum(terms.values()) + sigreg_weight * output["sigreg_loss"]
     return log_step(self, stage, output, emb, terms, grad_share_every)
@@ -247,10 +246,8 @@ def lewm_future_pixels(
         num_preds=num_preds,
         sigreg_weight=sigreg_weight,
     )
-    # The helper reads frame t + 1 for prediction t, so it gets the window from the frame before the first
-    # target.
     output["pixel_loss"] = _pixel_mse_stepwise(
-        self.decoder, pred_emb, batch["pixels"][:, num_preds - 1 :]
+        self.decoder, pred_emb, batch["pixels"][:, num_preds:]
     )
     pixel_term = beta * output["pixel_loss"]
     output["loss"] = output["loss"] + pixel_term

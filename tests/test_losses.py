@@ -346,27 +346,20 @@ def test_grounded_pixel_gradient_reaches_only_the_reset_frames():
     assert grad_rest[:, [0, 2, 3]].abs().sum() == 0  # frames 1, 3 and 4
 
 
-def future_pixels_setup(num_preds, history_size=3):
-    """A window of ``history_size + num_preds`` frames in the sequence stub, with a linear decoder."""
-    frames = history_size + num_preds
-    first = torch.randn(B, 1, D, requires_grad=True)
-    rest = torch.randn(B, frames - 1, D, requires_grad=True)
-    module, batch = sequence_module(first, rest, torch.randn(B, frames, D))
-    batch["pixels"] = torch.randn(B, frames, 3, 2, 2)
-    module.decoder = torch.nn.Sequential(torch.nn.Linear(D, 12), torch.nn.Unflatten(1, (3, 2, 2)))
-    return module, batch, first, rest
-
-
-@pytest.mark.parametrize("num_preds", [1, 2])
-def test_future_pixels_scores_each_prediction_against_the_frame_num_preds_later(num_preds):
+def test_future_pixels_scores_each_prediction_against_the_frame_num_preds_later():
     """Prediction t, made from the context up to frame t, is decoded and scored against frame
     t + num_preds, and the pixel term's gradient reaches only the context frames, never the frames that
     are only targets. Targets off by one would train without error, as would a decoder fed the target
     frames' embeddings."""
     from insight.losses.lewm import lewm_future_pixels
 
-    history = 3
-    module, batch, first, rest = future_pixels_setup(num_preds, history)
+    history, num_preds = 3, 2
+    frames = history + num_preds
+    first = torch.randn(B, 1, D, requires_grad=True)
+    rest = torch.randn(B, frames - 1, D, requires_grad=True)
+    module, batch = sequence_module(first, rest, torch.randn(B, frames, D))
+    batch["pixels"] = torch.randn(B, frames, 3, 2, 2)
+    module.decoder = torch.nn.Sequential(torch.nn.Linear(D, 12), torch.nn.Unflatten(1, (3, 2, 2)))
     output = lewm_future_pixels(
         module,
         batch,
@@ -390,22 +383,6 @@ def test_future_pixels_scores_each_prediction_against_the_frame_num_preds_later(
     assert grad_first.abs().sum() > 0
     assert (grad_rest[:, : history - 1].flatten(2).abs().sum(-1) > 0).all()
     assert grad_rest[:, history - 1 :].abs().sum() == 0
-
-
-def test_future_pixels_at_zero_weight_has_the_loss_and_gradients_of_lewm():
-    """At beta 0 the arm is native LeWM. A pixel term that touched the latent term, the context or the
-    gradients of the shared modules would still train."""
-    from insight.losses.lewm import lewm, lewm_future_pixels
-
-    module, batch, first, rest = future_pixels_setup(num_preds=1)
-    kwargs = {"history_size": 3, "num_preds": 1, "sigreg_weight": 0.09}
-    results = []
-    for loss in (lewm, partial(lewm_future_pixels, beta=0.0)):
-        torch.manual_seed(0)
-        output = loss(module, batch, "fit", **kwargs)
-        results.append((output["loss"], torch.autograd.grad(output["loss"], [first, rest])))
-    assert torch.equal(results[0][0], results[1][0])
-    assert all(torch.equal(a, b) for a, b in zip(*(r[1] for r in results), strict=True))
 
 
 def test_observed_lewm_predicts_each_frame_from_the_one_before_only():

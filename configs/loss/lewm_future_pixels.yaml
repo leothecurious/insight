@@ -8,11 +8,7 @@ forward:
   num_preds: ${wm.num_preds}
   sigreg_weight: 0.09
   beta: ??? # weight of the pixel error, set by each cell
-  # On training steps whose global_step + 1 is a multiple of this, log the two prediction terms' shares
-  # of the gradient norm at the frame embeddings and their cosine. Must be a multiple of
-  # trainer.log_every_n_steps, whose steps Lightning flushes; the loss fails on the first training
-  # step otherwise.
-  grad_share_every: 50
+  grad_share_every: 50 # a multiple of trainer.log_every_n_steps; see insight.losses.common.log_step
 regularizers:
   sigreg:
     _target_: stable_worldmodel.wm.loss.SIGReg
