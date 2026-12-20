@@ -25,7 +25,9 @@ def build_toy_dot(tmp_path, monkeypatch, overrides=(), experiment="sobal_dot/lew
     """
     monkeypatch.setenv("STABLEWM_HOME", str(tmp_path))
     with initialize_config_dir(str(CONFIGS), version_base=None):
-        cfg = compose("train", overrides=[f"+experiment={experiment}", *overrides])
+        cfg = compose(
+            "train", overrides=["paths.data=null", f"+experiment={experiment}", *overrides]
+        )
     policy = VonMisesHeading()
     frames = Frames(cfg.data.frames, cfg.data.ids)
     for i, name in enumerate((cfg.data.dataset.name, cfg.data.split.val.name)):
@@ -79,7 +81,7 @@ def build_toy_tworoom(tmp_path, monkeypatch, overrides=()):
     path = tmp_path / "toy.h5"
     write_toy_tworoom(path)
     with initialize_config_dir(str(CONFIGS), version_base=None):
-        cfg = compose("train", overrides=["data=tworoom", *overrides])
+        cfg = compose("train", overrides=["paths.data=null", "data=tworoom", *overrides])
     cfg.data.dataset.name = str(path)
     cfg.data.dataset.frameskip = 2
     return build(cfg.data, seed=0)[0]
