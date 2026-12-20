@@ -75,6 +75,17 @@ def _non_default(env, kwargs):
     return {k: v for k, v in kwargs.items() if k not in defaults or defaults[k] != v}
 
 
+def _leave_out_capped_starts(dataset, frames):
+    """Drop the clips of episodes that start with the dino above the lowest bar, which the first step would
+    clamp. The same episodes go in every lamp arm, since the lamp does not touch the rows' height."""
+    ceiling = (frames.get("kwargs") or {}).get("ceiling")
+    if ceiling:
+        leaf = frames["leaves"]["dino_y"]
+        first = dataset.get_row_data(dataset.offsets)[leaf["column"]][:, leaf["columns"][0]]
+        keep = first <= np.float32(ceiling[0])
+        dataset.clip_indices = [clip for clip in dataset.clip_indices if keep[clip[0]]]
+
+
 def _load(cfg, **overrides):
     """Load a dataset of ``cfg`` and check that its frame spec sets the env kwargs the file was collected with."""
     dataset = swm.data.load_dataset(**{**cfg["dataset"], **overrides})
@@ -87,6 +98,7 @@ def _load(cfg, **overrides):
             f"{dataset.h5_path} was collected with env kwargs {recorded}, "
             f"but the frame spec has {given or {}}"
         )
+    _leave_out_capped_starts(dataset, cfg["frames"])
     return dataset
 
 

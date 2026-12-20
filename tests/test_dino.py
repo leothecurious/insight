@@ -1,5 +1,6 @@
 from pathlib import Path
 
+import numpy as np
 import pytest
 import stable_envs as snv
 import torch
@@ -75,3 +76,31 @@ def test_a_dataset_is_not_drawn_with_other_knobs_than_it_was_collected_with(tmp_
     cfg.data.frames.kwargs.ceiling = None
     with pytest.raises(ValueError, match="collected with env kwargs"):
         build(cfg.data, seed=0)
+
+
+def test_a_ceiling_dataset_leaves_out_episodes_that_start_above_the_lowest_bar(
+    tmp_path, monkeypatch
+):
+    """The first step clamps a runner above the bar, so a window of such an episode shows a jump that never
+    happened under the cap; and each lamp arm must lose the same episodes or the arms differ in more than the lamp."""
+    monkeypatch.setenv("STABLEWM_HOME", str(tmp_path))
+    levels = [0.8, 0.86, 0.95, 0.995]
+    with initialize_config_dir(str(CONFIGS), version_base=None):
+        cfg = compose(
+            "train",
+            overrides=[
+                "paths.data=null",
+                "data=dino",
+                "data.frames.kwargs.ceiling=[0.8,0.995]",
+                f"+data.frames.kwargs.ceiling_levels={levels}",
+            ],
+        )
+    frames = Frames(cfg.data.frames, cfg.data.ids)
+    for name in (cfg.data.dataset.name, cfg.data.split.val.name):
+        collect(tmp_path / "datasets" / name, frames, Bernoulli(), 64, 6, 0, 0, 64)
+    train, _ = build(cfg.data, seed=0)
+    kept = {episode for episode, _ in train.clip_indices}
+    state = train.get_col_data("state")
+    assert 0 < len(kept) < 64
+    assert (state[train.offsets[sorted(kept)], 1] <= 0.8).all()
+    assert np.allclose(np.unique(state[:, 12]), levels)
