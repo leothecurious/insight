@@ -1,5 +1,9 @@
 """The Dino game of MotionJEPA (mkarmann/motion-jepa, commit 1ef29a7, ``src/data/dino.py``), as a stable-envs environment.
 
+The release is copyright 2026 the MotionJEPA authors under CC BY-NC 4.0 (licence added at commit 6ac707d).
+This port adapts its step and renderer, so it carries that attribution and the non-commercial
+restriction.
+
 A dino jumps over a cactus that scrolls towards it; clouds scroll behind in three parallax layers, a
 row of hearts counts the lives left, and the sky is tinted. One action jumps when it is at least 0.5
 and the dino is on the ground. The release's step and renderer are ported operation by operation, so
@@ -273,6 +277,17 @@ def _cactus_step(vel):
     return CACTUS_SPEED_LO + vel * (CACTUS_SPEED_HI - CACTUS_SPEED_LO)
 
 
+def _move_cactus(x, vel):
+    """Position and speed of a cactus one step later; one that leaves on the left re-enters on the
+    right at the next speed."""
+    x = x - _cactus_step(vel)
+    wrap = x < 0.0
+    return (
+        torch.where(wrap, torch.ones_like(x), x),
+        torch.where(wrap, torch.remainder(vel + SPEED_STEP, 1.0), vel),
+    )
+
+
 def _blit(images, sprite, cx, feet_cy):
     """Alpha-composite ``sprite`` with its feet at ``(cx, feet_cy)``, one position per image."""
     n, _, h, w = images.shape
@@ -490,20 +505,11 @@ class Dino(snv.Env):
         s[:, DINO_Y] = y / APEX
         s[:, DINO_VY] = (0.5 + 0.5 * (vy / JUMP_SPEED)).clamp(0.0, 1.0)
 
-        x = s[:, CACTUS_X] - _cactus_step(s[:, CACTUS_V])
-        wrap = x < 0.0
-        x = torch.where(wrap, torch.ones_like(x), x)
-        vel = torch.where(wrap, torch.remainder(s[:, CACTUS_V] + SPEED_STEP, 1.0), s[:, CACTUS_V])
-        s[:, CACTUS_X] = x
-        s[:, CACTUS_V] = vel
+        x, vel = _move_cactus(s[:, CACTUS_X], s[:, CACTUS_V])
+        s[:, CACTUS_X], s[:, CACTUS_V] = x, vel
 
         if self.decoy:
-            dx = s[:, DECOY_X] - _cactus_step(s[:, DECOY_V])
-            dwrap = dx < 0.0
-            s[:, DECOY_X] = torch.where(dwrap, torch.ones_like(dx), dx)
-            s[:, DECOY_V] = torch.where(
-                dwrap, torch.remainder(s[:, DECOY_V] + SPEED_STEP, 1.0), s[:, DECOY_V]
-            )
+            s[:, DECOY_X], s[:, DECOY_V] = _move_cactus(s[:, DECOY_X], s[:, DECOY_V])
 
         hit = ((x - DINO_X).abs() < CACTUS_HALF_W + DINO_HALF_W) & (s[:, DINO_Y] < CLEAR_Y)
         hearts = _heart_count(s[:, HEARTS]).to(dtype=s.dtype)
