@@ -5,7 +5,7 @@ defaults:
 
 seed: 6021 # development bank; the dino datasets use seeds 10 to 13
 horizon: 16 # steps by which every branch of a family has ended in a hit or a pass
-per_template: 8 # crossed families kept per timing template, so that none dominates
+per_template: 8 # crossed families kept per dino state and four rounded arrival steps, so that none dominates
 per_press: 8 # second-press cases per template and pair of ceilings
 stress: 100 # crossed families kept although their frames do not determine the outcomes
 name: dino_bank # file name without .npz

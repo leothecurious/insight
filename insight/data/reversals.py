@@ -23,9 +23,11 @@ landed under the low one only), ``ignored`` (airborne in both) or ``landed`` (ac
 one world and no decisive press. ``observable`` marks cases whose landing step is the same for every ceiling height that
 draws the same frame. Each case also stores the true history that ends just before the second press.
 
-A ``template`` is what the timing depends on: the dino's state in the last frame with the cactus' arrival steps
-(decision), or with the first press (press). The development and evaluation splits share no template. The commands of
-the replayed lamp come from a stream of their own per family, independent of the family's commands.
+A ``template`` is the timing of a family: the dino's state in the last frame with the steps at which the cactus of each
+of the four worlds, as it really moves, overlaps the dino (decision), or with the first press (press). It decides the
+split, and a crossed family's controls are drawn on its side, so the development and evaluation splits share no
+template. Single worlds do recur across them. The commands of the replayed lamp come from a stream of their own per
+family, independent of the family's commands.
 
 The simulator is called through ``Dino._advance`` on ``(n, 14)`` rows, the step the environment itself runs.
 """
@@ -222,6 +224,17 @@ def _split(template):
     return int(hashlib.sha256(repr(template).encode()).digest()[0] >= 256 / 3)
 
 
+def _timing(state, last, horizon):
+    """The template of a family with dino ``state`` and last-frame rows ``(4, 14)``. The cactus moves by the simulator's
+    own arithmetic, in single precision."""
+    x, step, meets = last[:, d.CACTUS_X], d._cactus_step(last[:, d.CACTUS_V]), []
+    for _ in range(horizon):
+        x = x - step
+        meets.append((x - d.DINO_X).abs() < d.CACTUS_HALF_W + d.DINO_HALF_W)
+    meets = torch.stack(meets, 1)
+    return (state, *(tuple((world.nonzero()[:, 0] + 1).tolist()) for world in meets))
+
+
 def _background(env, rng):
     """A natural start row with 2 hearts or more, for its sky and clouds."""
     row = env._start(1, rng)
@@ -321,13 +334,27 @@ def _decisions(seed, capped, horizon, per_template, stress):
             counts[kind] += len(quads)
             for quad in quads:
                 pools[kind].setdefault((state, *cactus.arrival[quad].tolist()), []).append(quad)
-    counts["templates"], counts["stress_templates"] = map(len, pools.values())
+    counts["arrivals"], counts["stress_arrivals"] = map(len, pools.values())
 
-    def item(kind, family, background, key, dino, at, pair, control=-1):
-        """One simulated family, or None if a second cactus could meet the dino before all branches are settled."""
-        x, speed = at
+    def worlds_of(background, dino, at):
+        """The context rows ``(4, 3, 14)`` of four worlds at positions and speeds ``at``."""
         a = torch.tensor([dino[2]]).expand(4, -1)
-        ctx = context(env, _starts(background, dino, x, speed, ceiling), a)
+        return context(env, _starts(background, dino, *at, ceiling), a)
+
+    def control_worlds(state, wins, side, background, dino):
+        """Worlds in which one schedule always wins, drawn until their timing is on ``side``; None if none is found."""
+        for _ in range(50):
+            ids = _same(cactus, rng, wins)
+            if ids is None:
+                return None
+            ctx = worlds_of(background, dino, _place(cactus, rng, ids))
+            if _split(_timing(state, ctx[:, -1], horizon)) == side:
+                return ctx
+        return None
+
+    def item(kind, family, state, dino, ctx, pair, control=-1):
+        """One simulated family, or None if a second cactus could meet the dino before all branches are settled."""
+        template = _timing(state, ctx[:, -1], horizon)
         order = list(pair)[:: rng.choice([1, -1])]
         hit, past, rows = branches(
             env, ctx[:, -1].repeat_interleave(2, 0), schedules[order].repeat(4, 1)
@@ -338,10 +365,10 @@ def _decisions(seed, capped, horizon, per_template, stress):
         if (hit == 0).any() and settled - int(past[hit == 0].min()) >= NEXT_CACTUS:
             return None
         return {
-            "kind": KINDS.index(kind), "family": family, "template": repr(key), "split": _split(key),
+            "kind": KINDS.index(kind), "family": family, "template": repr(template), "split": _split(template),
             "control": control, "ctx": ctx.numpy(), "ctx_actions": np.array(dino[2], np.uint8),
             "schedules": schedules[order].numpy(), "first_hit": hit.numpy().astype(np.int8), "settled": settled,
-            "clear": tables[key[0]][0][order], "end": rows[:, :, settled - 1].numpy(), "dino_y": rows[..., d.DINO_Y].numpy(),
+            "clear": tables[state][0][order], "end": rows[:, :, settled - 1].numpy(), "dino_y": rows[..., d.DINO_Y].numpy(),
             "donor": donor(seed, family, horizon),
         }  # fmt: skip
 
@@ -378,22 +405,16 @@ def _decisions(seed, capped, horizon, per_template, stress):
                 quad, starts = pool[key][i], contexts[key[0]]
                 dino = starts[rng.integers(len(starts))]
                 background = _background(env, np.random.default_rng([seed, family, 2]))
-                at = _place(cactus, rng, quad, central=kind == "stress")
+                ctx = worlds_of(
+                    background, dino, _place(cactus, rng, quad, central=kind == "stress")
+                )
+                side = _split(_timing(key[0], ctx[:, -1], horizon))
                 for _, (a, b) in zip(range(30), pairs(quad, safe, hit), strict=False):
-                    same = [] if kind == "stress" else [_same(cactus, rng, safe[u] & hit[v]) for u, v in ((a, b), (b, a))]  # fmt: skip
+                    same = [] if kind == "stress" else [control_worlds(key[0], safe[u] & hit[v], side, background, dino) for u, v in ((a, b), (b, a))]  # fmt: skip
                     if any(worlds is None for worlds in same):
                         continue
-                    group_of = [item(kind, family, background, key, dino, at, (a, b))] + [
-                        item(
-                            "unchanged",
-                            family,
-                            background,
-                            key,
-                            dino,
-                            _place(cactus, rng, worlds),
-                            (a, b),
-                            winner,
-                        )
+                    group_of = [item(kind, family, key[0], dino, ctx, (a, b))] + [
+                        item("unchanged", family, key[0], dino, worlds, (a, b), winner)
                         for winner, worlds in enumerate(same)
                     ]
                     if all(group_of):
@@ -410,7 +431,7 @@ def _decisions(seed, capped, horizon, per_template, stress):
                     if not decided[alike[i][0]]:
                         continue
                     two = rng.choice(alike[i], 2, replace=False)
-                    control = item("no_effect", family, background, key, dino, at, two)
+                    control = item("no_effect", family, key[0], dino, ctx, two)
                     if control and (control["dino_y"][:, 0] == control["dino_y"][:, 1]).all():
                         items.append(control)
                         break
@@ -534,7 +555,7 @@ def build(seed, horizon=16, per_template=8, per_press=8, stress=100, capped=(Fal
         }.items():
             bank |= {f"{section}.{k}": v for k, v in arrays.items()}
             counts[section] = count
-    spec = {"seed": seed, "horizon": horizon, "per_template": per_template, "per_press": per_press, "stress": stress}  # fmt: skip
+    spec = {"seed": seed, "horizon": horizon, "per_template": per_template, "per_press": per_press, "stress": stress, "size": SIZE}  # fmt: skip
     bank["meta"] = np.frombuffer(json.dumps({"spec": spec, "counts": counts}, sort_keys=True).encode(), np.uint8)  # fmt: skip
     return bank
 
