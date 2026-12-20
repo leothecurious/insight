@@ -217,9 +217,9 @@ def _cross(cactus, safe, hit, member):
     return np.array(found, dtype=np.int64).reshape(-1, 4)
 
 
-def _split(seed, template):
-    """A template's split, 0 development (a third) or 1 evaluation, the same in every section."""
-    return int(hashlib.sha256(f"{seed} {template}".encode()).digest()[0] >= 256 / 3)
+def _split(template):
+    """A template's split, 0 development (a third) or 1 evaluation, the same in every section and for every bank seed."""
+    return int(hashlib.sha256(repr(template).encode()).digest()[0] >= 256 / 3)
 
 
 def _background(env, rng):
@@ -338,7 +338,7 @@ def _decisions(seed, capped, horizon, per_template, stress):
         if (hit == 0).any() and settled - int(past[hit == 0].min()) >= NEXT_CACTUS:
             return None
         return {
-            "kind": KINDS.index(kind), "family": family, "template": repr(key), "split": _split(seed, key),
+            "kind": KINDS.index(kind), "family": family, "template": repr(key), "split": _split(key),
             "control": control, "ctx": ctx.numpy(), "ctx_actions": np.array(dino[2], np.uint8),
             "schedules": schedules[order].numpy(), "first_hit": hit.numpy().astype(np.int8), "settled": settled,
             "clear": tables[key[0]][0][order], "end": rows[:, :, settled - 1].numpy(), "dino_y": rows[..., d.DINO_Y].numpy(),
@@ -503,7 +503,7 @@ def _presses(seed, capped, horizon, per_template):
                     for i, s in enumerate(step)
                 ], 1)  # fmt: skip
                 items.append({
-                    "family": family, "template": repr(key), "split": _split(seed, key), "observable": observable,
+                    "family": family, "template": repr(key), "split": _split(key), "observable": observable,
                     "ceilings": np.array(worlds, np.float32), "ctx": ctx.numpy(), "ctx_actions": own[0].numpy(),
                     "base": base[0].numpy(), "stratum": np.array(wanted, np.int8), "step": step, "height": height.numpy(),
                     "fresh": torch.stack([whole[:, s - 1 : s + 2] for s in step], 1).numpy(),
