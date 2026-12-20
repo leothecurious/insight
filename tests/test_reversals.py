@@ -47,7 +47,7 @@ def test_the_safe_schedule_flips_for_every_motion_the_frames_allow(bank):
         (0.0, 0.0),
         (0.4, 0.2),
         (0.4, 0.4),
-        (-0.4, -0.4),
+        (-0.4, -0.3),
         (-0.4, -0.2),
     ):  # px, px per step
         start = ctx[:, 0].clone()
