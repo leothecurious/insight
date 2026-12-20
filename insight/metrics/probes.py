@@ -77,9 +77,10 @@ class ResidualMLP(BaseEstimator):
         self.squeeze_ = y.ndim == 1
         y = torch.as_tensor(np.asarray(y), dtype=torch.float32).reshape(len(X), -1)
         batch = min(cfg["batch_frames"], len(X))
-        # The seed fixes initialization and shuffling; the caller's global torch state is restored.
+        # The seed fixes initialization and shuffling. It reseeds the CPU generator only, since
+        # torch.manual_seed would also reseed the CUDA devices, and the caller's state is restored.
         with torch.random.fork_rng(devices=[]):
-            torch.manual_seed(self.seed)
+            torch.default_generator.manual_seed(self.seed)
             self.net_ = torch.nn.Sequential(
                 torch.nn.Linear(X.shape[1], cfg["width"]),
                 *(ResidualBlock(cfg["width"]) for _ in range(cfg["blocks"])),
