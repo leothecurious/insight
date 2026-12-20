@@ -7,6 +7,7 @@ own tag on dataset frames (``insight.metrics.pairs``). Results are appended to
 ``<run>/<results>`` and, when the run used W&B, written to its summary.
 """
 
+import hashlib
 import itertools
 import json
 import time
@@ -86,7 +87,7 @@ def measure_colour(cfg, train, model, ds):
     )
 
 
-def measure_reversals(cfg, train, model, lat, ds, records_stem):
+def measure_reversals(cfg, train, model, lat, ds, records_stem, weights_path):
     """Score the model on the Dino bank, with the readouts fitted on the latents, and write a record per family to a new
     numbered file, so that the results of an earlier call keep theirs."""
     path = Path(
@@ -103,6 +104,9 @@ def measure_reversals(cfg, train, model, lat, ds, records_stem):
         OmegaConf.to_container(train.data.ids),
         OmegaConf.to_container(train.data.frames, resolve=True),
         checkpoint=f"{cfg.run}/{cfg.weights}",
+        checkpoint_hash=hashlib.sha256(weights_path.read_bytes()).hexdigest()
+        if weights_path.is_file()
+        else None,
         device=cfg.device,
         seed=cfg.seed,
         **params,
@@ -151,7 +155,13 @@ def run(cfg):
             metrics["colour_probe"] = measure_colour(cfg, train, model, dataset)
         if cfg.get("reversals"):
             metrics["reversals"] = measure_reversals(
-                cfg, train, model, lat, dataset, run_dir / f"{stem}_reversals"
+                cfg,
+                train,
+                model,
+                lat,
+                dataset,
+                run_dir / f"{stem}_reversals",
+                run_dir / cfg.weights,
             )
     seconds = time.perf_counter() - start
 

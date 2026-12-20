@@ -3,15 +3,22 @@
 The model is rolled out from three frames and two executed actions with ``LeWM.rollout``, whose first candidate action
 leaves the last frame. The readouts are fitted once, on real encoded frames of independent episodes drawn as the model
 was trained, and stay fixed when only the display changes: a linear probe of the dino's height and a linear classifier
-of the heart count. A second classifier is fitted on predicted frames of ordinary random rollouts and reported apart.
+of the heart count. A second classifier is fitted on predicted frames of ordinary random rollouts and reported apart;
+both classifiers see the same number of labelled examples.
 
-- **Press.** Predicted height after pressing again minus after waiting, at the step of the press, by world, and its
-  difference between the two ceilings beside the error of predicting none. ``fresh`` repeats it one step ahead from the
-  true frames that end just before the press: good there and poor from the original history points to rollout error.
-  ``real`` reads the simulator's own frames after the press, so its error is the height probe's alone. With a coupled
-  lamp an ignored press changes only the lamp of those frames, and an effect read there is the probe's response to it.
-- **Decision.** The probability of having lost a heart when all branches are settled ranks the two schedules of each
-  world. The primary score is the share of crossed families with all four worlds right; ties are wrong.
+- **Press.** Predicted height after pressing again minus after waiting, at the step of the press, by world. With a
+  ceiling the four worlds are two runner states crossed with a low and a high bar, and the interaction of a runner state
+  is its low minus its high effect. It is positive where the press acts under the low bar only and negative where it acts
+  under the high bar only; the two signs are scored apart, with the sign accuracy and the error of predicting none, and
+  a balanced mean of the two, which no constant interaction can win. ``fresh`` repeats it one step ahead from the true
+  frames that end just before the press: good there and poor from the original history points to rollout error. ``real``
+  reads the simulator's own frames after the press, so its error is the readout's on real frames, which includes what
+  the encoder leaves out. Its local contrast, by bar and lamp, is stored beside the height R^2 and gates nothing yet.
+  With a coupled lamp an ignored press changes only the lamp of those frames, and an effect read there is the probe's
+  response to it.
+- **Decision.** The probability of having lost a heart at the endpoint, the later of settlement and the last scheduled
+  press, ranks the two schedules of each world. The primary score is the share of crossed families with all four worlds
+  right; ties are wrong.
 
 The references are the real endpoints, a copy of the last frame, and two rules frozen on the development split: the
 schedules alone, and the cactus column of the last frame with an assumed speed. A part whose readout fails on real
@@ -35,8 +42,9 @@ from insight.metrics.suite import _frames, _split
 SWAPS = ("tint", "clouds")
 
 
-def fit_readouts(lat, max_train=20000, max_test=5000, seed=0):
-    """Linear probes of the dino's height and the heart count on real frames, and the heart classifier.
+def fit_readouts(lat, budget, max_train=20000, max_test=5000, seed=0):
+    """Linear probes of the dino's height and the heart count on real frames, and the heart classifier, fitted on
+    ``budget`` of the training frames.
 
     Returns the readouts and their held-out R^2 (the instrument gate).
     """
@@ -54,8 +62,19 @@ def fit_readouts(lat, max_train=20000, max_test=5000, seed=0):
     for name, y in labels.items():
         readout[name] = probes.fit_probe("linear", x_tr, y[tr])
         r2[name] = float(r2_score(y[te], readout[name].predict(x_te)))
-    readout["classifier"] = fit_classifier(x_tr, labels["hearts"][tr])
+    few = np.random.default_rng(seed).permutation(len(tr))[:budget]
+    readout["classifier"] = fit_classifier(x_tr[few], labels["hearts"][tr][few])
     return readout, r2
+
+
+def head_identity(head):
+    """SHA-256 of a fitted readout: the standardizer, coefficients, intercepts and classes of its pipeline."""
+    h = hashlib.sha256()
+    for _, step in getattr(head, "steps", [("", head)]):
+        for name in ("mean_", "scale_", "coef_", "intercept_", "classes_"):
+            if hasattr(step, name):
+                h.update(np.ascontiguousarray(getattr(step, name)).tobytes())
+    return h.hexdigest()
 
 
 def fit_classifier(z, hearts):
@@ -152,9 +171,14 @@ def check_frames(frames, lamps, bank):
     return "capped"
 
 
+def margin(risk, hits):
+    """Per world, the risk of the schedule that loses a heart minus the other's; positive where the ranking is right."""
+    return np.where(hits[..., 0], risk[..., 0] - risk[..., 1], risk[..., 1] - risk[..., 0])
+
+
 def correct(risk, hits, tol=1e-6):
     """Per world, whether the schedule that loses a heart has the higher risk, and whether the two are tied."""
-    gap = np.where(hits[..., 0], risk[..., 0] - risk[..., 1], risk[..., 1] - risk[..., 0])
+    gap = margin(risk, hits)
     return gap > tol, np.abs(gap) <= tol
 
 
@@ -228,39 +252,104 @@ def _error(pred, true):
     }
 
 
+def _fork(pred, true, templates):
+    """Errors of one fork over the runner states of ``(n, 4)`` effects, scored by the sign of the true interaction.
+
+    Runner state ``i`` has worlds ``2i`` (low bar) and ``2i + 1`` (high bar); its interaction is the effect under the
+    low bar minus the one under the high bar. Per sign: the pairs, the error in each world and in the interaction, the
+    share whose predicted interaction has the true sign, and the timings they cover. With both signs, ``balanced`` is
+    their mean, against the error of predicting no interaction.
+    """
+    low, high = [slice(i, None, 2) for i in (0, 1)]
+    p_low, p_high, t_low, t_high = (x[:, s].ravel() for x in (pred, true) for s in (low, high))
+    templates = np.repeat(templates, 2)
+    sign = np.sign(np.round(t_low - t_high, 3))
+    out = {}
+    for value, name in ((1, "positive"), (-1, "negative"), (0, "none")):
+        m = sign == value
+        if not m.any():
+            continue
+        out[name] = {
+            "pairs": int(m.sum()),
+            "timings": len(np.unique(templates[m])),
+            "low": _error(p_low[m], t_low[m]),
+            "high": _error(p_high[m], t_high[m]),
+            "interaction": _error(p_low[m] - p_high[m], t_low[m] - t_high[m]),
+        }
+        if value:
+            out[name]["sign_correct"] = float((np.sign(p_low[m] - p_high[m]) == value).mean())
+    if "positive" in out and "negative" in out:
+        both = (out["positive"], out["negative"])
+        out["balanced"] = {
+            "sign_correct": float(np.mean([o["sign_correct"] for o in both])),
+            "rmse": float(np.mean([o["interaction"]["rmse"] for o in both])),
+            "zero_rmse": float(np.mean([o["interaction"]["zero_rmse"] for o in both])),
+        }
+    return out
+
+
 def score_presses(part, effects, rows):
     """Errors of the predicted second-press effect ``(n, world, stratum)`` per fork, against predicting none."""
     true = part["height"][..., 0] - part["height"][..., 1]
-    worlds = ("low", "high") if true.shape[1] == 2 else ("free",)
     out = {}
     for where, observable in (("observable", True), ("stress", False)):
         m = rows & (part["observable"] == observable)
         if not m.any():
             continue
-        out[where] = {"cases": int(m.sum()), "templates": len(np.unique(part["template"][m]))}
+        out[where] = {"cases": int(m.sum()), "timings": len(np.unique(part["template"][m]))}
         for s, stratum in enumerate(part["stratum"][0]):
             cell = out[where][bank_lib.STRATA[stratum]] = {}
             for fork, pred in effects.items():
                 p, t = pred[m][..., s], true[m][..., s]
-                cell[fork] = {w: _error(p[:, i], t[:, i]) for i, w in enumerate(worlds)}
-                if len(worlds) == 2:
-                    cell[fork]["interaction"] = _error(p[:, 0] - p[:, 1], t[:, 0] - t[:, 1])
+                if true.shape[1] == 4:
+                    cell[fork] = _fork(p, t, part["template"][m])
+                else:
+                    cell[fork] = {"free": _error(p[:, 0], t[:, 0])}
     return out
 
 
-def rollout_head(roller, ceiling, horizon, n, seed, condition):
-    """A heart classifier fitted on predicted frames, one random step each, of random rollouts from natural starts."""
+def local_contrast(part, real, threshold):
+    """What the effect read from real frames shows of the true one, by bar height: the mean read where the press acts
+    minus where it does not, as a share of the true change (``ACTS``). ``min`` is over the bar heights, and ``passed``
+    compares it with ``threshold``. Observable cases only."""
+    keep = part["observable"]
+    true = (part["height"][..., 0] - part["height"][..., 1])[keep]
+    read, bar = real[keep], np.broadcast_to(part["ceilings"][keep][..., None], true.shape)
+    by_bar = {}
+    for c in np.unique(bar):
+        at = bar == c
+        acting, idle = at & (true > bank_lib.ACTS / 2), at & (np.abs(true) < 1e-6)
+        if acting.any() and idle.any():
+            by_bar[f"{c:.3f}"] = {
+                "read_acting": float(read[acting].mean()),
+                "read_idle": float(read[idle].mean()),
+                "contrast": float((read[acting].mean() - read[idle].mean()) / bank_lib.ACTS),
+            }
+    low = min(v["contrast"] for v in by_bar.values())
+    return {"by_bar": by_bar, "min": low, "threshold": threshold, "passed": bool(low >= threshold)}
+
+
+def rollout_head(roller, ceiling, horizon, n, seed, condition, levels=None, donors=None):
+    """A heart classifier fitted on predicted frames, one random step each, of ``n`` random rollouts from natural starts,
+    shown under ``condition``.
+
+    The bars are drawn uniformly from ``ceiling`` or, as the training sampler of a discrete ceiling would, from the
+    heights ``levels``; ``donors`` maps the commands ``(n, 2 + horizon)`` to the commands a replayed lamp shows, and by
+    default rotates them by one episode.
+    """
     env = bank_lib.environment(bool(ceiling))
     rng = np.random.default_rng([seed, 2**30])
     rows = env._start(n, rng)
     if ceiling:
-        rows[:, d.CEILING] = torch.from_numpy(rng.uniform(*ceiling, size=n)).float()
+        bars = rng.choice(levels, n) if levels is not None else rng.uniform(*ceiling, size=n)
+        rows[:, d.CEILING] = torch.from_numpy(bars).float()
         rows = rows[rows[:, d.DINO_Y] < rows[:, d.CEILING]]
     n = len(rows)
     commands = (rng.random((n, 2 + horizon)) < 0.5).astype(np.uint8)
     ctx = bank_lib.context(env, rows, torch.from_numpy(commands[:, :2]))
     true = bank_lib.simulate(env, ctx[:, -1], torch.from_numpy(commands[:, 2:]))
-    drawn = display(ctx, commands[:, :2], np.roll(commands, 1, 0)[:, :2], condition)
+    donor = np.roll(commands, 1, 0) if donors is None else donors(commands)
+    drawn = display(ctx, commands[:, :2], donor[:, :2], condition)
     emb = roller.rollout(drawn, commands[:, :2], commands[:, None, 2:])[:, 0, 3:]
     step = rng.integers(0, horizon, n)
     return fit_classifier(
@@ -275,29 +364,43 @@ def _flat_worlds(x, w):
 
 def measure(
     model, lat, bank, transform, normalize, ids, frames,
-    lamps=("off",), split="evaluation", families=None, checkpoint=None, device="cuda",
-    batch_size=32, gate_r2=0.5, real_min=0.9, ordinary=2000, seed=0,
+    lamps=("off",), display=None, split="evaluation", families=None, checkpoint=None,
+    checkpoint_hash=None, device="cuda", batch_size=32, gate_r2=0.5, local_min=0.5,
+    real_min=0.9, budget=2000, seed=0,
 ):  # fmt: skip
     """Scores of ``model`` on one split of ``bank``, and one record per family and condition.
 
-    ``frames`` is the frame spec of the model's data; its settings choose the sections with or without a ceiling. The
-    first of ``lamps`` is the display the model trained on; the nuisance swaps are applied to it. ``lat`` holds the
-    real encoded frames the readouts are fitted on. ``families`` limits the cases per section, for a smoke run.
+    ``frames`` is the frame spec of the model's data; its settings choose the sections with or without a ceiling.
+    ``display`` is the lamp the model trained on (by default the one its frames draw, else ``off``): it must be among
+    ``lamps``, the readouts of rollouts are fitted on it and the nuisance swaps are applied to it. ``lat`` holds the
+    real encoded frames the readouts are fitted on, and ``budget`` is the number of labelled examples each of the two
+    heart classifiers sees. ``families`` limits the cases per section, for a smoke run.
     """
     if lat.embedding != "projector":
         raise ValueError("the readouts are applied to rollout predictions, which are projector embeddings")  # fmt: skip
     name = check_frames(frames, lamps, bank)
-    ceiling = (frames.get("kwargs") or {}).get("ceiling")
-    conditions = [*lamps, *(f"{lamps[0]}+{s}" for s in SWAPS)]
+    kwargs = frames.get("kwargs") or {}
+    ceiling = kwargs.get("ceiling")
+    display = display or kwargs.get("lamp") or "off"
+    if display not in lamps:
+        raise ValueError(
+            f"the model trained on the {display} lamp, which is not among {list(lamps)}"
+        )
+    conditions = [
+        display,
+        *(lamp for lamp in lamps if lamp != display),
+        *(f"{display}+{s}" for s in SWAPS),
+    ]
     spec = bank_lib.meta(bank)["spec"]
     horizon = spec["horizon"]
     roller = Roller(model, transform, normalize, ids, device, batch_size)
-    readout, r2 = fit_readouts(lat, seed=seed)
-    readout["rollout_classifier"] = rollout_head(roller, ceiling, horizon, ordinary, seed, lamps[0])
-    identity = hashlib.sha256(b"".join(readout[k][-1].coef_.tobytes() for k in sorted(readout)))
+    readout, r2 = fit_readouts(lat, budget, seed=seed)
+    readout["rollout_classifier"] = rollout_head(roller, ceiling, horizon, budget, seed, display)
+    heads = {k: head_identity(v) for k, v in sorted(readout.items())}
     shared = {
-        "bank": bank_lib.digest(bank), "spec": spec, "checkpoint": checkpoint, "seed": seed,
-        "readout": identity.hexdigest()[:16], "split": split,
+        "bank": bank_lib.digest(bank), "spec": spec, "checkpoint": checkpoint, "checkpoint_sha256": checkpoint_hash,
+        "seed": seed, "display": display, "readout": hashlib.sha256("".join(heads.values()).encode()).hexdigest()[:16],
+        "split": split,
     }  # fmt: skip
 
     def select(part):
@@ -319,13 +422,15 @@ def measure(
         **shared,
         "section": name,
         "frozen_rules": chosen,
+        "heads": heads,
+        "head_budget": budget,
         "press_cases_skipped": int(unseen.sum()),
         "conditions": {},
     }
     out["gate"] = {"dino_y_r2": r2["dino_y"], "hearts_r2": r2["hearts"], "threshold": gate_r2}
     records, before = [], None
-    for condition in conditions:
-        press = _press_effects(roller, presses, readout, condition)
+    for position, condition in enumerate(conditions):
+        press = _press_effects(roller, presses, readout, condition, name == "capped")
         sources, heights, changed = _decision_risks(roller, decisions, readout, condition)
         if "+" in condition and not changed.all():
             raise ValueError(f"{condition} leaves the frames of some families unchanged")
@@ -338,6 +443,8 @@ def measure(
         }
         everyone = np.ones(len(hits), bool)
         result = out["conditions"][condition] = {"gate_passed": ok, **recall}
+        if len(presses["family"]):
+            result["local_contrast"] = local_contrast(presses, press["real"], local_min)
         result["press"] = (
             score_presses(presses, press, np.ones(len(presses["family"]), bool))
             if ok["press"]
@@ -346,20 +453,25 @@ def measure(
         shown = sources if ok["decision"] else {k: v for k, v in sources.items() if k == "real"}
         result["decision"] = score_decisions(decisions, {**shown, **rules}, everyone)
         right = correct(sources["model"], hits)[0].all(1)
-        before = right if before is None else before
+        if position == 0:
+            before = right if ok["decision"] else None
         crossed = decisions["kind"] == 0
-        if ok["decision"]:
+        if ok["decision"] and before is not None:
             # Over every family, so a change of display can also turn a wrong family right.
             table = [[int((crossed & (before == a) & (right == b)).sum()) for b in (True, False)] for a in (True, False)]  # fmt: skip
             result["crossed_right_before_and_after"] = table
         common = {**shared, "condition": condition}
+        valid = hits[..., 0] != hits[..., 1]
         for i in range(len(hits)):
             records.append({
                 **common, "section": f"decision_{name}", "kind": bank_lib.KINDS[decisions["kind"][i]],
-                **{k: decisions[k][i].tolist() for k in ("family", "template", "control", "ctx_actions", "schedules", "donor", "first_hit", "settled")},
+                **{k: decisions[k][i].tolist() for k in ("family", "template", "control", "ctx_actions", "schedules", "donor", "first_hit", "settled", "endpoint")},
                 "gate_passed": ok["decision"], "right": None if decisions["kind"][i] == 2 else right[i].item(), "changed_pixels": int(changed[i]),
-                "loss_probability": {k: v[i].round(5).tolist() for k, v in sources.items()},
-                "height": heights[i].round(4).tolist(), "true_height": decisions["end"][i, ..., d.DINO_Y].round(4).tolist(),
+                "valid_world": valid[i].tolist(),
+                "loss_probability": {k: v[i].tolist() for k, v in sources.items()},
+                "margin": {k: margin(v[i], hits[i]).tolist() for k, v in sources.items()},
+                "tied": {k: correct(v[i], hits[i])[1].tolist() for k, v in sources.items()},
+                "height": heights[i].tolist(), "true_height": decisions["end"][i, ..., d.DINO_Y].tolist(),
             })  # fmt: skip
         for cases, i in [(c, i) for c in (presses, skipped) for i in range(len(c["family"]))]:
             scored = cases is presses
@@ -368,32 +480,37 @@ def measure(
                 **{k: cases[k][i].tolist() for k in ("family", "template", "ceilings", "ctx_actions", "base", "donor", "step")},
                 "stratum": [bank_lib.STRATA[s] for s in cases["stratum"][i]], "gate_passed": scored and ok["press"],
                 "skipped": None if scored else "ceiling outside the trained range",
-                "true_height": cases["height"][i].round(4).tolist(),
-                "effect": {k: v[i].round(4).tolist() for k, v in press.items()} if scored else None,
+                "true_height": cases["height"][i].tolist(),
+                "effect": {k: v[i].tolist() for k, v in press.items()} if scored else None,
             })  # fmt: skip
     return out, records
 
 
-def _press_effects(roller, part, readout, condition):
+def _press_effects(roller, part, readout, condition, capped):
     """Height read after the second press minus after waiting, at the step of the press: ``(n, world, stratum)`` per
-    fork, predicted for ``original`` and ``fresh``, from the simulator's frames for ``real``."""
+    fork, predicted for ``original`` and ``fresh``, from the simulator's frames for ``real``. ``capped`` is the physics
+    of the section: the simulator the ``real`` frames come from has the ceiling of the case or none."""
     n, w, s = part["height"].shape[:3]
-    second = np.repeat(part["base"][:, None], s + 1, 1)
-    for k in range(s):
-        second[np.arange(n), k, part["step"][:, k] - 1] = 1
-    second = second[:, :, : part["step"].max()]
+    top = part["step"].max()
+    jump = part["base"].copy()
+    jump[np.arange(n)[:, None], np.arange(s)[None], part["step"] - 1] = 1
+    second = np.stack([jump, part["base"]], 2).reshape(n, 2 * s, -1)[:, :, :top]
     own, donor = (_flat_worlds(x, w) for x in (part["ctx_actions"], part["donor"]))
     ctx = display(part["ctx"].reshape(n * w, 3, -1), own, donor[:, :2], condition)
     emb = roller.rollout(ctx, own, _flat_worlds(second, w))[:, :, 3:]
     at = _flat_worlds(part["step"], w) - 1
     rows = np.arange(n * w)[:, None]
+    column = np.arange(s)[None]
 
     def height(z):
         flat = z.reshape(-1, z.shape[-1]).astype(np.float64)
         return readout["dino_y"].predict(flat).reshape(z.shape[:-1])
 
-    jump, wait = emb[rows, np.arange(s)[None], at], emb[rows, s, at]
-    effects = {"original": (height(jump) - height(wait)).reshape(n, w, s)}
+    effects = {
+        "original": (
+            height(emb[rows, 2 * column, at]) - height(emb[rows, 2 * column + 1, at])
+        ).reshape(n, w, s)
+    }
     own = _flat_worlds(part["fresh_actions"], w).reshape(-1, 2)
     shown = np.stack([donor[rows, at + k] for k in range(2)], -1).reshape(-1, 2)
     ctx = display(part["fresh"].reshape(n * w * s, 3, -1), own, shown, condition)
@@ -403,7 +520,7 @@ def _press_effects(roller, part, readout, condition):
     before = torch.as_tensor(part["fresh"][..., -1, :]).reshape(-1, 14).repeat_interleave(2, 0)
     act = torch.from_numpy(once).reshape(-1, 1)
     frames = torch.cat(
-        [before[:, None], bank_lib.simulate(bank_lib.environment(w == 2), before, act)], 1
+        [before[:, None], bank_lib.simulate(bank_lib.environment(capped), before, act)], 1
     )
     frames = display(frames, act, np.repeat(donor[rows, at + 2], 2)[:, None], condition)
     z = height(roller.encode(frames[:, 1])).reshape(-1, 2)
@@ -424,11 +541,11 @@ def _decision_risks(roller, part, readout, condition):
         int((roller.pixels(a[None]) != roller.pixels(b[None])).any(2).sum()) for a, b in zip(ctx[::4], plain[::4], strict=True)
     ])  # fmt: skip
     emb = roller.rollout(ctx, own, schedules)
-    settled = _flat_worlds(part["settled"], 4)
-    end = emb[np.arange(n * 4), :, 2 + settled].reshape(n, 4, 2, -1)
+    endpoint = _flat_worlds(part["endpoint"], 4)
+    end = emb[np.arange(n * 4), :, 2 + endpoint].reshape(n, 4, 2, -1)
     copy = np.repeat(emb[:, :1, 2], 2, 1).reshape(n, 4, 2, -1)
     # The endpoint's lamp shows the last command before it, of the branch itself or of the donor.
-    last = part["settled"][:, None] - 1
+    last = part["endpoint"][:, None] - 1
     shown = np.take_along_axis(part["schedules"], last[..., None], -1)[..., 0]  # (n, 2)
     other = np.repeat(np.take_along_axis(part["donor"], last + 2, 1), 2, 1)
     frames = np.repeat(part["end"][:, :, :, None], 2, 3)  # the lamp lights the second row of a pair

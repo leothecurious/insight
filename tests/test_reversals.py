@@ -12,7 +12,7 @@ from insight.metrics import reversals as scoring
 @pytest.fixture(scope="module")
 def bank():
     return reversals.build(
-        seed=7, horizon=14, per_template=1, per_press=1, stress=0, capped=(True,)
+        seed=7, horizon=14, per_template=1, per_press=1, timings=6, stress=0, capped=(True,)
     )
 
 
@@ -31,14 +31,22 @@ def public_hearts(rows, actions):
 
 
 def test_the_safe_schedule_flips_for_every_motion_the_frames_allow(bank):
-    """A label that held only at the drawn subpixel motion, or that the simulator did not produce, would score models
-    on something their frames do not show."""
+    """A label that held only at the drawn subpixel motion, that the simulator did not produce, or that is read before the
+    last scheduled press, where the two candidates differ in count or last press, would score models on something their
+    frames do not show."""
     part = reversals.section(bank, "decision_capped")
+    steps = np.arange(1, part["schedules"].shape[-1] + 1)
+    prefix = part["schedules"] * (steps <= part["endpoint"][:, None, None])
+    assert (part["endpoint"] >= part["settled"]).all()
+    assert (prefix == part["schedules"]).all()
+    assert (prefix.sum(-1)[:, 0] == prefix.sum(-1)[:, 1]).all()
+    assert (prefix[:, 0] != prefix[:, 1]).any(-1).all()
     crossed = part["kind"] == 0
     assert crossed.sum() >= 10
     ctx = torch.as_tensor(part["ctx"][crossed]).flatten(0, 1)
     own = torch.as_tensor(np.repeat(part["ctx_actions"][crossed], 4, 0))
     env = reversals.environment(True)
+    endpoint = np.repeat(part["endpoint"][crossed], 4)
 
     def columns(rows):
         return torch.round(rows[..., d.CACTUS_X] * reversals.SIZE - reversals.CACTUS_PX / 2)
@@ -59,8 +67,9 @@ def test_the_safe_schedule_flips_for_every_motion_the_frames_allow(bank):
         assert alike.any()
         for slot in range(2):
             plans = np.repeat(part["schedules"][crossed][:, slot], 4, 0)
-            before = torch.round(moved[:, -1, d.HEARTS] * d.N_HEARTS)[:, None]
-            lost = (public_hearts(moved[:, -1], plans) < before).any(1).reshape(-1, 4).numpy()
+            before = torch.round(moved[:, -1, d.HEARTS] * d.N_HEARTS)
+            hearts = public_hearts(moved[:, -1], plans)[torch.arange(len(plans)), endpoint - 1]
+            lost = (hearts < before).reshape(-1, 4).numpy()
             stored = part["first_hit"][crossed][:, :, slot] > 0
             kept = alike.reshape(-1, 4).numpy()
             np.testing.assert_array_equal(lost[kept], stored[kept])
@@ -90,6 +99,13 @@ class Height:
         return z[:, d.DINO_Y]
 
 
+class LampedHeight:
+    """A height readout that also depends on the lamp, as a probe of frames that show it does."""
+
+    def predict(self, z):
+        return z[:, d.DINO_Y] * (1 + z[:, d.LAMP])
+
+
 class Hearts:
     classes_ = np.arange(d.N_HEARTS + 1)
 
@@ -98,10 +114,12 @@ class Hearts:
 
 
 def test_a_model_that_predicts_the_simulator_scores_perfectly(bank):
-    """A prediction read one step off, or a command shifted against its frame, would still give plausible scores."""
+    """A prediction read one step off, a command shifted against its frame, or the lamp of a real frame one step early,
+    from another case's donor or from the other branch would still give plausible scores. A height read that depends on
+    the lamp shows the last three under the coupled and the replayed lamp."""
     readout = {"dino_y": Height(), "classifier": Hearts(), "rollout_classifier": Hearts()}
     press = reversals.section(bank, "press_capped")
-    effects = scoring._press_effects(Oracle(), press, readout, "off")
+    effects = scoring._press_effects(Oracle(), press, readout, "off", True)
     true = press["height"][..., 0] - press["height"][..., 1]
     assert np.abs(true).max() > 0.4
     for fork in ("original", "fresh", "real"):
@@ -113,3 +131,33 @@ def test_a_model_that_predicts_the_simulator_scores_perfectly(bank):
     for name in ("model", "real"):
         assert scoring.correct(risks[name], hits)[0][decided].all()
     np.testing.assert_allclose(heights, part["end"][..., d.DINO_Y], atol=1e-5)
+    n, step = len(press["family"]), press["step"]
+    donor = press["donor"][np.arange(n)[:, None], step + 1][:, None]
+    jump, wait = press["height"][..., 0], press["height"][..., 1]
+    for lamp, (lit_jump, lit_wait) in {"coupled": (1, 0), "replay": (donor, donor)}.items():
+        read = scoring._press_effects(Oracle(), press, {"dino_y": LampedHeight()}, lamp, True)
+        np.testing.assert_allclose(
+            read["real"], (1 + lit_jump) * jump - (1 + lit_wait) * wait, atol=1e-5
+        )
+
+
+def test_every_fork_has_both_signs_and_no_constant_interaction_wins(bank):
+    """Cases whose interaction has one sign let a constant interaction, or a timer that cannot tell the two runner
+    states apart, solve the decisive press."""
+    press = reversals.section(bank, "press_capped")
+    decisive = press["stratum"][0].tolist().index(reversals.STRATA.index("decisive"))
+    true = press["height"][..., 0] - press["height"][..., 1]
+    interaction = true[:, ::2, decisive] - true[:, 1::2, decisive]
+    np.testing.assert_allclose(interaction[:, 0], -interaction[:, 1], atol=1e-5)
+    assert (np.abs(interaction) > 0.4).all()
+    constant = np.zeros_like(true)
+    constant[:, ::2] = reversals.ACTS
+    everyone = np.ones(len(true), bool)
+    scored = {
+        k: scoring.score_presses(press, {"f": v}, everyone)
+        for k, v in (("true", true), ("constant", constant))
+    }
+    balanced = {k: v["observable"]["decisive"]["f"]["balanced"] for k, v in scored.items()}
+    assert balanced["true"]["sign_correct"] == 1
+    assert balanced["constant"]["sign_correct"] == 0.5
+    assert balanced["constant"]["rmse"] >= balanced["constant"]["zero_rmse"] - 1e-9
