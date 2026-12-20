@@ -16,7 +16,9 @@ from insight.data import reversals
 
 @hydra.main(version_base=None, config_path="../configs", config_name="bank")
 def run(cfg):
-    bank = reversals.build(cfg.seed, cfg.horizon, cfg.per_template, cfg.per_press, cfg.stress)
+    bank = reversals.build(
+        cfg.seed, cfg.horizon, cfg.per_template, cfg.per_press, cfg.timings, cfg.stress
+    )
     path = Path(swm.data.utils.get_cache_dir(cfg.paths.data, "datasets"), f"{cfg.name}.npz")
     np.savez(path, **bank)
     print(json.dumps(reversals.meta(bank), indent=1))
