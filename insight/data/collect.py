@@ -45,26 +45,12 @@ def collect(path, frames, policy, sequences, steps, seed, first_episode, chunk, 
         f["ep_len"] = np.full(sequences, length, np.int32)
         f["ep_offset"] = np.arange(sequences, dtype=np.int64) * length
         for first in range(0, sequences, chunk):
-            start = env.reset(seed=seed) if first == 0 else env.reset()
-            rng_start = env.rng.bit_generator.state
+            state = env.reset(seed=seed) if first == 0 else env.reset()
             actions = policy(chunk, steps, float(env.action_high), rng).to(env.device)
-            states = torch.cat(
-                [start.clone().unsqueeze(1), env.step(actions, frames=None)["states"]], 1
-            )
-
-            # Action t must be the one that took row t to row t + 1: re-step each row from the
-            # generator state of the first step, which replays the draws the environment makes itself.
-            end = env.rng.bit_generator.state
-            env.rng.bit_generator.state = rng_start
+            states = [state.clone()]
             for t in range(steps):
-                env.set_state(states[:, t])
-                replay = env.step(actions[:, t], states=None, frames=None)["state"]
-                assert all(
-                    torch.equal(replay[key], states[:, t + 1][key])
-                    for key in replay.keys(include_nested=True, leaves_only=True)
-                ), f"row {t + 1} is not the result of action {t} on row {t}"
-            assert env.rng.bit_generator.state == end
-
+                states.append(env.step(actions[:, t], states=None, frames=None)["state"].clone())
+            states = torch.stack(states, 1)
             columns = {
                 name: x.reshape(chunk, length, -1).cpu().numpy()
                 for name, x in frames.columns(states.reshape(-1)).items()
