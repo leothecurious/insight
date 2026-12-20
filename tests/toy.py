@@ -18,15 +18,14 @@ TWOROOM_EPISODES, TWOROOM_STEPS = 10, 12
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 
 
-def build_toy_dot(tmp_path, monkeypatch, overrides=(), experiment="sobal_dot/lewm_clean"):
+def build_toy_dot(tmp_path, overrides=(), experiment="sobal_dot/lewm_clean"):
     """Collect a tiny train and validation set of the moving dot and return ``build``'s training set.
 
     The files go through ``collect`` (h5py) and ``swm.load_dataset`` like a real dataset.
     """
-    monkeypatch.setenv("STABLEWM_HOME", str(tmp_path))
     with initialize_config_dir(str(CONFIGS), version_base=None):
         cfg = compose(
-            "train", overrides=["paths.data=null", f"+experiment={experiment}", *overrides]
+            "train", overrides=[f"paths.data={tmp_path}", f"+experiment={experiment}", *overrides]
         )
     policy = VonMisesHeading()
     frames = Frames(cfg.data.frames, cfg.data.ids)
@@ -75,13 +74,12 @@ def write_toy_tworoom(path):
         writer.write_episodes(episodes)
 
 
-def build_toy_tworoom(tmp_path, monkeypatch, overrides=()):
+def build_toy_tworoom(tmp_path, overrides=()):
     """Write a toy TwoRoom file and return ``build``'s training set of it, at frameskip 2."""
-    monkeypatch.setenv("STABLEWM_HOME", str(tmp_path))
     path = tmp_path / "toy.h5"
     write_toy_tworoom(path)
     with initialize_config_dir(str(CONFIGS), version_base=None):
-        cfg = compose("train", overrides=["paths.data=null", "data=tworoom", *overrides])
+        cfg = compose("train", overrides=[f"paths.data={tmp_path}", "data=tworoom", *overrides])
     cfg.data.dataset.name = str(path)
     cfg.data.dataset.frameskip = 2
     return build(cfg.data, seed=0)[0]
