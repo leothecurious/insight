@@ -119,13 +119,21 @@ def display(rows, own, donor, condition):
     return bank_lib.swap_nuisance(rows, swap) if swap else rows
 
 
-def check_frames(kwargs, lamps):
-    """The section suffix for a model with these frame settings; refuses a lamp its frames do not draw."""
+def check_frames(kwargs, lamps, bank):
+    """The section suffix for a model with these frame settings. Refuses a lamp its frames do not draw, and a bank with
+    a ceiling outside the range its episodes were drawn from."""
     if not (kwargs or {}).get("lamp") and set(lamps) != {"off"}:
         raise ValueError(
             f"this model's frames draw no lamp, so lamps {list(lamps)} would all look alike"
         )
-    return "capped" if (kwargs or {}).get("ceiling") else "free"
+    trained = (kwargs or {}).get("ceiling")
+    if not trained:
+        return "free"
+    parts = (bank_lib.section(bank, f"{kind}_capped")["ctx"] for kind in ("decision", "press"))
+    heights = np.unique(np.concatenate([np.unique(ctx[..., d.CEILING]) for ctx in parts]))
+    if heights[0] < trained[0] - 1e-6 or heights[-1] > trained[1] + 1e-6:
+        raise ValueError(f"the bank's ceilings {heights} leave the trained range {list(trained)}")
+    return "capped"
 
 
 def correct(risk, hits, tol=1e-6):
@@ -263,7 +271,7 @@ def measure(
     """
     if lat.embedding != "projector":
         raise ValueError("the readouts are applied to rollout predictions, which are projector embeddings")  # fmt: skip
-    name = check_frames(kwargs, lamps)
+    name = check_frames(kwargs, lamps, bank)
     conditions = [*lamps, *(f"{lamps[0]}+{s}" for s in SWAPS)]
     spec = bank_lib.meta(bank)["spec"]
     horizon = spec["horizon"]
