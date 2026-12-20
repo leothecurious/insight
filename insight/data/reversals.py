@@ -1,35 +1,39 @@
-"""A deterministic bank of matched Dino histories with candidate jump schedules and their simulated outcomes.
+"""A deterministic bank of Dino histories that test whether a model knows when a jump works, and which jump is safe.
 
-Each item holds two worlds that share every state field except the one under test (the cactus phase or the
-ceiling height) over a three-frame context, and two candidate schedules of 0/1 actions that follow the last
-context frame. Families, per factor:
+Every history is three frames and two executed actions; candidate schedules of 0/1 actions follow the last frame.
 
-Safe means no heart lost within the horizon (8 steps by default). A schedule that is safe there can still hit
-soon after: for most ceiling cases the cactus has not passed the dino at the horizon, so the outcome is not
-settled (the stored end rows show where it is).
+**Decision sections** (``decision_free`` without a ceiling, ``decision_capped`` under one fixed ceiling). A family is
+four worlds, two cactus positions in the last frame crossed with two speeds, that share the dino, the commands, the
+background and two candidate schedules of equal press count and equal last press. Kinds of family:
 
-- ``reversal``: schedule A is safe and B loses a heart in world 0, and the opposite in world 1 (before the order
-  of the two slots is randomized).
-- ``effect`` (ceiling only): one schedule loses a heart in one world and not in the other, and no reversal
-  exists for the start. It is never a reversal.
-- ``stable``: A is safe and B loses a heart in both worlds, so the best choice does not change.
-- ``both_safe`` and ``both_unsafe``: two schedules that never or always lose a heart in both worlds.
+- ``crossed``: the safe schedule flips along each factor with the other held fixed, so neither the last frame, nor the
+  speed alone, nor the commands give it.
+- ``unchanged``: the same two schedules, safe schedule the same in all four worlds. Each crossed family brings two, one
+  won by each schedule.
+- ``no_effect``: the crossed histories with two schedules that differ in a press the dino ignores.
+- ``stress``: crossed at the drawn motion, but another position or speed that draws the same frames changes an outcome.
 
-Schedules are enumerated as the trajectories the dino can actually take. A press only acts while the dino is
-grounded in at least one world, so every other press is the same trajectory and is left out; the enumeration
-branches only at those steps. Among the schedules that qualify, the simplest are kept: fewest presses, then
-earliest, with a seeded tie-break. The order of the two candidates is randomized per item.
+A branch is settled when the dino has lost a heart or the cactus has passed it; ``settled`` is the step by which all
+eight branches of a family are. A frame shows the cactus only to the pixel, so the three frames admit a polygon of
+(position, speed) pairs. All but the stress families have the same outcomes over the whole polygon.
 
-Each history (a start, however many kinds draw on it) has one donor command sequence for the replayed lamp:
-another history's commands with the same number of jumps, the same for both worlds and both schedules and
-independent of any batch.
+**Press sections** (``press_capped``, ``press_free``). Both branches take the same first jump and then press or wait
+once more, before any contact. Under two ceilings (worlds low, high) the second press is ``decisive`` (the dino has
+landed under the low one only), ``ignored`` (airborne in both) or ``landed`` (acts in both). Without a ceiling there is
+one world and no decisive press. ``observable`` marks cases whose landing step is the same for every ceiling height that
+draws the same frame. Each case also stores the true history that ends just before the second press.
 
-The simulator is called through ``Dino._advance`` on ``(n, 14)`` rows, the step the environment itself runs,
-so that every schedule of every start is stepped as one batch.
+A ``template`` is what the timing depends on: the dino's state in the last frame with the cactus' arrival steps
+(decision), or with the first press (press). The development and evaluation splits share no template. The commands of
+the replayed lamp come from a stream of their own per family, independent of the family's commands.
+
+The simulator is called through ``Dino._advance`` on ``(n, 14)`` rows, the step the environment itself runs.
 """
 
 import hashlib
+import itertools
 import json
+from collections import Counter
 
 import numpy as np
 import stable_envs as snv
@@ -37,35 +41,33 @@ import torch
 
 from insight.envs import dino as d
 
-FACTORS = ("phase", "ceiling")
-FAMILIES = ("reversal", "effect", "stable", "both_safe", "both_unsafe")
-KINDS = tuple(
-    f"{factor}_{family}"
-    for family in FAMILIES
-    for factor in FACTORS
-    if (factor, family) != ("phase", "effect")
-)
-CONTEXT = 3  # frames; two executed actions lie between them
-EFFECT_STEPS = 5  # steps of the jump-now and wait schedules
-# Half the cactus sprite's width as a frame fraction; the collision half width is 0.45 of the sprite.
-SPRITE_HALF_W = d.CACTUS_HALF_W / 0.9
+KINDS = ("crossed", "unchanged", "no_effect", "stress")
+STRATA = ("decisive", "ignored", "landed")
+SPLITS = ("development", "evaluation")
 SIZE = d.PHYSICS_SIZE
+LOWEST = d.CLEAR_Y + 0.001  # bottom of the ceiling range of ``environment``
+CEILING = 0.95  # height of the decision_capped section
+LOW, HIGH = (0.68, 0.80, 0.86), (0.95, 0.995)  # ceilings of the press_capped section
+REACH = (d.CACTUS_HALF_W + d.DINO_HALF_W) * SIZE
+SPEEDS = np.array([d.CACTUS_SPEED_LO, d.CACTUS_SPEED_HI]) * SIZE  # px per step
+CACTUS_PX = round(d.CACTUS_HALF_W / 0.45 * SIZE)  # sprite width
+MAX_PRESSES = 3
+# Steps the next cactus needs at least, from the right edge to the dino.
+NEXT_CACTUS = int(((1 - d.DINO_X) * SIZE - REACH) / SPEEDS[1]) + 1
 
 
-def environments():
-    """One environment per factor: the knobs-off one for phase worlds, whose physics has no cap at all, and one
-    with the ceiling knob for ceiling worlds. Only their step and renderer are used."""
-    return {
-        "phase": snv.make("Dino", num_envs=1, device="cpu"),
-        "ceiling": snv.make("Dino", num_envs=1, device="cpu", ceiling=(d.CLEAR_Y + 0.01, 1.0)),
-    }
+def environment(capped):
+    """The environment whose step and renderer a section uses; without a ceiling its physics has no cap at all."""
+    return snv.make(
+        "Dino", num_envs=1, device="cpu", **({"ceiling": (LOWEST, 1.0)} if capped else {})
+    )
 
 
 def grounded(rows):
     """Where a press makes the dino jump: on the ground, with no upward speed, and alive."""
-    y = rows[:, d.DINO_Y] * d.APEX
-    vy = (rows[:, d.DINO_VY] - 0.5) * 2.0 * d.JUMP_SPEED
-    return (y <= 1e-6) & (vy <= 1e-6) & (d._heart_count(rows[:, d.HEARTS]) > 0)
+    y = rows[..., d.DINO_Y] * d.APEX
+    vy = (rows[..., d.DINO_VY] - 0.5) * 2.0 * d.JUMP_SPEED
+    return (y <= 1e-6) & (vy <= 1e-6) & (d._heart_count(rows[..., d.HEARTS]) > 0)
 
 
 def simulate(env, rows, actions):
@@ -86,317 +88,469 @@ def hearts_of(rows):
     return d._heart_count(rows[..., d.HEARTS])
 
 
-def changed_pixels(env, a, b, batch=128):
-    """Pixels of ``(n, 14)`` rows that differ between worlds in the 112 px frames, as the models see them."""
-    out = []
-    for i in range(0, len(a), batch):
-        fa, fb = (
-            env._draw(x[i : i + batch][:, env._drawn], SIZE).mul(255).round().to(torch.uint8)
-            for x in (a, b)
-        )
-        out.append((fa != fb).any(1).flatten(1).sum(1))
-    return torch.cat(out) if out else torch.zeros(0, dtype=torch.long)
+def draw(env, rows):
+    """The ``(n, 3, 112, 112)`` uint8 frames of ``(n, 14)`` rows."""
+    return env._draw(rows[:, env._drawn], SIZE).mul(255).round().to(torch.uint8)
 
 
-def distinct_heights(env, low, high, points=401):
-    """One ceiling height per distinct drawn bar row in ``[low, high]``: the first height of each row."""
-    base = env._start(1, np.random.default_rng(0)).expand(points, -1).clone()
-    heights = torch.linspace(low, high, points)
-    base[:, d.CEILING] = heights
-    frames = env._draw(base[:, env._drawn], SIZE).mul(255).round().to(torch.uint8).flatten(1)
-    keep, seen = [], set()
-    for i in range(points):
-        key = frames[i].numpy().tobytes()
-        if key not in seen:
-            seen.add(key)
-            keep.append(float(heights[i]))
-    return np.array(keep, dtype=np.float32)
-
-
-def enumerate_schedules(env, a, b, horizon):
-    """Every distinct trajectory pair of ``(n, 14)`` last-context rows ``a`` and ``b`` over ``horizon`` steps.
-
-    Returns ``start`` (m,) and ``actions`` (m, H) with a press only where the dino is grounded in either
-    world, and per world and step the rows ``(m, H, 2, 14)``.
-    """
-    n = len(a)
-    start = torch.arange(n)
-    actions = torch.zeros(n, 0, dtype=torch.uint8)
-    rows = torch.stack([a, b], 1)  # (m, 2, 14)
-    traj = torch.zeros(n, 0, 2, a.shape[1])
-    for _ in range(horizon):
-        branch = grounded(rows[:, 0]) | grounded(rows[:, 1])
-        copies = 1 + branch.long()
-        src = torch.repeat_interleave(torch.arange(len(start)), copies)
-        first = torch.cumsum(copies, 0) - copies
-        press = (torch.arange(len(src)) - first[src]).to(torch.uint8)
-        rows = torch.stack([env._advance(rows[src, w], press.float()) for w in range(2)], 1)
-        start, actions, traj = start[src], torch.cat([actions[src], press[:, None]], 1), traj[src]
-        traj = torch.cat([traj, rows[:, None]], 1)
-    return start, actions, traj
-
-
-def _key(actions, h, noise):
-    """Simplicity of the first ``h`` actions: presses, then the sum of their steps, then a seeded tie-break."""
-    head = actions[:, :h].long()
-    return head.sum(1) * 1000.0 + (head * torch.arange(1, h + 1)).sum(1) + noise
-
-
-def _best(mask, key, start, n):
-    """Per start, the candidate of lowest key among ``mask``, -1 where there is none."""
-    low = torch.full((n,), float("inf")).scatter_reduce(
-        0, start, torch.where(mask, key, torch.tensor(float("inf"))), "amin"
-    )
-    chosen = mask & (key == low[start])
-    out = torch.full((n,), -1)
-    out[start[chosen]] = chosen.nonzero()[:, 0]
+def plans(presses, horizon):
+    """0/1 schedules ``(n, horizon)`` from tuples of 1-based press steps."""
+    out = torch.zeros(len(presses), horizon, dtype=torch.uint8)
+    for row, steps in zip(out, presses, strict=True):
+        row[[s - 1 for s in steps]] = 1
     return out
 
 
-def _second(mask, key, start, n, first, actions, h):
-    """The best candidate of ``mask`` whose first ``h`` actions differ from those of ``first`` for its start."""
-    head = actions[:, :h]
-    same = (head == head[first.clamp(min=0)][start]).all(1)
-    return _best(mask & ~same, key, start, n)
+def _admissible(d1, d2):
+    """Points (offset of the last position from its column, speed) that move the drawn cactus by ``d1`` then ``d2`` px,
+    and the corners of their polygon, where the position at any step is extreme."""
+    lines = [(1, k, at + s) for k, at in ((0, 0), (1, d2), (2, d1 + d2)) for s in (-0.5, 0.5)]
+    lines += [(0, 1, v) for v in SPEEDS]
+    corners = [
+        np.linalg.solve([a[:2], b[:2]], [a[2], b[2]])
+        for a, b in itertools.combinations(lines, 2)
+        if a[0] * b[1] != a[1] * b[0]
+    ]
+    grid = itertools.product(np.linspace(-0.5, 0.5, 41), np.linspace(*SPEEDS, 247))
+
+    def inside(points, slack):
+        e, v = np.array(points).reshape(-1, 2).T
+        ok = (v >= SPEEDS[0] - 1e-9) & (v <= SPEEDS[1] + 1e-9)
+        for k, at in ((0, 0), (1, d2), (2, d1 + d2)):
+            ok &= np.abs(e + k * v - at) <= 0.5 + slack
+        return np.stack([e, v], 1)[ok]
+
+    return inside(list(grid), -0.01), inside(corners, 1e-9)
 
 
-def pick(family, hits, key, start, actions, n, h):
-    """Candidates ``(A, B)`` per start for a family at horizon ``h``, -1 where the start has none.
+class Cactus:
+    """Every drawable cactus history: its columns in three frames, and when it can overlap the dino afterwards."""
 
-    ``hits`` is ``(m, 2)`` bool: whether each world loses a heart within ``h`` steps. The effect family takes
-    the same schedule twice and is empty where a reversal exists.
-    """
-    h0, h1 = hits[:, 0], hits[:, 1]
-    if family == "reversal":
-        return _best(~h0 & h1, key, start, n), _best(h0 & ~h1, key, start, n)
-    if family == "effect":
-        one = _best(h0 != h1, key, start, n)
-        a, b = pick("reversal", hits, key, start, actions, n, h)
-        none = (a >= 0) & (b >= 0)
-        one = torch.where(none, torch.full_like(one, -1), one)
-        return one, one
-    if family == "stable":
-        return _best(~h0 & ~h1, key, start, n), _best(h0 & h1, key, start, n)
-    mask = ~h0 & ~h1 if family == "both_safe" else h0 & h1
-    first = _best(mask, key, start, n)
-    return first, _second(mask, key, start, n, first, actions, h)
-
-
-def _valid_context(ctx_a, ctx_b, column):
-    """Starts whose two worlds differ in ``column`` only, over the context, with no hit, wrap or reset and
-    two hearts or more at the first frame."""
-    other = [c for c in range(ctx_a.shape[-1]) if c != column]
-    same = (ctx_a[..., other] == ctx_b[..., other]).flatten(1).all(1)
-    ok = same & (hearts_of(ctx_a[:, 0]) >= 2)
-    for ctx in (ctx_a, ctx_b):
-        ok &= (hearts_of(ctx) == hearts_of(ctx[:, :1])).all(1)
-        ok &= (ctx[:, 1:, d.CACTUS_X] < ctx[:, :-1, d.CACTUS_X]).all(1)
-    return ok
-
-
-def _visible(ctx):
-    x = ctx[..., d.CACTUS_X]
-    return ((x >= SPRITE_HALF_W) & (x <= 1.0 - SPRITE_HALF_W)).all(1)
-
-
-def build(
-    seed,
-    horizon=8,
-    target=200,
-    cap=60000,
-    chunk=2000,
-    count_horizons=(6, 7, 8, 9, 10, 11, 12),
-    low=(0.68, 0.72),
-    high=(0.95, 1.0),
-    kinds=KINDS,
-):
-    """Screen natural starts in chunks until every kind has ``target`` items or ``cap`` starts are screened.
-
-    Chunk ``c`` draws from ``default_rng([seed, c])``, so the bank depends on ``chunk`` but not on how the
-    chunks are scheduled. Returns the arrays of the bank, with the counts in ``meta``.
-    """
-    if horizon < EFFECT_STEPS:
-        raise ValueError(
-            f"the jump effect is scored over {EFFECT_STEPS} steps, so horizon must be at least that"
-        )
-    envs = environments()
-    reps = {
-        "low": distinct_heights(envs["ceiling"], *low),
-        "high": distinct_heights(envs["ceiling"], *high),
-    }
-    top = max(horizon, *count_horizons)
-    items = {k: [] for k in kinds}
-    counts = {
-        "screened": 0,
-        "valid": {f: 0 for f in FACTORS},
-        "eligible": {k: {h: 0 for h in count_horizons} for k in KINDS if k in kinds},
-    }
-    c = 0
-    size = {k: 0 for k in kinds}
-    while counts["screened"] < cap and any(size[k] < target for k in kinds):
-        rng = np.random.default_rng([seed, c])
-        rows = envs["phase"]._start(chunk, rng)
-        ctx_actions = torch.from_numpy((rng.random((chunk, 2)) < 0.5).astype(np.int64))
-        future = torch.from_numpy((rng.random((chunk, horizon)) < 0.5).astype(np.uint8))
-        partner = torch.from_numpy(rng.permutation(chunk))
-        caps = [torch.from_numpy(rng.choice(reps[k], chunk)) for k in ("low", "high")]
-        selector = torch.Generator().manual_seed(int(rng.integers(2**62)))
-        counts["screened"] += chunk
-        for factor in FACTORS:
-            env = envs[factor]
-            wa, wb = rows.clone(), rows.clone()
-            if factor == "phase":
-                column = d.CACTUS_X
-                wb[:, column] = rows[partner, column]
-            else:
-                column = d.CEILING
-                wa[:, column], wb[:, column] = caps
-            ctx_a, ctx_b = context(env, wa, ctx_actions), context(env, wb, ctx_actions)
-            ok = _valid_context(ctx_a, ctx_b, column)
-            if factor == "phase":
-                ok &= _visible(ctx_a) & _visible(ctx_b)
-            else:
-                ok &= (ctx_a[..., d.DINO_Y] < caps[0][:, None]).all(1)
-            idx = ok.nonzero()[:, 0]
-            changed = torch.stack(
-                [changed_pixels(env, ctx_a[idx, t], ctx_b[idx, t]) for t in range(CONTEXT)], 1
-            ).amin(1)
-            idx = idx[changed > 0]
-            counts["valid"][factor] += len(idx)
-            if not len(idx):
-                continue
-            changed = changed[changed > 0]
-            last = (ctx_a[idx, -1], ctx_b[idx, -1])
-            start, actions, traj = enumerate_schedules(env, *last, top)
-            h0 = hearts_of(torch.stack(last, 1))  # (n, 2)
-            lost = hearts_of(traj) < h0[start][:, None]  # (m, top, 2)
-            noise = torch.rand(len(start), generator=selector)
-            for h in count_horizons:
-                hits = lost[:, :h].any(1)
-                key = _key(actions, h, noise)
-                for family in FAMILIES:
-                    kind = f"{factor}_{family}"
-                    if kind in counts["eligible"]:
-                        first, second = pick(family, hits, key, start, actions, len(idx), h)
-                        counts["eligible"][kind][h] += int(((first >= 0) & (second >= 0)).sum())
-            hits = lost[:, :horizon].any(1)
-            key = _key(actions, horizon, noise)
-            for family in FAMILIES:
-                kind = f"{factor}_{family}"
-                if kind not in items or size[kind] >= target:
+    def __init__(self, horizon):
+        self.steps = np.arange(1, horizon + 1)
+        self.bits = (1 << np.arange(horizon)).astype(np.int64)
+        shapes = {}
+        for d1, d2 in itertools.product(range(2, 11), repeat=2):
+            points, corners = _admissible(d1, d2)
+            if len(points):
+                shapes[d1, d2] = points, np.concatenate([points, corners])
+        order = sorted(shapes, key=lambda s: shapes[s][0][:, 1].mean())
+        self.points = [shapes[s][0] for s in order]
+        rows, masks, centre, arrival, settled = [], [], [], [], []
+        dino = d.DINO_X * SIZE
+        for i, s in enumerate(order):
+            mean = self.points[i].mean(0)[None]
+            for column in range(SIZE - CACTUS_PX + 1 - sum(s)):
+                at = column + CACTUS_PX / 2 - dino
+                if at - 0.5 <= REACH:
                     continue
-                first, second = pick(family, hits, key, start, actions, len(idx), horizon)
-                found = ((first >= 0) & (second >= 0)).nonzero()[:, 0]
-                found = found[: target - size[kind]]
-                size[kind] += len(found)
-                swap = torch.rand(len(found), generator=selector) < 0.5
-                a_idx, b_idx = (
-                    torch.where(swap, second[found], first[found]),
-                    torch.where(swap, first[found], second[found]),
+                for where, out in ((shapes[s][1], masks), (mean, centre)):
+                    x = at + where[:, :1] - self.steps * where[:, 1:]
+                    out.append(np.unique(((np.abs(x) < REACH) * self.bits).sum(1)))
+                    if out is masks:
+                        settled.append((x[:, -1] < -REACH).all())
+                rows.append((i, column))
+                arrival.append(round((at + mean[0, 0]) / mean[0, 1]))
+        self.shape, self.column = np.array(rows).T
+        self.masks, self.centre = masks, centre
+        self.arrival, self.settled = np.array(arrival), np.array(settled)
+        self.index = np.full((len(order), SIZE), -1)
+        self.index[self.shape, self.column] = np.arange(len(rows))
+
+    def outcomes(self, clear, known=False):
+        """Whether each schedule surely passes, and surely hits, ``(schedule, history)``. ``clear`` are bit masks of the
+        steps at which a schedule holds the dino high enough. ``known`` takes one motion per history."""
+        masks = self.centre if known else self.masks
+        flat, cuts = np.concatenate(masks), np.cumsum([0] + [len(m) for m in masks[:-1]])
+        unique, inverse = np.unique(clear, return_inverse=True)
+        low = np.stack([(flat & ~c) != 0 for c in unique])
+        hit = np.logical_and.reduceat(low, cuts, axis=1) & self.settled
+        safe = ~np.logical_or.reduceat(low, cuts, axis=1) & self.settled
+        return safe[inverse], hit[inverse]
+
+
+def _dino_contexts():
+    """Last-frame dino states reachable without a ceiling, each with its starts ``(y, vy, actions, highest y)``."""
+    env = environment(False)
+    ground = torch.zeros(1, len(d.FIELDS))
+    ground[:, d.DINO_VY], ground[:, d.HEARTS], ground[:, d.CACTUS_X] = 0.5, 1.0, 1.0
+    flight = context(env, ground, plans([(1,)], 8))[0]
+    out = {}
+    for start in flight:
+        for actions in itertools.product((0, 1), repeat=2):
+            row = ground.clone()
+            row[0, [d.DINO_Y, d.DINO_VY]] = start[[d.DINO_Y, d.DINO_VY]]
+            seen = context(env, row, torch.tensor([actions]))[0, :, [d.DINO_Y, d.DINO_VY]]
+            key = tuple(round(float(v), 3) for v in seen[-1])
+            out.setdefault(key, []).append(
+                (
+                    float(row[0, d.DINO_Y]),
+                    float(row[0, d.DINO_VY]),
+                    actions,
+                    float(seen[:, 0].max()),
                 )
-                starts = idx[found]
-                items[kind].append(
-                    _items(
-                        env, KINDS.index(kind), c, starts, ctx_a, ctx_b, ctx_actions, future,
-                        changed[found], (actions[a_idx, :horizon], actions[b_idx, :horizon]), (traj[a_idx], traj[b_idx]),
-                        h0[found], horizon,
-                    )
-                )  # fmt: skip
-        c += 1
-    return finish(items, counts, seed, horizon, target, cap, chunk)
+            )
+    return dict(sorted(out.items()))
 
 
-def _first_hit(lost):
+def _far(env, state, schedules, ceiling):
+    """Rows after each step from a dino state with no cactus in reach, ``(n, T, 14)``."""
+    row = torch.zeros(len(schedules), len(d.FIELDS))
+    row[:, d.DINO_Y], row[:, d.DINO_VY] = state
+    row[:, d.HEARTS], row[:, d.CACTUS_X], row[:, d.CEILING] = 1.0, 1.0, ceiling
+    return simulate(env, row, schedules)
+
+
+def _cross(cactus, safe, hit, member):
+    """History ids ``(n, 4)`` of crossed worlds: columns p < q by two speeds. One schedule of a group is safe at (p,
+    slow) and (q, fast) only, another at the other two only. ``member`` is (schedule, group)."""
+    found = []
+    for a, b in itertools.combinations(range(len(cactus.index)), 2):
+        columns = np.flatnonzero((cactus.index[a] >= 0) & (cactus.index[b] >= 0))
+        i, j = cactus.index[a, columns], cactus.index[b, columns]
+        first, second = safe[:, i] & hit[:, j], hit[:, i] & safe[:, j]
+        for p in np.flatnonzero(first.any(0) & second.any(0)):
+            one = member.T @ (first[:, [p]] & second[:, p + 1 :]).astype(np.float32)
+            two = member.T @ (second[:, [p]] & first[:, p + 1 :]).astype(np.float32)
+            for q in p + 1 + np.flatnonzero((one * two).sum(0)):
+                found.append((i[p], j[p], i[q], j[q]))
+    return np.array(found, dtype=np.int64).reshape(-1, 4)
+
+
+def _split(seed, template):
+    """A template's split, 0 development (a third) or 1 evaluation, the same in every section."""
+    return int(hashlib.sha256(f"{seed} {template}".encode()).digest()[0] >= 256 / 3)
+
+
+def _background(env, rng):
+    """A natural start row with 2 hearts or more, for its sky and clouds."""
+    row = env._start(1, rng)
+    row[:, d.HEARTS] = int(rng.integers(2, d.N_HEARTS + 1)) / d.N_HEARTS
+    return row
+
+
+def _starts(background, dino, x, speed, ceiling):
+    """One start row per (cactus x after two steps, speed) in px, all on one background."""
+    row = background.repeat(len(x), 1)
+    row[:, d.DINO_Y], row[:, d.DINO_VY] = dino[:2]
+    row[:, d.CACTUS_X] = torch.as_tensor((x + 2 * speed) / SIZE)
+    row[:, d.CACTUS_V] = torch.as_tensor((speed - SPEEDS[0]) / (SPEEDS[1] - SPEEDS[0]))
+    row[:, d.CEILING] = torch.as_tensor(ceiling)
+    return row
+
+
+def _place(cactus, rng, ids, central=False):
+    """Positions and speeds in px of four worlds ``(p, slow), (p, fast), (q, slow), (q, fast)``: one offset and two speeds."""
+    slow, fast = (cactus.points[cactus.shape[k]] for k in ids[:2])
+    if central:
+        (e1, v1), (e2, v2) = slow.mean(0), fast.mean(0)
+        return cactus.column[ids] + CACTUS_PX / 2 + np.array([e1, e2] * 2), np.array([v1, v2] * 2)
+    offset = rng.choice(np.intersect1d(slow[:, 0], fast[:, 0]))
+    v = [rng.choice(s[s[:, 0] == offset, 1]) for s in (slow, fast)]
+    return cactus.column[ids] + CACTUS_PX / 2 + offset, np.array(v * 2)
+
+
+def _first(flag):
     """1-based step of the first ``True`` along the last axis, 0 where there is none."""
-    return torch.where(
-        lost.any(-1), lost.float().argmax(-1) + 1, torch.zeros_like(lost[..., 0], dtype=torch.long)
+    return torch.where(flag.any(-1), flag.float().argmax(-1) + 1, 0)
+
+
+def branches(env, last, schedules):
+    """Step of the hit by the first cactus, step at which it has passed, and the rows after each step, of ``(n, 14)``
+    rows under ``(n, T)`` actions; 0 where there is none. A hit also sends the cactus back to the right edge."""
+    rows = simulate(env, last, schedules)
+    x = torch.cat([last[:, None, d.CACTUS_X], rows[..., d.CACTUS_X]], 1)
+    # A fast cactus can wrap to the right edge without a step to the left of the dino.
+    past = (x[:, 1:] < d.DINO_X - REACH / SIZE) | (x[:, 1:] > x[:, :-1])
+    hit, past = _first(hearts_of(rows) < hearts_of(last)[:, None]), _first(past)
+    return torch.where((past > 0) & (hit > past), 0, hit), past, rows
+
+
+def _same(cactus, rng, wins):
+    """Four worlds (two columns, two speeds) inside the history mask ``wins``, or None."""
+    table = (cactus.index >= 0) & wins[cactus.index]
+    common = np.triu(table.astype(int) @ table.T, 1) >= 2
+    if not common.any():
+        return None
+    a, b = rng.choice(np.argwhere(common))
+    p, q = np.sort(rng.choice(np.flatnonzero(table[a] & table[b]), 2, replace=False))
+    return np.array(
+        [cactus.index[a, p], cactus.index[b, p], cactus.index[a, q], cactus.index[b, q]]
     )
 
 
-def _items(
-    env, kind, chunk, starts, ctx_a, ctx_b, ctx_actions, future, changed, schedules, trajs, h0, h
-):
-    """The arrays of a batch of items; ``trajs`` hold the rows after each step, per schedule slot."""
-    n = len(starts)
-    ctx = torch.stack([ctx_a[starts], ctx_b[starts]], 1)  # (n, 2, 3, 14)
-    rows = torch.stack([t[:, :h].transpose(1, 2) for t in trajs], 2)  # (n, world, slot, h, 14)
-    lost = hearts_of(rows) < h0[:, :, None, None]
-    hit = _first_hit(lost)
-    last = ctx[:, :, -1].reshape(-1, ctx.shape[-1])
-    jump = torch.zeros(EFFECT_STEPS, dtype=torch.long)
-    jump[0] = 1
-    effect = torch.stack(
-        [
-            simulate(env, last, jump.expand(len(last), -1)),
-            simulate(env, last, torch.zeros(len(last), EFFECT_STEPS, dtype=torch.long)),
-        ],
-        1,
-    )  # (2n, 2 schedules, steps, 14)
-    effect_hit = _first_hit(hearts_of(effect) < hearts_of(last)[:, None, None])
-    commands = torch.cat([ctx_actions[starts].to(torch.uint8), future[starts]], 1)
-    return {
-        "kind": torch.full((n,), kind, dtype=torch.int8),
-        "history": chunk * 10**6 + starts,
-        "ctx": ctx,
-        "ctx_actions": ctx_actions[starts].to(torch.uint8),
-        "commands": commands,
-        "schedules": torch.stack(schedules, 1),
-        "first_hit": hit.to(torch.int8),
-        "hearts": hearts_of(rows).to(torch.int8),
-        "dino_y": rows[..., d.DINO_Y],
-        "end": rows[..., -1, :],
-        "changed": changed.to(torch.int32),
-        "effect_y": effect[..., d.DINO_Y].reshape(n, 2, 2, EFFECT_STEPS),
-        "effect_hit": effect_hit.reshape(n, 2, 2).to(torch.int8),
-    }
+def _decisions(seed, capped, horizon, per_template, stress):
+    """The arrays of a decision section and its counts."""
+    env, ceiling = environment(capped), CEILING if capped else 1.0
+    rng = np.random.default_rng([seed, int(capped)])
+    cactus = Cactus(horizon)
+    presses = [
+        s
+        for n in range(1, MAX_PRESSES + 1)
+        for s in itertools.combinations(range(1, horizon + 1), n)
+    ]
+    schedules = plans(presses, horizon)
+    group = np.unique([(len(s), s[-1]) for s in presses], axis=0, return_inverse=True)[1].ravel()
+    member = np.eye(group.max() + 1, dtype=np.float32)[group]
+    items = []
+    counts = Counter(histories=len(cactus.shape), histories_settled=int(cactus.settled.sum()))
+    pools = {"crossed": {}, "stress": {}}
+    tables, contexts = {}, _dino_contexts()
+    for state, starts in contexts.items():
+        contexts[state] = starts = [s for s in starts if not capped or s[3] < ceiling]
+        if not starts:
+            continue
+        y = _far(env, starts_last(env, starts[0]), schedules, ceiling)[..., d.DINO_Y].numpy()
+        clear = y >= d.CLEAR_Y
+        mask = (clear * cactus.bits).sum(1)
+        # Schedules of three presses, equal but for the middle one, that move the dino alike.
+        alike = {}
+        for k, s in enumerate(presses):
+            if len(s) == 3:
+                alike.setdefault((s[0], s[2], y[k].tobytes()), []).append(k)
+        alike = [same for same in alike.values() if len(same) > 1]
+        tables[state] = clear, alike, *cactus.outcomes(mask), *cactus.outcomes(mask, known=True)
+        observable = _cross(cactus, *tables[state][2:4], member)
+        seen = set(map(tuple, observable))
+        # Every crossed history at its central motion; what the observability check removes is the stress pool.
+        central = _cross(cactus, *tables[state][4:6], member) if stress else observable
+        for kind, quads in (
+            ("crossed", observable),
+            ("stress", [q for q in central if tuple(q) not in seen]),
+        ):
+            counts[kind] += len(quads)
+            for quad in quads:
+                pools[kind].setdefault((state, *cactus.arrival[quad].tolist()), []).append(quad)
+    counts["templates"], counts["stress_templates"] = map(len, pools.values())
+
+    def item(kind, family, background, key, dino, at, pair, control=-1):
+        """One simulated family, or None if a second cactus could meet the dino before all branches are settled."""
+        x, speed = at
+        a = torch.tensor([dino[2]]).expand(4, -1)
+        ctx = context(env, _starts(background, dino, x, speed, ceiling), a)
+        order = list(pair)[:: rng.choice([1, -1])]
+        hit, past, rows = branches(
+            env, ctx[:, -1].repeat_interleave(2, 0), schedules[order].repeat(4, 1)
+        )
+        hit, past, rows = (v.unflatten(0, (4, 2)) for v in (hit, past, rows))
+        assert (past > 0).all()
+        settled = int(past.max())
+        if (hit == 0).any() and settled - int(past[hit == 0].min()) >= NEXT_CACTUS:
+            return None
+        return {
+            "kind": KINDS.index(kind), "family": family, "template": repr(key), "split": _split(seed, key),
+            "control": control, "ctx": ctx.numpy(), "ctx_actions": np.array(dino[2], np.uint8),
+            "schedules": schedules[order].numpy(), "first_hit": hit.numpy().astype(np.int8), "settled": settled,
+            "clear": tables[key[0]][0][order], "end": rows[:, :, settled - 1].numpy(), "dino_y": rows[..., d.DINO_Y].numpy(),
+            "donor": donor(seed, family, horizon),
+        }  # fmt: skip
+
+    def winners(family):
+        """The slot of the safe schedule in each world."""
+        lost = family["first_hit"] > 0
+        assert (lost.sum(1) == 1).all()
+        return lost.argmin(1)
+
+    def pairs(quad, safe, hit):
+        """Schedule pairs of one group, the first safe in worlds 0 and 3 only and the second in 1 and 2 only."""
+        one = safe[:, quad[0]] & hit[:, quad[1]] & hit[:, quad[2]] & safe[:, quad[3]]
+        two = hit[:, quad[0]] & safe[:, quad[1]] & safe[:, quad[2]] & hit[:, quad[3]]
+        shared = np.flatnonzero((member.T @ one) * (member.T @ two))
+        while True:
+            g = rng.choice(shared)
+            yield (
+                rng.choice(np.flatnonzero(one & (group == g))),
+                rng.choice(np.flatnonzero(two & (group == g))),
+            )
+
+    family = 10**6 * int(capped)
+    for kind, pool in pools.items():
+        keys = list(pool)
+        if kind == "stress":
+            keys = [keys[i] for i in rng.permutation(len(keys))[:stress]]
+        for key in keys:
+            _, alike, *both = tables[key[0]]
+            safe, hit = both[:2] if kind == "crossed" else both[2:]
+            kept = 0
+            for i in rng.permutation(len(pool[key])):
+                if kept == (per_template if kind == "crossed" else 1):
+                    break
+                quad, starts = pool[key][i], contexts[key[0]]
+                dino = starts[rng.integers(len(starts))]
+                background = _background(env, np.random.default_rng([seed, family, 2]))
+                at = _place(cactus, rng, quad, central=kind == "stress")
+                for _, (a, b) in zip(range(30), pairs(quad, safe, hit), strict=False):
+                    same = [] if kind == "stress" else [_same(cactus, rng, safe[u] & hit[v]) for u, v in ((a, b), (b, a))]  # fmt: skip
+                    if any(worlds is None for worlds in same):
+                        continue
+                    group_of = [item(kind, family, background, key, dino, at, (a, b))] + [
+                        item(
+                            "unchanged",
+                            family,
+                            background,
+                            key,
+                            dino,
+                            _place(cactus, rng, worlds),
+                            (a, b),
+                            winner,
+                        )
+                        for winner, worlds in enumerate(same)
+                    ]
+                    if all(group_of):
+                        break
+                else:
+                    counts[f"{kind}_dropped"] += 1
+                    continue
+                best = winners(group_of[0])
+                assert (best == best[0] ^ np.array([0, 1, 1, 0])).all()
+                assert all(len(set(winners(control))) == 1 for control in group_of[1:])
+                items.extend(group_of)
+                decided = (safe | hit)[:, quad].all(1)
+                for i in rng.permutation(len(alike)) if kind == "crossed" else ():
+                    if not decided[alike[i][0]]:
+                        continue
+                    two = rng.choice(alike[i], 2, replace=False)
+                    control = item("no_effect", family, background, key, dino, at, two)
+                    if control and (control["dino_y"][:, 0] == control["dino_y"][:, 1]).all():
+                        items.append(control)
+                        break
+                family, kept = family + 1, kept + 1
+    return _stack(items), dict(counts)
 
 
-def assign_donors(commands, history):
-    """Per item the history and the commands of its donor: another history's commands with the same number of
-    jumps.
-
-    A history has one donor, shared by all its items. Histories are ordered by jump count and key, which does
-    not depend on where an item sits in the arrays; a count held by one history joins its neighbour's group, and
-    each group is shifted by one.
-    """
-    keys, first = np.unique(history, return_index=True)
-    if len(keys) < 2:
-        raise ValueError("donors need at least two histories")
-    sequences = commands[first]
-    count = sequences.sum(1)
-    order = np.argsort(count, kind="stable")
-    groups = []
-    for group in np.split(order, np.flatnonzero(np.diff(count[order])) + 1):
-        if groups and (len(group) < 2 or len(groups[-1]) < 2):
-            groups[-1] = np.concatenate([groups[-1], group])
-        else:
-            groups.append(group)
-    donor = np.empty(len(keys), dtype=np.int64)
-    for group in groups:
-        donor[group] = np.roll(group, -1)
-    item = np.searchsorted(keys, history)
-    return keys[donor][item], sequences[donor][item]
+def starts_last(env, start):
+    """Last-frame dino ``(y, vy)`` of a ``_dino_contexts`` start."""
+    row = torch.zeros(1, len(d.FIELDS))
+    row[0, d.DINO_Y], row[0, d.DINO_VY], row[0, d.HEARTS] = start[0], start[1], 1.0
+    row[0, d.CACTUS_X], row[0, d.CEILING] = 1.0, 1.0
+    return context(env, row, torch.tensor([start[2]]))[0, -1, [d.DINO_Y, d.DINO_VY]]
 
 
-def finish(items, counts, seed, horizon, target, cap, chunk):
-    """Join the chunks, assign donors and record the counts and shortfalls."""
-    parts = [p for kind in items for p in items[kind]]
-    keys = parts[0].keys()
-    bank = {k: torch.cat([p[k] for p in parts]).numpy() for k in keys}
-    bank["donor_history"], bank["donor"] = assign_donors(bank["commands"], bank["history"])
-    meta = {
-        "seed": seed,
-        "horizon": horizon,
-        "target": target,
-        "cap": cap,
-        "chunk": chunk,
-        "kinds": list(KINDS),
-        "counts": counts,
-        "items": {k: int((bank["kind"] == KINDS.index(k)).sum()) for k in items},
-    }
-    meta["shortfall"] = {k: target - n for k, n in meta["items"].items() if n < target}
-    bank["meta"] = np.frombuffer(json.dumps(meta, sort_keys=True).encode(), dtype=np.uint8)
+def same_frame_heights(env, ceiling, points=400):
+    """Ceiling heights that draw the same frame as ``ceiling``."""
+    rows = torch.zeros(points, len(d.FIELDS))
+    rows[:, d.CEILING] = torch.cat(
+        [torch.linspace(LOWEST, 1 - 1e-4, points - 1), torch.tensor([ceiling])]
+    )
+    frames = torch.cat([draw(env, part).flatten(1) for part in rows.split(64)])
+    return rows[(frames == frames[-1]).all(1), d.CEILING]
+
+
+def _presses(seed, capped, horizon, per_template):
+    """The arrays of a press section and its counts."""
+    env = environment(capped)
+    rng = np.random.default_rng([seed, 2 + int(capped)])
+    cactus = Cactus(horizon)
+    rows_of = {c: same_frame_heights(env, c) for c in LOW + HIGH} if capped else {}
+    items, counts, family = [], Counter(), 2 * 10**6 + 10**6 * int(capped)
+    for state, starts in _dino_contexts().items():
+        for first, worlds in itertools.product(
+            range(6), itertools.product(LOW, HIGH) if capped else [(1.0,)]
+        ):
+            allowed = [s for s in starts if not capped or s[3] < min(worlds)]
+            if not allowed:
+                continue
+            last = starts_last(env, allowed[0])
+            base = plans([(first,) if first else ()], horizon)
+
+            def ready(ceilings, last=last, base=base):
+                """Whether the dino can jump at each step, ``(ceiling, step)``."""
+                rows = _far(env, last, base.expand(len(ceilings), -1), torch.as_tensor(ceilings))
+                start = torch.full((len(ceilings), 1), bool(last[0] <= 1e-6 and last[1] <= 0.5))
+                return torch.cat([start, grounded(rows)[:, :-1]], 1).numpy()
+
+            on = ready(worlds)
+            # The first jump starts at ``first``, or is already under way in the last frame when ``first`` is 0.
+            if (first and not on[:, first - 1].all()) or (not first and on[:, 0].any()):
+                continue
+            after = np.arange(1, horizon + 1) > first
+            steps = [
+                np.flatnonzero(after & pick)[:1]
+                for pick in (on[0] & ~on[-1], ~on.any(0), on.all(0))
+            ]
+            steps[1] = steps[1][:1] + (1 if first else 0)  # two steps into the jump, well inside it
+            wanted = range(3) if capped else (1, 2)
+            if any(len(steps[k]) == 0 for k in wanted):
+                continue
+            step = np.array([int(steps[k][0]) + 1 for k in wanted])
+            landing = [{int(np.flatnonzero(after & row)[0]) for row in ready(h[h > allowed[0][3]])} for h in (rows_of[c] for c in worlds if capped)]  # fmt: skip
+            observable = all(len(v) == 1 for v in landing)
+            key = ("press", state, first)
+            counts["templates_observable" if observable else "templates_stress"] += 1
+            reach = cactus.bits[: step.max()].sum()
+            free = np.flatnonzero([not (m & reach).any() for m in cactus.masks])
+            for k in rng.choice(free, per_template, replace=False):
+                dino = allowed[rng.integers(len(allowed))]
+                offset, speed = rng.choice(cactus.points[cactus.shape[k]])
+                w = len(worlds)
+                x = np.full(w, cactus.column[k] + CACTUS_PX / 2 + offset)
+                rows = _starts(
+                    _background(env, rng), dino, x, np.full(w, speed), np.array(worlds, np.float32)
+                )
+                own = torch.tensor([dino[2]], dtype=torch.uint8)
+                ctx = context(env, rows, own.expand(w, -1))
+                whole = torch.cat([ctx, simulate(env, ctx[:, -1], base.expand(w, -1))], 1)
+                commands = torch.cat([own, base], 1)[0]
+                second = base.repeat(len(step), 1)
+                second[torch.arange(len(step)), step - 1] = 1
+                jump = simulate(
+                    env, ctx[:, -1].repeat_interleave(len(step), 0), second.repeat(w, 1)
+                )
+                jump = jump.unflatten(0, (w, len(step)))
+                assert (hearts_of(jump)[..., : step.max()] == hearts_of(ctx)[0, 0]).all()
+                height = torch.stack([
+                    torch.stack([jump[:, i, s - 1, d.DINO_Y], whole[:, s + 2, d.DINO_Y]], -1)
+                    for i, s in enumerate(step)
+                ], 1)  # fmt: skip
+                items.append({
+                    "family": family, "template": repr(key), "split": _split(seed, key), "observable": observable,
+                    "ceilings": np.array(worlds, np.float32), "ctx": ctx.numpy(), "ctx_actions": own[0].numpy(),
+                    "base": base[0].numpy(), "stratum": np.array(wanted, np.int8), "step": step, "height": height.numpy(),
+                    "fresh": torch.stack([whole[:, s - 1 : s + 2] for s in step], 1).numpy(),
+                    "fresh_actions": torch.stack([commands[s - 1 : s + 1] for s in step]).numpy(),
+                    "donor": donor(seed, family, horizon),
+                })  # fmt: skip
+                family += 1
+    return _stack(items), dict(counts)
+
+
+def donor(seed, family, horizon):
+    """Commands the replayed lamp shows: the family's own stream at the ordinary jump rate."""
+    return (np.random.default_rng([seed, family, 1]).random(2 + horizon) < 0.5).astype(np.uint8)
+
+
+def _stack(items):
+    return {k: np.stack([np.asarray(item[k]) for item in items]) for k in items[0]}
+
+
+def build(seed, horizon=16, per_template=8, per_press=8, stress=100, capped=(False, True)):
+    """The bank as ``{"<section>.<array>": array}`` with its settings and counts in ``meta``."""
+    bank, counts = {}, {}
+    for c in capped:
+        name = "capped" if c else "free"
+        for section, (arrays, count) in {
+            f"decision_{name}": _decisions(seed, c, horizon, per_template, stress),
+            f"press_{name}": _presses(seed, c, horizon, per_press),
+        }.items():
+            bank |= {f"{section}.{k}": v for k, v in arrays.items()}
+            counts[section] = count
+    spec = {"seed": seed, "horizon": horizon, "per_template": per_template, "per_press": per_press, "stress": stress}  # fmt: skip
+    bank["meta"] = np.frombuffer(json.dumps({"spec": spec, "counts": counts}, sort_keys=True).encode(), np.uint8)  # fmt: skip
     return bank
+
+
+def section(bank, name):
+    """The arrays of one section."""
+    part = {k.split(".", 1)[1]: v for k, v in bank.items() if k.startswith(f"{name}.")}
+    if not part:
+        raise ValueError(f"the bank has no section {name}")
+    return part
+
+
+def effective(template):
+    """Effective number of templates of a set of items, ``(sum n)^2 / sum n^2`` over their counts."""
+    n = np.unique(template, return_counts=True)[1]
+    return float(n.sum() ** 2 / (n**2).sum()) if len(n) else 0.0
 
 
 def meta(bank):
@@ -413,29 +567,20 @@ def digest(bank):
     return h.hexdigest()
 
 
-def save(bank, path):
-    np.savez(path, **bank)
-
-
 def load(path):
     with np.load(path) as f:
         return {k: f[k] for k in f.files}
 
 
-def shown_lamp(own, donor, mode):
-    """The lamp of each frame after the first: action ``t`` of the episode (``coupled``) or of its recorded
-    donor (``replay``) lights frame ``t + 1``. ``off`` is dark; a frame spec without the lamp does not draw it."""
-    if mode == "off":
-        return torch.zeros_like(torch.as_tensor(own), dtype=torch.float32)
-    return (torch.as_tensor({"coupled": own, "replay": donor}[mode]) >= 0.5).float()
-
-
 def lamp_rows(rows, own, donor, mode):
-    """Set the lamp column of ``(..., T, 14)`` rows, the same physical history under any rendering; the first
-    row's lamp is off. ``own`` and ``donor`` are ``(..., T - 1)`` actions."""
+    """Set the lamp column of ``(..., T, 14)`` rows: action ``t`` of the history (``coupled``) or of its donor
+    (``replay``) lights frame ``t + 1``. ``off`` is dark, which a frame spec with a lamp draws as an unlit disc."""
     rows = rows.clone()
     rows[..., d.LAMP] = 0.0
-    rows[..., 1:, d.LAMP] = shown_lamp(own, donor, mode).to(rows.dtype)
+    if mode != "off":
+        rows[..., 1:, d.LAMP] = (
+            torch.as_tensor({"coupled": own, "replay": donor}[mode]) >= 0.5
+        ).to(rows.dtype)
     return rows
 
 
