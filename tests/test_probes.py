@@ -38,6 +38,15 @@ def test_residual_mlp_is_seeded_and_predicts_rows_independently(monkeypatch):
     np.testing.assert_allclose(first.predict(X[:5]), pred[:5], rtol=1e-5, atol=1e-6)
 
 
+def test_linear_probe_reads_weak_directions_of_float32_embeddings():
+    """A float32 least squares drops this direction, which scores a readable target as lost."""
+    strong, weak = np.random.default_rng(0).normal(size=(2, 4000))
+    X = np.stack([strong, strong + 1e-4 * weak], 1).astype(np.float32)
+    tr, te = slice(0, 3000), slice(3000, None)
+    res = probes.probe_errors("linear", X[tr], weak[tr], X[te], weak[te], False, control=1.0)
+    assert res["r2"] > 0.99, res
+
+
 class PixelEncoder(torch.nn.Module):
     """Reads a position stored in a frame's channels."""
 

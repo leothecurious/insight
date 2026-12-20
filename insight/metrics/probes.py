@@ -19,7 +19,7 @@ from sklearn.linear_model import LinearRegression, RidgeCV
 from sklearn.metrics import r2_score
 from sklearn.neural_network import MLPRegressor
 from sklearn.pipeline import make_pipeline
-from sklearn.preprocessing import StandardScaler
+from sklearn.preprocessing import FunctionTransformer, StandardScaler
 
 MLP = {
     "hidden_layer_sizes": (128, 64),
@@ -112,7 +112,11 @@ class ResidualMLP(BaseEstimator):
 
 def fit_probe(kind, X, y, seed=0):
     """OLS (``linear``), ridge with leave-one-out alpha (``ridge``), the two-layer MLP (``mlp``) or the residual MLP (``residual_mlp``) on standardized X."""
+    steps = [StandardScaler()]
     if kind == "linear":
+        # Least squares drops singular values below max(X.shape) * eps of X's dtype, which in float32
+        # loses weak directions that still carry a target. The cast runs before every fit and predict.
+        steps.insert(0, FunctionTransformer(np.asarray, kw_args={"dtype": np.float64}))
         head = LinearRegression()
     elif kind == "ridge":
         head = RidgeCV(alphas=np.logspace(-2, 4, 13))
@@ -124,7 +128,7 @@ def fit_probe(kind, X, y, seed=0):
         raise ValueError(kind)
     if y.ndim == 2 and y.shape[1] == 1:
         y = y[:, 0]
-    return make_pipeline(StandardScaler(), head).fit(X, y)
+    return make_pipeline(*steps, head).fit(X, y)
 
 
 def windowed(z, n, t, width):
