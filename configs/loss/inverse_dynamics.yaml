@@ -15,13 +15,5 @@ modules:
     _target_: insight.losses.inverse_dynamics.InverseDynamicsHead
     latent_dim: ${embed_dim}
     action_dim: ${model.action_encoder.input_dim} # the action block of one step, set by train.py
-    input_form: pair # pair: (z_t, z_{t+1}); difference: z_{t+1} - z_t
     hidden_dim: 512
     depth: 2 # hidden layers
-    norm_every_layer: false # false: the norm follows the first layer only; true: every hidden layer
-    norm_fn:
-      _target_: torch.nn.LayerNorm
-      _partial_: true
-    act_fn:
-      _target_: torch.nn.GELU
-      _partial_: true
