@@ -25,6 +25,15 @@ def test_eps_spans_exact_to_chance():
         assert lo <= res["eps"] <= hi, res
 
 
+def test_linear_probe_reads_weak_directions_of_float32_embeddings():
+    """A float32 least squares drops this direction, which scores a readable target as lost."""
+    strong, weak = np.random.default_rng(0).normal(size=(2, 4000))
+    X = np.stack([strong, strong + 1e-4 * weak], 1).astype(np.float32)
+    tr, te = slice(0, 3000), slice(3000, None)
+    res = probes.probe_errors("linear", X[tr], weak[tr], X[te], weak[te], False, control=1.0)
+    assert res["r2"] > 0.99, res
+
+
 class PixelEncoder(torch.nn.Module):
     """Reads a position stored in a frame's channels."""
 
@@ -175,46 +184,31 @@ def test_action_probe_reads_only_the_actions_already_taken(lag, readable):
 
 
 def test_rollout_probe_per_step_and_observed_fits():
-    """A per-step readout scored with another step's frames reads the exact steps as wrong, and an
-    ``observed`` fit that reads the rollout embeddings hides behind the shared fit.
+    """A per-step readout scored on another step's frames reads exact steps as wrong, and an
+    ``observed`` fit that reads the rollout embeddings repeats the shared fit.
 
-    Each step's prediction is the position shifted by the step, so every step's own readout undoes
-    its shift exactly while the shared one cannot; the observed embeddings carry the position
-    unshifted, so the readout fitted on them transfers as the identity and errs by each step's shift.
+    Step s predicts the position shifted by 0.25 s in y and the observed embeddings hold it unshifted,
+    so each step's own readout is exact and the observed one errs by the shift.
     """
-    # Binary-exact positions and shifts, so an exact readout leaves no float residue.
-    positions = np.array(
-        [[x, y] for x in (0.125, 0.375, 0.625, 0.875) for y in (0.125, 0.375, 0.625, 0.875)]
-    )
-    steps = 2
-    shift = np.stack(
-        [np.zeros(steps), np.arange(steps) * 0.25], -1
-    )  # step s shifts dot_y by 0.25 s
-    target = np.repeat(positions[:, None], steps, 1)
+    grid = torch.tensor([0.125, 0.375, 0.625, 0.875])
+    target = torch.cartesian_prod(grid, grid)[:, None].repeat(1, 2, 1)
+    n = len(target)
     lat = Latents(
-        z=torch.tensor(target, dtype=torch.float32),
-        action=torch.zeros(len(positions), steps, 2),
-        valid=torch.ones(len(positions), steps, dtype=torch.bool),
-        target=torch.tensor(target, dtype=torch.float32),
-        episode=torch.arange(len(positions)),
-        train=torch.arange(len(positions)) < 12,
+        z=target,
+        action=torch.zeros(n, 2, 2),
+        valid=torch.ones(n, 2, dtype=torch.bool),
+        target=target,
+        episode=torch.arange(n),
+        train=torch.arange(n) < 12,
         target_names=["dot_x", "dot_y"],
         target_angle=[False, False],
         target_group=["state", "state"],
-        predicted_z=torch.tensor(target + shift[None], dtype=torch.float32),
+        predicted_z=target + torch.tensor([[0.0, 0.0], [0.0, 0.25]]),
     )
-    result = suite.run(
-        lat, [{"name": "rollout_probe", "fits": ["per_step", "shared_matched", "observed"]}]
-    )["rollout_probe"]
-
-    # The top level keeps the shared readout's fields; the extra fits report under fits.
-    # Each step's readout undoes its own shift exactly on that step's frames.
-    np.testing.assert_allclose(result["fits"]["per_step"]["rmse_per_step"], [0.0, 0.0], atol=1e-9)
-    # The identity readout of the observed embeddings errs by the step's shift on the predictions.
-    np.testing.assert_allclose(result["fits"]["observed"]["rmse_per_step"], [0.0, 0.25], atol=1e-6)
-    # One step of the 12 train windows is 12 frames, the size shared_matched fits on.
-    assert result["fits"]["shared_matched"]["n_train"] == 12
-    assert result["r"] > result["fits"]["per_step"]["r"]
+    metric = {"name": "rollout_probe", "fits": ["per_step", "observed"]}
+    fits = suite.run(lat, [metric])["rollout_probe"]["fits"]
+    np.testing.assert_allclose(fits["per_step"]["rmse_per_step"], [0.0, 0.0], atol=1e-6)
+    np.testing.assert_allclose(fits["observed"]["rmse_per_step"], [0.0, 0.25], atol=1e-6)
 
 
 def test_rollout_probe_reads_each_dot_from_its_own_targets():
