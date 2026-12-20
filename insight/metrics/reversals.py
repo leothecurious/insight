@@ -8,6 +8,8 @@ of the heart count. A second classifier is fitted on predicted frames of ordinar
 - **Press.** Predicted height after pressing again minus after waiting, at the step of the press, by world, and its
   difference between the two ceilings beside the error of predicting none. ``fresh`` repeats it one step ahead from the
   true frames that end just before the press: good there and poor from the original history points to rollout error.
+  ``real`` reads the simulator's own frames after the press, so its error is the height probe's alone. With a coupled
+  lamp an ignored press changes only the lamp of those frames, and an effect read there is the probe's response to it.
 - **Decision.** The probability of having lost a heart when all branches are settled ranks the two schedules of each
   world. The primary score is the share of crossed families with all four worlds right; ties are wrong.
 
@@ -373,7 +375,8 @@ def measure(
 
 
 def _press_effects(roller, part, readout, condition):
-    """Predicted height, second press minus wait, at the step of the press: ``(n, world, stratum)`` per fork."""
+    """Height read after the second press minus after waiting, at the step of the press: ``(n, world, stratum)`` per
+    fork, predicted for ``original`` and ``fresh``, from the simulator's frames for ``real``."""
     n, w, s = part["height"].shape[:3]
     second = np.repeat(part["base"][:, None], s + 1, 1)
     for k in range(s):
@@ -397,6 +400,14 @@ def _press_effects(roller, part, readout, condition):
     once = np.tile(np.array([[[1], [0]]], np.uint8), (len(own), 1, 1))
     z = height(roller.rollout(ctx, own, once)[:, :, 3])
     effects["fresh"] = (z[:, 0] - z[:, 1]).reshape(n, w, s)
+    before = torch.as_tensor(part["fresh"][..., -1, :]).reshape(-1, 14).repeat_interleave(2, 0)
+    act = torch.from_numpy(once).reshape(-1, 1)
+    frames = torch.cat(
+        [before[:, None], bank_lib.simulate(bank_lib.environment(w == 2), before, act)], 1
+    )
+    frames = display(frames, act, np.repeat(donor[rows, at + 2], 2)[:, None], condition)
+    z = height(roller.encode(frames[:, 1])).reshape(-1, 2)
+    effects["real"] = (z[:, 0] - z[:, 1]).reshape(n, w, s)
     return effects
 
 

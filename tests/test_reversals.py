@@ -104,7 +104,7 @@ def test_a_model_that_predicts_the_simulator_scores_perfectly(bank):
     effects = scoring._press_effects(Oracle(), press, readout, "off")
     true = press["height"][..., 0] - press["height"][..., 1]
     assert np.abs(true).max() > 0.4
-    for fork in ("original", "fresh"):
+    for fork in ("original", "fresh", "real"):
         np.testing.assert_allclose(effects[fork], true, atol=1e-5)
     part = reversals.section(bank, "decision_capped")
     risks, heights, _ = scoring._decision_risks(Oracle(), part, readout, "off")
