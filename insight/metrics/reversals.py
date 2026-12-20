@@ -119,19 +119,33 @@ def display(rows, own, donor, condition):
     return bank_lib.swap_nuisance(rows, swap) if swap else rows
 
 
-def check_frames(kwargs, lamps, bank):
-    """The section suffix for a model with these frame settings. Refuses a lamp its frames do not draw, and a bank with
-    a ceiling outside the range its episodes were drawn from."""
-    if not (kwargs or {}).get("lamp") and set(lamps) != {"off"}:
+def in_range(heights, trained):
+    """Whether ceiling heights lie in the ``(low, high)`` range the model's episodes were drawn from."""
+    return (heights >= trained[0] - 1e-6) & (heights <= trained[1] + 1e-6)
+
+
+def check_frames(frames, lamps, bank):
+    """The section suffix for a model with this frame spec. Refuses frames at another size than the bank's, where its
+    histories may not determine the outcomes, a decoy, a lamp the frames do not draw, and a primary case whose ceiling
+    is outside the trained range."""
+    kwargs, size = frames.get("kwargs") or {}, bank_lib.meta(bank)["spec"]["size"]
+    if frames["size"] != size:
+        raise ValueError(
+            f"the bank holds at {size} px, this model's frames are {frames['size']} px"
+        )
+    if kwargs.get("decoy"):
+        raise ValueError("this model's frames draw a decoy, which the bank does not place")
+    if not kwargs.get("lamp") and set(lamps) != {"off"}:
         raise ValueError(
             f"this model's frames draw no lamp, so lamps {list(lamps)} would all look alike"
         )
-    trained = (kwargs or {}).get("ceiling")
+    trained = kwargs.get("ceiling")
     if not trained:
         return "free"
-    parts = (bank_lib.section(bank, f"{kind}_capped")["ctx"] for kind in ("decision", "press"))
-    heights = np.unique(np.concatenate([np.unique(ctx[..., d.CEILING]) for ctx in parts]))
-    if heights[0] < trained[0] - 1e-6 or heights[-1] > trained[1] + 1e-6:
+    decisions, presses = (bank_lib.section(bank, f"{k}_capped") for k in ("decision", "press"))
+    used = decisions["ctx"][..., d.CEILING], presses["ceilings"][presses["observable"]]
+    heights = np.unique(np.concatenate([x.ravel() for x in used]))
+    if not in_range(heights, trained).all():
         raise ValueError(f"the bank's ceilings {heights} leave the trained range {list(trained)}")
     return "capped"
 
@@ -232,9 +246,8 @@ def score_presses(part, effects, rows):
     return out
 
 
-def rollout_head(roller, kwargs, horizon, n, seed, condition):
+def rollout_head(roller, ceiling, horizon, n, seed, condition):
     """A heart classifier fitted on predicted frames, one random step each, of random rollouts from natural starts."""
-    ceiling = (kwargs or {}).get("ceiling")
     env = bank_lib.environment(bool(ceiling))
     rng = np.random.default_rng([seed, 2**30])
     rows = env._start(n, rng)
@@ -259,25 +272,26 @@ def _flat_worlds(x, w):
 
 
 def measure(
-    model, lat, bank, transform, normalize, ids, kwargs,
+    model, lat, bank, transform, normalize, ids, frames,
     lamps=("off",), split="evaluation", families=None, checkpoint=None, device="cuda",
     batch_size=32, gate_r2=0.5, real_min=0.9, ordinary=2000, seed=0,
 ):  # fmt: skip
     """Scores of ``model`` on one split of ``bank``, and one record per family and condition.
 
-    ``kwargs`` are the frame settings of the model's data; they choose the sections with or without a ceiling. The
+    ``frames`` is the frame spec of the model's data; its settings choose the sections with or without a ceiling. The
     first of ``lamps`` is the display the model trained on; the nuisance swaps are applied to it. ``lat`` holds the
     real encoded frames the readouts are fitted on. ``families`` limits the cases per section, for a smoke run.
     """
     if lat.embedding != "projector":
         raise ValueError("the readouts are applied to rollout predictions, which are projector embeddings")  # fmt: skip
-    name = check_frames(kwargs, lamps, bank)
+    name = check_frames(frames, lamps, bank)
+    ceiling = (frames.get("kwargs") or {}).get("ceiling")
     conditions = [*lamps, *(f"{lamps[0]}+{s}" for s in SWAPS)]
     spec = bank_lib.meta(bank)["spec"]
     horizon = spec["horizon"]
     roller = Roller(model, transform, normalize, ids, device, batch_size)
     readout, r2 = fit_readouts(lat, seed=seed)
-    readout["rollout_classifier"] = rollout_head(roller, kwargs, horizon, ordinary, seed, lamps[0])
+    readout["rollout_classifier"] = rollout_head(roller, ceiling, horizon, ordinary, seed, lamps[0])
     identity = hashlib.sha256(b"".join(readout[k][-1].coef_.tobytes() for k in sorted(readout)))
     shared = {
         "bank": bank_lib.digest(bank), "spec": spec, "checkpoint": checkpoint, "seed": seed,
@@ -295,8 +309,17 @@ def measure(
     keep, keep_press = select(decisions), select(presses)
     rules = {k: v[keep] for k, v in rules.items()}
     decisions = {k: v[keep] for k, v in decisions.items()}
-    presses = {k: v[keep_press] for k, v in presses.items()}
-    out = {**shared, "section": name, "frozen_rules": chosen, "conditions": {}}
+    # Stress cases under a ceiling the model never saw are recorded without a score.
+    unseen = keep_press & (~in_range(presses["ceilings"], ceiling).all(1) if ceiling else False)
+    skipped = {k: v[unseen] for k, v in presses.items()}
+    presses = {k: v[keep_press & ~unseen] for k, v in presses.items()}
+    out = {
+        **shared,
+        "section": name,
+        "frozen_rules": chosen,
+        "press_cases_skipped": int(unseen.sum()),
+        "conditions": {},
+    }
     out["gate"] = {"dino_y_r2": r2["dino_y"], "hearts_r2": r2["hearts"], "threshold": gate_r2}
     records, before = [], None
     for condition in conditions:
@@ -332,17 +355,19 @@ def measure(
             records.append({
                 **common, "section": f"decision_{name}", "kind": bank_lib.KINDS[decisions["kind"][i]],
                 **{k: decisions[k][i].tolist() for k in ("family", "template", "control", "ctx_actions", "schedules", "donor", "first_hit", "settled")},
-                "gate_passed": ok["decision"], "right": right[i].item(), "changed_pixels": int(changed[i]),
+                "gate_passed": ok["decision"], "right": None if decisions["kind"][i] == 2 else right[i].item(), "changed_pixels": int(changed[i]),
                 "loss_probability": {k: v[i].round(5).tolist() for k, v in sources.items()},
                 "height": heights[i].round(4).tolist(), "true_height": decisions["end"][i, ..., d.DINO_Y].round(4).tolist(),
             })  # fmt: skip
-        for i in range(len(presses["family"])):
+        for cases, i in [(c, i) for c in (presses, skipped) for i in range(len(c["family"]))]:
+            scored = cases is presses
             records.append({
-                **common, "section": f"press_{name}", "kind": "observable" if presses["observable"][i] else "stress",
-                **{k: presses[k][i].tolist() for k in ("family", "template", "ceilings", "ctx_actions", "base", "donor", "step")},
-                "stratum": [bank_lib.STRATA[s] for s in presses["stratum"][i]], "gate_passed": ok["press"],
-                "true_height": presses["height"][i].round(4).tolist(),
-                "effect": {k: v[i].round(4).tolist() for k, v in press.items()},
+                **common, "section": f"press_{name}", "kind": "observable" if cases["observable"][i] else "stress",
+                **{k: cases[k][i].tolist() for k in ("family", "template", "ceilings", "ctx_actions", "base", "donor", "step")},
+                "stratum": [bank_lib.STRATA[s] for s in cases["stratum"][i]], "gate_passed": scored and ok["press"],
+                "skipped": None if scored else "ceiling outside the trained range",
+                "true_height": cases["height"][i].round(4).tolist(),
+                "effect": {k: v[i].round(4).tolist() for k, v in press.items()} if scored else None,
             })  # fmt: skip
     return out, records
 

@@ -7,6 +7,7 @@ own tag on dataset frames (``insight.metrics.pairs``). Results are appended to
 ``<run>/<results>`` and, when the run used W&B, written to its summary.
 """
 
+import itertools
 import json
 import time
 from pathlib import Path
@@ -85,8 +86,9 @@ def measure_colour(cfg, train, model, ds):
     )
 
 
-def measure_reversals(cfg, train, model, lat, ds, records_path):
-    """Score the model on the Dino bank, with the readouts fitted on the latents, and write a record per family."""
+def measure_reversals(cfg, train, model, lat, ds, records_stem):
+    """Score the model on the Dino bank, with the readouts fitted on the latents, and write a record per family to a new
+    numbered file, so that the results of an earlier call keep theirs."""
     path = Path(
         swm.data.utils.get_cache_dir(cfg.paths.data, "datasets"), f"{cfg.reversals.bank}.npz"
     )
@@ -99,13 +101,15 @@ def measure_reversals(cfg, train, model, lat, ds, records_path):
         ds.gpu_transform,
         ds.transform,
         OmegaConf.to_container(train.data.ids),
-        OmegaConf.to_container(train.data.frames.get("kwargs") or OmegaConf.create({})),
+        OmegaConf.to_container(train.data.frames, resolve=True),
         checkpoint=f"{cfg.run}/{cfg.weights}",
         device=cfg.device,
         seed=cfg.seed,
         **params,
     )
-    with records_path.open("w") as f:
+    paths = (Path(f"{records_stem}_{i}.jsonl") for i in itertools.count())
+    records_path = next(p for p in paths if not p.exists())
+    with records_path.open("x") as f:
         f.writelines(json.dumps(record) + "\n" for record in records)
     return {**scores, "records": str(records_path)}
 
@@ -147,7 +151,7 @@ def run(cfg):
             metrics["colour_probe"] = measure_colour(cfg, train, model, dataset)
         if cfg.get("reversals"):
             metrics["reversals"] = measure_reversals(
-                cfg, train, model, lat, dataset, run_dir / f"{stem}_reversals.jsonl"
+                cfg, train, model, lat, dataset, run_dir / f"{stem}_reversals"
             )
     seconds = time.perf_counter() - start
 
