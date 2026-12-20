@@ -25,6 +25,15 @@ def test_eps_spans_exact_to_chance():
         assert lo <= res["eps"] <= hi, res
 
 
+def test_linear_probe_reads_weak_directions_of_float32_embeddings():
+    """A float32 least squares drops this direction, which scores a readable target as lost."""
+    strong, weak = np.random.default_rng(0).normal(size=(2, 4000))
+    X = np.stack([strong, strong + 1e-4 * weak], 1).astype(np.float32)
+    tr, te = slice(0, 3000), slice(3000, None)
+    res = probes.probe_errors("linear", X[tr], weak[tr], X[te], weak[te], False, control=1.0)
+    assert res["r2"] > 0.99, res
+
+
 class PixelEncoder(torch.nn.Module):
     """Reads a position stored in a frame's channels."""
 
