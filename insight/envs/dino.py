@@ -21,7 +21,8 @@ Each knob is off by default and then leaves the release unchanged:
   and its own phase and speed. It never collides.
 - ``ceiling``: ``(low, high)`` of a per-episode height, uniform and constant within the episode. It is
   drawn as a bar and stops the jump there, so the dino lands sooner and may jump again. Start states are
-  drawn without it, so a start may hold the dino above the bar, and the first step caps it.
+  drawn without it, so a start may hold the dino above the bar, and the first step caps it. With
+  ``ceiling_levels``, a subset of that range, the height is one of those values instead.
 - ``lamp``: an indicator that row ``t + 1`` draws, lit when action ``t`` was a jump; the first row's lamp
   is off. With ``"replay"`` it is lit by the jump of the previous environment in the batch instead, so
   it has the actions' marginal and is independent of the episode's own actions when the episodes'
@@ -372,6 +373,7 @@ class Dino(snv.Env):
         *args,
         decoy=False,
         ceiling=None,
+        ceiling_levels=None,
         lamp=None,
         cloud_scale=1.0,
         **kwargs,
@@ -385,7 +387,14 @@ class Dino(snv.Env):
                     f"ceiling heights must satisfy {CLEAR_Y:.3f} < low <= high <= 1, so that a "
                     f"well-timed jump still clears the cactus; got {ceiling}"
                 )
+        if ceiling_levels is not None:
+            ceiling_levels = tuple(float(v) for v in ceiling_levels)
+            if ceiling is None or not all(ceiling[0] <= v <= ceiling[1] for v in ceiling_levels):
+                raise ValueError(
+                    f"ceiling_levels {ceiling_levels} must lie within ceiling {ceiling}"
+                )
         self.decoy, self.ceiling, self.lamp = bool(decoy), ceiling, lamp
+        self.ceiling_levels = ceiling_levels
         self.cloud_scale = float(cloud_scale)
         on = {DECOY_X: self.decoy, CEILING: ceiling is not None, LAMP: lamp is not None}
         self._drawn = [c for c in range(len(FIELDS)) if c in DRAWN or on.get(c)]
@@ -450,7 +459,11 @@ class Dino(snv.Env):
         # The knobs' fields come last and are drawn whether or not a knob is on, so the other columns and
         # the stream of later resets are the same for every knob setting.
         decoy_x, decoy_v = uniform(), uniform()
-        ceiling = uniform(*(self.ceiling or (1.0, 1.0)))
+        if self.ceiling_levels:
+            levels = torch.tensor(self.ceiling_levels)
+            ceiling = levels[(uniform() * len(levels)).long().clamp(max=len(levels) - 1)]
+        else:
+            ceiling = uniform(*(self.ceiling or (1.0, 1.0)))
         start[:, DECOY_X], start[:, DECOY_V] = (decoy_x, decoy_v) if self.decoy else (0.0, 0.0)
         start[:, CEILING] = ceiling  # 1 (no cap) when the ceiling is off
         start[:, LAMP] = 0.0  # no action precedes the first row
