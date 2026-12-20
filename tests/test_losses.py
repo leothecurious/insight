@@ -4,7 +4,9 @@ from types import SimpleNamespace
 
 import pytest
 import torch
+import torch.nn.functional as F
 from hydra import compose, initialize_config_dir
+from hydra.utils import instantiate
 from stable_worldmodel.wm.lewm import LeWM
 from stable_worldmodel.wm.lewm.module import MLP
 from stable_worldmodel.wm.loss import SIGReg
@@ -424,3 +426,75 @@ def test_sobal_rssm_experiments_keep_the_settings_of_their_code(condition):
     )
     assert forward.kl_direction == "prior_posterior"
     assert cfg.model.zero_init_z is False
+
+
+def motionjepa_module():
+    """The model, loss modules and forward the motionjepa loss config wires, as scripts/train.py builds them."""
+    torch.manual_seed(0)
+    with initialize_config_dir(str(CONFIGS), version_base=None):
+        cfg = compose("train", overrides=["loss=motionjepa", "model.action_encoder.input_dim=2"])
+    models = {"model": instantiate(cfg.model)}
+    models |= {name: instantiate(c) for name, c in cfg.loss.modules.items()}
+    models |= {name: instantiate(c) for name, c in cfg.loss.regularizers.items()}
+    module = SimpleNamespace(**models, log=lambda *a, **k: None, log_dict=lambda *a, **k: None)
+    batch = {"pixels": torch.randn(2, 4, 3, 224, 224), "action": torch.randn(2, 4, 2)}
+    return module, batch, cfg, instantiate(cfg.loss.forward)
+
+
+def test_motionjepa_trains_both_branches_on_signed_differences_of_consecutive_frames():
+    """The difference terms must score the encoded signed difference of frames t and t + 1 against the
+    prediction from that pair's two embeddings, with gradient on both sides of every pair. An auxiliary
+    term left out of the loss, a detached target or source embedding, or a pairing off by one would train
+    and log without error."""
+    module, batch, cfg, forward = motionjepa_module()
+    output = forward(module, batch, "fit")
+
+    emb = output["emb"]
+    # The differences as the method defines them: frame t + 1 minus frame t, resized to the difference
+    # encoder's input size, embedded at its CLS token and projected.
+    diffs = torch.stack(
+        [
+            batch["pixels"][:, t + 1] - batch["pixels"][:, t]
+            for t in range(batch["pixels"].shape[1] - 1)
+        ],
+        1,
+    )
+    size = module.diff_encoder.config.image_size
+    frames = F.interpolate(diffs.flatten(0, 1), (size, size), mode="bilinear", align_corners=False)
+    cls = module.diff_encoder(frames, interpolate_pos_encoding=True).last_hidden_state[:, 0]
+    expected_diff = module.diff_projector(cls).unflatten(0, diffs.shape[:2])
+    pairs = torch.stack(
+        [
+            module.diff_predictor(emb[:, t : t + 1], emb[:, t + 1 : t + 2])[:, 0]
+            for t in range(diffs.shape[1])
+        ],
+        1,
+    )
+    expected_diff_pred = (pairs - expected_diff).pow(2).mean()
+    torch.testing.assert_close(output["diff_pred_loss"], expected_diff_pred)
+    weights = cfg.loss.forward
+    torch.testing.assert_close(
+        output["loss"],
+        output["pred_loss"]
+        + weights.sigreg_weight * output["sigreg_loss"]
+        + weights.diff_pred_weight * expected_diff_pred
+        + weights.diff_sigreg_weight * output["diff_sigreg_loss"],
+    )
+
+    grad = torch.autograd.grad(output["diff_pred_loss"], emb, retain_graph=True)[0]
+    assert (grad.abs().sum((0, 2)) > 0).all()  # every frame enters through one side of its pair
+    assert all(
+        g.abs().sum() > 0
+        for g in torch.autograd.grad(
+            output["diff_pred_loss"], module.diff_projector.parameters(), retain_graph=True
+        )
+    )
+    assert any(
+        g.abs().sum() > 0
+        for g in torch.autograd.grad(
+            output["diff_pred_loss"], module.diff_encoder.parameters(), retain_graph=True
+        )
+    )
+    grad = torch.autograd.grad(output["pred_loss"], emb)[0]
+    assert grad[:, 0].abs().sum() > 0  # the main prediction reads the first frame's embedding
+    assert grad[:, -1].abs().sum() > 0  # and its target stays in the graph

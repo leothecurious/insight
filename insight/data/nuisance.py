@@ -2,13 +2,19 @@
 
 ``CornerSquare`` ports the corner tag of Enigma-Incorporated/The-Obsessed-Encoder@37819425
 (``pixel_tag.py``). ``UniformNoise`` implements the uniform pixel noise described by Sobal et al. (2022,
-arXiv 2211.10831, App. A.2). Their parameters are pure functions of ``(seed, episode)`` or
-``(seed, episode, step)``, so train, measure and eval draw the same overlay for the same dataset row,
-independent of how rows are batched. The hash is the counter-based ``lowbias32`` of stable-envs
-``envs/miniworld/simulation/rng.py`` (torch version), which is private to its family.
+arXiv 2211.10831, App. A.2). ``WoodBackground`` ports the released white-background wood distractor of
+MotionJEPA (vivoTechResearch/motionjepa at d732c4f, ``wood_augmentation.py``). Their parameters are
+pure functions of ``(seed, episode)`` or ``(seed, episode, step)``, so train, measure and eval draw the
+same overlay for the same dataset row, independent of how rows are batched. The hash of the first two
+is the counter-based ``lowbias32`` of stable-envs ``envs/miniworld/simulation/rng.py`` (torch version),
+which is private to its family; the wood crop keeps the release's own uint64 arithmetic.
 """
 
+import hashlib
+from pathlib import Path
+
 import torch
+from torchvision.io import ImageReadMode, decode_image
 
 _M32 = 0xFFFFFFFF
 _C1, _C2 = 0x7FEB352D, 0x846CA68B
@@ -92,3 +98,81 @@ class UniformNoise:
         if frames.is_floating_point():
             return noisy
         return (noisy / (1 + self.alpha)).round().to(torch.uint8)
+
+
+def _load_texture(path, sha256):
+    """The texture as a uint8 ``(H, W, 3)`` tensor, checked against ``sha256`` when given."""
+    if path is None:
+        raise FileNotFoundError(
+            "paths.wood_texture is null; set it in configs/local/local.yaml to the released "
+            "assets/wood_texture.png"
+        )
+    path = Path(path).expanduser()
+    if not path.is_file():
+        raise FileNotFoundError(
+            f"wood texture not found at {path}; set paths.wood_texture in configs/local/local.yaml "
+            "to the released assets/wood_texture.png"
+        )
+    data = path.read_bytes()
+    if sha256 is not None and hashlib.sha256(data).hexdigest() != sha256:
+        raise ValueError(f"wood texture {path} does not match sha256 {sha256}")
+    rgb = decode_image(torch.frombuffer(bytearray(data), dtype=torch.uint8), mode=ImageReadMode.RGB)
+    return rgb.permute(1, 2, 0)
+
+
+class WoodBackground:
+    """Replace the white background of every frame with a wood crop fixed per episode.
+
+    A pixel becomes wood when all three of its channels are at or above ``threshold`` in the 0-255
+    units of the frame and every other pixel stays as it is, as in the release. The crop of an
+    episode is the release's uint64 arithmetic on ``(episode, seed)``, constant within an episode,
+    so a recorded row renders the same every time and an episode shares one crop with its goal
+    frame. ``step`` belongs to the overlay contract but the crop never varies with it. Wood must come
+    before other overlays: the mask reads the frames as they arrive, and an overlay drawn earlier that
+    darkens white pixels would hide them from the wood.
+
+    The texture is a photograph the release ships without a licence of its own, so it is not
+    redistributed here: ``texture`` names a local copy (``paths.wood_texture``) and ``sha256``
+    verifies it at load.
+    """
+
+    def __init__(self, texture, seed, threshold=245, sha256=None):
+        self.texture = _load_texture(texture, sha256)
+        self.seed, self.threshold = int(seed), threshold
+
+    def crop_coordinates(self, episode, height, width):
+        """Top-left ``(x, y)`` of the crop of every id of ``episode``, as flat int64 tensors.
+
+        The release's uint64 wrap of ``ids * a + seed * b + c`` over the crop span, so the same
+        ``(episode, seed, size)`` always picks the same corner of the texture.
+        """
+        tex_h, tex_w = self.texture.shape[:2]
+        if tex_h < height or tex_w < width:
+            raise ValueError(f"wood texture must be at least {height}x{width}, got {tex_h}x{tex_w}")
+        ids = episode.detach().cpu().reshape(-1).tolist()
+        xs = [
+            (e * 1103515245 + self.seed * 12345 + 1013904223) % 2**64 % (tex_w - width + 1)
+            for e in ids
+        ]
+        ys = [
+            (e * 214013 + self.seed * 2531011 + 1376312589) % 2**64 % (tex_h - height + 1)
+            for e in ids
+        ]
+        return torch.tensor(xs), torch.tensor(ys)
+
+    def crops(self, episode, height, width):
+        """The uint8 crop ``(N, H, W, 3)`` of the ``N`` ids of ``episode``, flattened."""
+        xs, ys = self.crop_coordinates(episode, height, width)
+        rows = ys[:, None] + torch.arange(height)
+        cols = xs[:, None] + torch.arange(width)
+        return self.texture[rows[:, :, None], cols[:, None, :]]
+
+    def __call__(self, frames, episode, step=None):
+        """Return ``(B, T, H, W, 3)`` uint8 or float ``frames`` with the wood background."""
+        height, width = frames.shape[-3:-1]
+        crops = self.crops(episode, height, width)
+        crops = (
+            crops.view(*episode.shape, height, width, 3) if episode.ndim == 2 else crops[:, None]
+        )
+        mask = (frames >= self.threshold).all(-1)[..., None]
+        return torch.where(mask, crops.to(frames), frames)

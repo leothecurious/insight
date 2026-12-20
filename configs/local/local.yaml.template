@@ -3,3 +3,4 @@
 # paths:
 #   data: /abs/path # holds datasets/
 #   runs: /abs/path # holds checkpoints/
+#   wood_texture: /abs/path # the released wood texture png, for nuisance=wood_episode
