@@ -154,56 +154,7 @@ def _rollout_scores(prediction, y, test_t, steps):
     }
 
 
-def _rollout_fit(lat, fit, seed, predicted_z, target, n, t, tr, te):
-    """Predicted positions of the test frames under one readout fit, the frames it was fit on and
-    the test frames it can score.
-
-    ``per_step`` fits one readout per open-loop step on that step's train frames, so a step with no
-    train frames gets no readout and its test frames stay unscored. ``shared_matched`` fits the
-    shared readout on a random subsample of one step's train frames, to hold the fit size against
-    ``per_step``. ``observed`` fits on the observed embeddings of the train frames instead of their
-    predictions.
-    """
-    steps = lat.valid.shape[1]
-    if fit == "per_step":
-        prediction = np.full((len(te), target.shape[2]), np.nan)
-        keep = np.zeros(len(te), dtype=bool)
-        n_train = 0
-        for step in range(steps):
-            rows_tr, rows_te = t[tr] == step, t[te] == step
-            if not rows_tr.any() or not rows_te.any():
-                continue
-            probe = probes.fit_probe(
-                "linear",
-                predicted_z[n[tr][rows_tr], t[tr][rows_tr]].astype(np.float64),
-                target[n[tr][rows_tr], t[tr][rows_tr]],
-            )
-            prediction[rows_te] = probe.predict(
-                predicted_z[n[te][rows_te], t[te][rows_te]].astype(np.float64)
-            )
-            keep |= rows_te
-            n_train += int(rows_tr.sum())
-        return prediction, keep, n_train
-    if fit == "shared_matched":
-        counts = [int((t[tr] == step).sum()) for step in range(steps)]
-        size = int(np.median([count for count in counts if count]))
-        rows = np.sort(np.random.default_rng(seed).choice(tr, size, replace=False))
-    elif fit in ("shared", "observed"):
-        rows = tr
-    else:
-        raise ValueError(f"unknown rollout_probe fit: {fit}")
-    source = lat.z.numpy() if fit == "observed" else predicted_z
-    probe = probes.fit_probe(
-        "linear", source[n[rows], t[rows]].astype(np.float64), target[n[rows], t[rows]]
-    )
-    return (
-        probe.predict(predicted_z[n[te], t[te]].astype(np.float64)),
-        np.ones(len(te), dtype=bool),
-        len(rows),
-    )
-
-
-def rollout_probe(lat, max_train=None, max_test=None, seed=0, targets=None, fits=None):
+def rollout_probe(lat, max_train=None, max_test=None, seed=0, targets=None, fits=(), fit="shared"):
     """Joint linear position readout shared across all open-loop timesteps.
 
     The linear readout is fit in float64, since a float32 fit inflates r.
@@ -213,13 +164,6 @@ def rollout_probe(lat, max_train=None, max_test=None, seed=0, targets=None, fits
     summary averages timestep Euclidean RMSEs, rather than pooling frames.
     ``r`` is the mean RMSE over that of a predictor that always says the centre.
 
-    The joint fit's fields stay at the top level of the result, unchanged key for key, so old and
-    new records compare. ``fits`` adds readouts under one ``fits`` key, each with the same fields:
-    ``per_step`` one readout per open-loop step, ``shared_matched`` the joint fit on a random
-    subsample of one step's train frames and ``observed`` a readout fit on the observed embeddings
-    of the train frames and applied to the predictions. Listing ``shared`` adds nothing. ``targets``
-    reports the one shared readout whatever ``fits`` says.
-
     ``targets`` maps a name to the ``(x, y)`` target names of one dot. It reads every dot from one
     readout fitted on all their coordinates, as Sobal et al.'s 3-dots probe does (a linear readout's
     outputs are independent). The result then has an entry per name, and ``average`` takes the mean of
@@ -227,7 +171,16 @@ def rollout_probe(lat, max_train=None, max_test=None, seed=0, targets=None, fits
     Sobal et al.'s code does. Without ``targets`` the one dot is ``dot_x``, ``dot_y`` and the result
     is its entry. Each dot's entry also holds, under ``coordinates``, the two coordinates' errors on
     their own, keyed by target name.
+
+    ``fits`` adds the same result for other ways to fit the readout, under a ``fits`` key. They tell a
+    lost position from one the steps encode differently: ``per_step`` fits one readout per step,
+    ``shared_matched`` the shared one on as many frames as each of those, and ``observed`` one on
+    the observed embeddings of the train frames.
     """
+    if fits:
+        args = (lat, max_train, max_test, seed, targets)
+        extra = {name: rollout_probe(*args, fit=name) for name in fits}
+        return {**rollout_probe(*args), "fits": extra}
     if lat.predicted_z is None:
         raise ValueError("rollout_probe requires predicted_z from rollout extraction")
     lat = _from_context(lat)
@@ -241,67 +194,67 @@ def rollout_probe(lat, max_train=None, max_test=None, seed=0, targets=None, fits
     if not len(tr) or not len(te):
         raise ValueError("rollout_probe requires valid train and test frames")
     predicted_z, target = lat.predicted_z.numpy(), lat.target.numpy()[:, :, columns]
-    y = target[n[te], t[te]]
+    steps = lat.valid.shape[1]
+    everything = slice(None)
+    if fit == "per_step":
+        groups = [(t[tr] == step, t[te] == step) for step in range(steps)]
+    elif fit == "shared_matched":
+        rows = np.random.default_rng(seed).choice(len(tr), len(tr) // steps, replace=False)
+        groups = [(rows, everything)]
+    elif fit in ("shared", "observed"):
+        groups = [(everything, everything)]
+    else:
+        raise ValueError(f"unknown rollout_probe fit: {fit}")
+    x = (lat.z.numpy() if fit == "observed" else predicted_z)[n[tr], t[tr]]
+    x_test, y_train, y = predicted_z[n[te], t[te]], target[n[tr], t[tr]], target[n[te], t[te]]
+    prediction = np.empty(y.shape)
+    for rows, rows_test in groups:
+        probe = probes.fit_probe("linear", x[rows], y_train[rows])
+        prediction[rows_test] = probe.predict(x_test[rows_test])
     centre = np.full_like(y, 0.5)
     # The last context frame's true position at every step: what a rollout that never moves the dot scores.
     copy_first = target[n[te], 0]
-    steps = lat.valid.shape[1]
-
-    def scored(fit):
-        """The results of one readout fit, scored on the test frames it can score."""
-        prediction, keep, n_train = _rollout_fit(lat, fit, seed, predicted_z, target, n, t, tr, te)
-        test_t = t[te][keep]
-        results = {}
-        for i, name in enumerate(dots):
-            pair = slice(2 * i, 2 * i + 2)
-            model = _rollout_scores(prediction[keep][:, pair], y[keep][:, pair], test_t, steps)
-            center = _rollout_scores(centre[keep][:, pair], y[keep][:, pair], test_t, steps)
-            copy = _rollout_scores(copy_first[keep][:, pair], y[keep][:, pair], test_t, steps)
-            coordinates = {
-                names[column]: _rollout_scores(
-                    prediction[keep][:, [column]], y[keep][:, [column]], test_t, steps
-                )
-                for column in (2 * i, 2 * i + 1)
-            }
-            results[name] = {
-                "units": "coordinate side length",
-                "n_train": n_train,
-                "n_test": len(test_t),
-                "n_test_per_step": [int((test_t == step).sum()) for step in range(steps)],
-                **model,
-                "coordinates": coordinates,
-                "center_control": center,
-                "copy_first_control": copy,
-                "r": model["mean_rmse"] / center["mean_rmse"],
-                "r_pooled": model["pooled_rmse"] / center["pooled_rmse"],
-            }
-        if targets is None:
-            return results["dot"]
-        mean_rmse = float(np.mean([v["mean_rmse"] for v in results.values()]))
-        center_rmse = float(np.mean([v["center_control"]["mean_rmse"] for v in results.values()]))
-        copy_rmse = float(np.mean([v["copy_first_control"]["mean_rmse"] for v in results.values()]))
-        # Sobal et al.'s code and Table 1 average the dots as the root of the mean squared pooled RMSE.
-        pooled_rmse = float(np.sqrt(np.mean([v["pooled_rmse"] ** 2 for v in results.values()])))
-        center_pooled = float(
-            np.sqrt(np.mean([v["center_control"]["pooled_rmse"] ** 2 for v in results.values()]))
-        )
-        results["average"] = {
-            "mean_rmse": mean_rmse,
-            "pooled_rmse": pooled_rmse,
-            "center_control": {"mean_rmse": center_rmse, "pooled_rmse": center_pooled},
-            "copy_first_control": {"mean_rmse": copy_rmse},
-            "r": mean_rmse / center_rmse,
-            "r_pooled": pooled_rmse / center_pooled,
+    results = {}
+    for i, name in enumerate(dots):
+        pair = slice(2 * i, 2 * i + 2)
+        model = _rollout_scores(prediction[:, pair], y[:, pair], t[te], steps)
+        center = _rollout_scores(centre[:, pair], y[:, pair], t[te], steps)
+        copy = _rollout_scores(copy_first[:, pair], y[:, pair], t[te], steps)
+        coordinates = {
+            names[column]: _rollout_scores(prediction[:, [column]], y[:, [column]], t[te], steps)
+            for column in (2 * i, 2 * i + 1)
         }
-        return results
-
-    shared = scored("shared")
-    if targets is not None or fits is None:
-        return shared
-    extra = {fit: scored(fit) for fit in fits if fit != "shared"}
-    if not extra:
-        return shared
-    return {**shared, "fits": extra}
+        results[name] = {
+            "units": "coordinate side length",
+            "n_train": sum(len(x[rows]) for rows, _ in groups),
+            "n_test": len(te),
+            "n_test_per_step": [int((t[te] == step).sum()) for step in range(steps)],
+            **model,
+            "coordinates": coordinates,
+            "center_control": center,
+            "copy_first_control": copy,
+            "r": model["mean_rmse"] / center["mean_rmse"],
+            "r_pooled": model["pooled_rmse"] / center["pooled_rmse"],
+        }
+    if targets is None:
+        return results["dot"]
+    mean_rmse = float(np.mean([v["mean_rmse"] for v in results.values()]))
+    center_rmse = float(np.mean([v["center_control"]["mean_rmse"] for v in results.values()]))
+    copy_rmse = float(np.mean([v["copy_first_control"]["mean_rmse"] for v in results.values()]))
+    # Sobal et al.'s code and Table 1 average the dots as the root of the mean squared pooled RMSE.
+    pooled_rmse = float(np.sqrt(np.mean([v["pooled_rmse"] ** 2 for v in results.values()])))
+    center_pooled = float(
+        np.sqrt(np.mean([v["center_control"]["pooled_rmse"] ** 2 for v in results.values()]))
+    )
+    results["average"] = {
+        "mean_rmse": mean_rmse,
+        "pooled_rmse": pooled_rmse,
+        "center_control": {"mean_rmse": center_rmse, "pooled_rmse": center_pooled},
+        "copy_first_control": {"mean_rmse": copy_rmse},
+        "r": mean_rmse / center_rmse,
+        "r_pooled": pooled_rmse / center_pooled,
+    }
+    return results
 
 
 def frame_probe(lat, **params):

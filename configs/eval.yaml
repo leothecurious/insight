@@ -18,6 +18,10 @@ seed: 42
 env_device: cpu # simulator stepped by the Gym adapter
 render_device: cuda # state-to-pixel rendering for observations and goals
 
+# dataset: another file than the run's training set, e.g. a held-out split, read with the run's
+# columns; the action and pixel statistics stay the training run's. null: the training file.
+dataset: null
+
 # Start and goal pairs from the dataset: the goal is goal_offset_steps after the start.
 num_eval: 50
 goal_offset_steps: 25
