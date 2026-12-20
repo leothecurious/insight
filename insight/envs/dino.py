@@ -1,5 +1,9 @@
 """The Dino game of MotionJEPA (mkarmann/motion-jepa, commit 1ef29a7, ``src/data/dino.py``), as a stable-envs environment.
 
+The release is copyright 2026 the MotionJEPA authors under CC BY-NC 4.0 (licence added at commit 6ac707d).
+This port adapts its step and renderer, so it carries that attribution and the non-commercial
+restriction.
+
 A dino jumps over a cactus that scrolls towards it; clouds scroll behind in three parallax layers, a
 row of hearts counts the lives left, and the sky is tinted. One action jumps when it is at least 0.5
 and the dino is on the ground. The release's step and renderer are ported operation by operation, so
