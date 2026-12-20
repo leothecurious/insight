@@ -104,9 +104,9 @@ def measure_reversals(cfg, train, model, lat, ds, records_stem, weights_path):
         OmegaConf.to_container(train.data.ids),
         OmegaConf.to_container(train.data.frames, resolve=True),
         checkpoint=f"{cfg.run}/{cfg.weights}",
-        checkpoint_hash=hashlib.sha256(weights_path.read_bytes()).hexdigest()
-        if weights_path.is_file()
-        else None,
+        checkpoint_hash=None
+        if cfg.weights == "random"
+        else hashlib.sha256(weights_path.read_bytes()).hexdigest(),
         device=cfg.device,
         seed=cfg.seed,
         **params,
