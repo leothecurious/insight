@@ -25,6 +25,19 @@ def test_eps_spans_exact_to_chance():
         assert lo <= res["eps"] <= hi, res
 
 
+def test_residual_mlp_is_seeded_and_predicts_rows_independently(monkeypatch):
+    # Batch norm left in training mode would make a row's prediction depend on the others.
+    monkeypatch.setitem(probes.RESIDUAL_MLP, "steps", 30)
+    X = np.random.default_rng(0).normal(size=(300, 8))
+    y = np.stack([X[:, 0] * X[:, 1], X[:, 2]], 1)
+    state = torch.get_rng_state()
+    first = probes.fit_probe("residual_mlp", X, y, seed=1)
+    assert torch.equal(torch.get_rng_state(), state)
+    pred = first.predict(X)
+    np.testing.assert_array_equal(probes.fit_probe("residual_mlp", X, y, seed=1).predict(X), pred)
+    np.testing.assert_allclose(first.predict(X[:5]), pred[:5], rtol=1e-5, atol=1e-6)
+
+
 class PixelEncoder(torch.nn.Module):
     """Reads a position stored in a frame's channels."""
 
