@@ -389,7 +389,11 @@ class Dino(snv.Env):
                 )
         if ceiling_levels is not None:
             ceiling_levels = tuple(float(v) for v in ceiling_levels)
-            if ceiling is None or not all(ceiling[0] <= v <= ceiling[1] for v in ceiling_levels):
+            if (
+                ceiling is None
+                or not ceiling_levels
+                or not all(ceiling[0] <= v <= ceiling[1] for v in ceiling_levels)
+            ):
                 raise ValueError(
                     f"ceiling_levels {ceiling_levels} must lie within ceiling {ceiling}"
                 )
