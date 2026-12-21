@@ -1,5 +1,6 @@
 from pathlib import Path
 
+import numpy as np
 import pytest
 import stable_envs as snv
 import torch
@@ -10,7 +11,8 @@ import insight.envs  # noqa: F401
 from insight.data.build import build
 from insight.data.collect import collect
 from insight.data.frames import Frames
-from insight.envs.dino import FIELDS
+from insight.envs.dino import CEILING, DINO_Y, FIELDS
+from insight.metrics.data import side
 from insight.policies.bernoulli import Bernoulli
 
 CONFIGS = Path(__file__).resolve().parents[1] / "configs"
@@ -59,19 +61,34 @@ def test_the_knobs_leave_the_start_stream_of_the_other_fields_alone():
             assert (off[leaf] == on[leaf]).all(), leaf
 
 
-def test_a_dataset_is_not_drawn_with_other_knobs_than_it_was_collected_with(tmp_path, monkeypatch):
-    """A file collected with a ceiling and drawn without one keeps the capped physics but shows no bar,
-    and nothing downstream would say so."""
+def test_a_ceiling_dataset_is_drawn_with_its_knobs_and_leaves_out_starts_above_the_lowest_bar(
+    tmp_path, monkeypatch
+):
+    """A file collected with a ceiling and drawn without one keeps the capped physics but shows no bar, and
+    the first step clamps a runner that starts above the lowest bar, so those episodes must be absent from
+    every side that evaluation and scaler fits read; nothing downstream would say either."""
     monkeypatch.setenv("STABLEWM_HOME", str(tmp_path))
+    levels = [0.8, 0.86, 0.95, 0.995]
     with initialize_config_dir(str(CONFIGS), version_base=None):
         cfg = compose(
             "train",
-            overrides=["paths.data=null", "data=dino", "data.frames.kwargs.ceiling=[0.75,0.95]"],
+            overrides=[
+                "paths.data=null",
+                "data=dino",
+                "data.frames.kwargs.ceiling=[0.75,0.995]",
+                f"+data.frames.kwargs.ceiling_levels={levels}",
+            ],
         )
     frames = Frames(cfg.data.frames, cfg.data.ids)
     for name in (cfg.data.dataset.name, cfg.data.split.val.name):
-        collect(tmp_path / "datasets" / name, frames, Bernoulli(), 4, 6, 0, 0, 4)
-    build(cfg.data, seed=0)
+        collect(tmp_path / "datasets" / name, frames, Bernoulli(), 64, 6, 0, 0, 64)
+    for side_set in build(cfg.data, seed=0):
+        dataset, episodes = side(side_set)
+        state = dataset.get_col_data("state")
+        first = state[dataset.offsets, DINO_Y]
+        assert 0 < len(episodes) < 64
+        assert set(episodes) == set(np.flatnonzero(first <= np.float32(0.8)))
+        assert np.allclose(np.unique(state[:, CEILING]), levels)
     cfg.data.frames.kwargs.ceiling = None
     with pytest.raises(ValueError, match="collected with env kwargs"):
         build(cfg.data, seed=0)
