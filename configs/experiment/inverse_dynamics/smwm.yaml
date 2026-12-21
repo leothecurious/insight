@@ -1,0 +1,19 @@
+# @package _global_
+# SMWM as in the MotionJEPA release (src/models/smwm, configs/dino_smwm_default.yaml): the pair input, one
+# 256-wide ReLU hidden layer without a norm, the inverse term at weight 1 on the z-scored action and no SIGReg.
+# Data is chosen on the command line; smwm_dino sets Dino's data and the weight that matches the release's raw
+# actions.
+defaults:
+  - override /loss: inverse_dynamics
+loss:
+  forward:
+    sigreg_weight: 0.0
+    inverse_weight: 1.0
+  modules:
+    inverse_head:
+      hidden_dim: 256
+      depth: 1
+      norm_fn: null
+      act_fn:
+        _target_: torch.nn.ReLU
+        _partial_: true

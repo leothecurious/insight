@@ -428,11 +428,11 @@ def test_sobal_rssm_experiments_keep_the_settings_of_their_code(condition):
     assert cfg.model.zero_init_z is False
 
 
-def motionjepa_module():
-    """The model, loss modules and forward the motionjepa loss config wires, as scripts/train.py builds them."""
+def loss_module(*overrides):
+    """The model, loss modules and forward a loss config wires, as scripts/train.py builds them."""
     torch.manual_seed(0)
     with initialize_config_dir(str(CONFIGS), version_base=None):
-        cfg = compose("train", overrides=["loss=motionjepa", "model.action_encoder.input_dim=2"])
+        cfg = compose("train", overrides=["model.action_encoder.input_dim=2", *overrides])
     models = {"model": instantiate(cfg.model)}
     models |= {name: instantiate(c) for name, c in cfg.loss.modules.items()}
     models |= {name: instantiate(c) for name, c in cfg.loss.regularizers.items()}
@@ -446,7 +446,7 @@ def test_motionjepa_trains_both_branches_on_signed_differences_of_consecutive_fr
     prediction from that pair's two embeddings, with gradient on both sides of every pair. An auxiliary
     term left out of the loss, a detached target or source embedding, or a pairing off by one would train
     and log without error."""
-    module, batch, cfg, forward = motionjepa_module()
+    module, batch, cfg, forward = loss_module("loss=motionjepa")
     output = forward(module, batch, "fit")
 
     emb = output["emb"]
@@ -498,3 +498,23 @@ def test_motionjepa_trains_both_branches_on_signed_differences_of_consecutive_fr
     grad = torch.autograd.grad(output["pred_loss"], emb)[0]
     assert grad[:, 0].abs().sum() > 0  # the main prediction reads the first frame's embedding
     assert grad[:, -1].abs().sum() > 0  # and its target stays in the graph
+
+
+def test_inverse_dynamics_scores_action_t_on_the_pair_t_t_plus_one_and_trains_every_frame():
+    """The head must read frames t and t + 1 and be scored against action t, with the window's last action
+    unused, and the term must reach the embedding of every frame, both as the start and as the end of a
+    pair. A pairing off by one or a detached end would train and log without error."""
+    module, batch, _, forward = loss_module("+experiment=inverse_dynamics/lewm_idm")
+    action = batch["action"].clone()
+    output = forward(module, batch, "fit")
+
+    emb = output["emb"]
+    expected = torch.stack(
+        [
+            (module.inverse_head(emb[:, t], emb[:, t + 1]) - action[:, t]).pow(2).mean()
+            for t in range(emb.shape[1] - 1)
+        ]
+    ).mean()
+    torch.testing.assert_close(output["inverse_loss"], expected)
+    grad = torch.autograd.grad(output["inverse_loss"], emb)[0]
+    assert (grad.abs().sum((0, 2)) > 0).all()
