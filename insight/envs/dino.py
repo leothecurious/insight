@@ -295,14 +295,19 @@ def _blit(images, sprite, cx, feet_cy):
     _, sh, sw = sprite.shape
     px = (cx * w - sw * 0.5).round().long()
     py = (feet_cy * h - sh).round().long()
-    ys = torch.arange(h, device=images.device)
-    xs = torch.arange(w, device=images.device)
-    sy = ys.view(1, h, 1) - py.view(n, 1, 1)
-    sx = xs.view(1, 1, w) - px.view(n, 1, 1)
+    # Keep each sprite's window inside the image, masking the clipped sprite pixels.
+    wh, ww = min(sh, h), min(sw, w)
+    ys = torch.arange(wh, device=images.device)
+    xs = torch.arange(ww, device=images.device)
+    y = py.clamp(0, h - wh)[:, None, None] + ys[None, :, None]
+    x = px.clamp(0, w - ww)[:, None, None] + xs[None, None, :]
+    sy, sx = y - py[:, None, None], x - px[:, None, None]
     valid = (sy >= 0) & (sy < sh) & (sx >= 0) & (sx < sw)
-    patch = sprite[:, sy.clamp(0, sh - 1), sx.clamp(0, sw - 1)].permute(1, 0, 2, 3)
-    a = patch[:, 3:4] * valid.unsqueeze(1).to(dtype=patch.dtype)
-    return patch[:, :3] * a + images * (1.0 - a)
+    patch = sprite[:, sy.clamp(0, sh - 1), sx.clamp(0, sw - 1)].permute(1, 2, 3, 0)
+    a = patch[..., 3:4] * valid.unsqueeze(-1)
+    b = torch.arange(n, device=images.device)[:, None, None]
+    images[b, :, y, x] = patch[..., :3] * a + images[b, :, y, x] * (1.0 - a)
+    return images
 
 
 def _draw_hearts(images, strips, hearts):
@@ -311,10 +316,7 @@ def _draw_hearts(images, strips, hearts):
     _, _, sh, sw = hud.shape
     py, px = round(0.028 * h), w - round(0.03 * w) - sw
     patch = images[:, :, py : py + sh, px : px + sw]
-    images = images.clone()
-    images[:, :, py : py + sh, px : px + sw] = hud[:, :3] * hud[:, 3:4] + patch * (
-        1.0 - hud[:, 3:4]
-    )
+    patch.copy_(hud[:, :3] * hud[:, 3:4] + patch * (1.0 - hud[:, 3:4]))
     return images
 
 
@@ -337,21 +339,21 @@ def _cloud_layers(layers, scrolls, h, w, y_shift):
     xs = torch.linspace(-1.0 + 1.0 / w, 1.0 - 1.0 / w, w, device=device, dtype=dtype)
     grid_y, grid_x = torch.meshgrid(ys, xs, indexing="ij")
     nk = n * k
-    scroll = scrolls.reshape(nk, 1, 1)
-    dy = (y_shift.unsqueeze(1).expand(n, k).reshape(nk, 1, 1) - 0.5) * 4.0 * CLOUD_Y_SHIFT
+    scroll = scrolls.T.reshape(nk, 1, 1)
+    dy = (y_shift.repeat(k).reshape(nk, 1, 1) - 0.5) * 4.0 * CLOUD_Y_SHIFT
     sample_x = ((grid_x + 1.0) * 0.5 * w + scroll * tile_w + 0.5) / tile_w * 2.0 - 1.0
     sample_x = torch.remainder(sample_x + 1.0, 2.0) - 1.0
     sample_y = grid_y.expand(nk, -1, -1) - dy
-    grid = torch.stack([sample_x, sample_y], dim=-1)
+    # Stack each texture's frame grids along height to share the texture across the whole batch.
+    grid = torch.stack([sample_x, sample_y], dim=-1).reshape(k, n * h, w, 2)
     premult = torch.cat([layers[:, :3] * layers[:, 3:4], layers[:, 3:4]], dim=1)
-    premult = premult.unsqueeze(0).expand(n, -1, -1, -1, -1)
-    premult = premult.reshape(nk, 4, layers.shape[2], layers.shape[3])
     sampled = F.grid_sample(
         premult, grid, mode="bilinear", padding_mode="border", align_corners=False
     )
-    a = sampled[:, 3:4].clamp(0.0, 1.0)
-    rgb = sampled[:, :3] / a.clamp(min=1e-6)
-    return rgb.view(n, k, 3, h, w), a.view(n, k, 1, h, w)
+    sampled = sampled.reshape(k, 4, n, h, w).permute(2, 0, 1, 3, 4)
+    a = sampled[:, :, 3:4].clamp(0.0, 1.0)
+    rgb = sampled[:, :, :3] / a.clamp(min=1e-6)
+    return rgb, a
 
 
 @register
