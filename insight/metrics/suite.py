@@ -8,7 +8,7 @@ Sources:
   rollout_probe Sobal et al., arXiv 2211.10831: each dot's position read from open-loop predictions
   frame_probe, shuffled_rollout_probe, action_probe
                 rollout_probe's readout on other inputs: what one frame shows, what its score owes to the
-                right first frame, and what the actions alone give
+                right context, and what the actions alone give
   rank_spectrum EpiWM worldmodel/analysis/probes.py (the-puzzler/epijepa@0d43616)
   latent_spread the observed and the predicted embeddings' spread and norm, on test frames
 """
@@ -30,6 +30,15 @@ def _frames(lat, min_t=0):
     valid[:, :min_t] = False
     n, t = np.nonzero(valid)
     return n, t, lat.train.numpy()[n]
+
+
+def _from_context(lat):
+    """``lat`` from its last context frame on, so step k is k steps after that frame."""
+    start = lat.history - 1
+    if not start:
+        return lat
+    cut = {name: getattr(lat, name)[:, start:] for name in ("z", "action", "valid", "target")}
+    return replace(lat, **cut, predicted_z=lat.predicted_z[:, start:], shuffled_z=None, history=1)
 
 
 def _split(train, max_train, max_test, seed):
@@ -118,6 +127,7 @@ def rollout_probe(lat, max_train=None, max_test=None, seed=0, targets=None, fits
 
     The linear readout is fit in float64, since a float32 fit inflates r.
 
+    Step k is k steps after the last context frame, which is step 0 for a one-frame context.
     Dot coordinates are fractions of the image side length. The paper-style
     summary averages timestep Euclidean RMSEs, rather than pooling frames.
     ``r`` is the mean RMSE over that of a predictor that always says the centre.
@@ -141,6 +151,7 @@ def rollout_probe(lat, max_train=None, max_test=None, seed=0, targets=None, fits
         return {**rollout_probe(*args), "fits": extra}
     if lat.predicted_z is None:
         raise ValueError("rollout_probe requires predicted_z from rollout extraction")
+    lat = _from_context(lat)
     dots = {"dot": ("dot_x", "dot_y")} if targets is None else dict(targets)
     names = [name for pair in dots.values() for name in pair]
     if any(lat.target_names.count(name) != 1 for name in names):
@@ -169,7 +180,7 @@ def rollout_probe(lat, max_train=None, max_test=None, seed=0, targets=None, fits
         probe = probes.fit_probe("linear", x[rows], y_train[rows])
         prediction[rows_test] = probe.predict(x_test[rows_test])
     centre = np.full_like(y, 0.5)
-    # The first frame's true position at every step: what a rollout that never moves the dot scores.
+    # The last context frame's true position at every step: what a rollout that never moves the dot scores.
     copy_first = target[n[te], 0]
     results = {}
     for i, name in enumerate(dots):
@@ -220,7 +231,7 @@ def frame_probe(lat, **params):
 
 
 def shuffled_rollout_probe(lat, **params):
-    """``rollout_probe``'s readout, fitted as there, scored on rollouts from another window's first frame."""
+    """``rollout_probe``'s readout, fitted as there, scored on rollouts from another window's context."""
     test_shuffled = torch.where(lat.train[:, None, None], lat.predicted_z, lat.shuffled_z)
     return rollout_probe(replace(lat, predicted_z=test_shuffled), **params)
 
@@ -300,7 +311,7 @@ def latent_spread(lat, max_test=None, seed=0):
     of the observed and the predicted embeddings on the test frames."""
     if lat.predicted_z is None:
         raise ValueError("latent_spread requires predicted_z from rollout extraction")
-    n, t, side = _frames(lat)
+    n, t, side = _frames(lat, lat.history - 1)
     _, te = _split(side, None, max_test, seed)
     out = {"n_test": len(te)}
     for name, embeddings in (("observed", lat.z), ("predicted", lat.predicted_z)):
