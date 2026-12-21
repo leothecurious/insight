@@ -76,7 +76,7 @@ def test_a_ceiling_dataset_is_drawn_with_its_knobs_and_leaves_out_starts_above_t
                 "paths.data=null",
                 "data=dino",
                 "data.frames.kwargs.ceiling=[0.75,0.995]",
-                f"data.frames.kwargs.ceiling_levels={levels}",
+                f"+data.frames.kwargs.ceiling_levels={levels}",
             ],
         )
     frames = Frames(cfg.data.frames, cfg.data.ids)
