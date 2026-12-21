@@ -180,6 +180,14 @@ def test_discrete_rollout_head_uses_training_support(bank, monkeypatch):
     assert np.isclose(observed[:, None], levels, rtol=0, atol=1e-6).any(1).all()
     assert all(np.isclose(observed, level).any() for level in levels)
 
+    continuous = Recorder()
+    x, y = scoring.rollout_head(continuous, [0.8, 0.995], 8, 256, 0, "off")
+    assert len(x) == len(y) == 256
+    assert (continuous.starts[:, d.DINO_Y] <= 0.8).all()
+    bars = continuous.starts[:, d.CEILING].numpy()
+    assert ((bars >= 0.8) & (bars <= 0.995)).all()
+    assert (~np.isclose(bars[:, None], levels, rtol=0, atol=1e-6).any(1)).any()
+
     frames = {"size": reversals.SIZE, "kwargs": {"ceiling": [0.8, 0.995], "ceiling_levels": levels}}
     assert scoring.check_frames(frames, ["off"], bank) == "capped"
     unsupported = dict(bank)

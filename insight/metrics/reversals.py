@@ -334,18 +334,15 @@ def rollout_head(roller, ceiling, horizon, n, seed, condition, ceiling_levels=No
     with the runner below its bar, shown under ``condition``. Starts are drawn until ``n`` of them are valid."""
     env = (
         snv.make("Dino", num_envs=1, device="cpu", ceiling=ceiling, ceiling_levels=ceiling_levels)
-        if ceiling_levels
-        else bank_lib.environment(bool(ceiling))
+        if ceiling
+        else bank_lib.environment(False)
     )
     rng = np.random.default_rng([seed, 2**30])
     rows = []
     while sum(map(len, rows)) < n:
         start = env._start(n, rng)
-        if ceiling_levels:
-            start = start[start[:, d.DINO_Y] <= min(ceiling_levels)]
-        elif ceiling:
-            start[:, d.CEILING] = torch.from_numpy(rng.uniform(*ceiling, size=n)).float()
-            start = start[start[:, d.DINO_Y] < start[:, d.CEILING]]
+        if ceiling:
+            start = start[start[:, d.DINO_Y] <= min(ceiling_levels or ceiling)]
         rows.append(start)
     rows = torch.cat(rows)[:n]
     commands = (rng.random((n, 2 + horizon)) < 0.5).astype(np.uint8)
