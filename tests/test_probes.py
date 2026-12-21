@@ -146,6 +146,34 @@ def test_action_probe_reads_only_the_actions_already_taken(lag, readable):
     assert r < 1e-3 if readable else r > 0.9
 
 
+def test_rollout_probe_per_step_and_observed_fits():
+    """A per-step readout scored on another step's frames reads exact steps as wrong, and an
+    ``observed`` fit that reads the rollout embeddings repeats the shared fit.
+
+    Step s predicts the position shifted by 0.25 s in y and the observed embeddings hold it unshifted,
+    so each step's own readout is exact and the observed one errs by the shift.
+    """
+    grid = torch.tensor([0.125, 0.375, 0.625, 0.875])
+    target = torch.cartesian_prod(grid, grid)[:, None].repeat(1, 2, 1)
+    n = len(target)
+    lat = Latents(
+        z=target,
+        action=torch.zeros(n, 2, 2),
+        valid=torch.ones(n, 2, dtype=torch.bool),
+        target=target,
+        episode=torch.arange(n),
+        train=torch.arange(n) < 12,
+        target_names=["dot_x", "dot_y"],
+        target_angle=[False, False],
+        target_group=["state", "state"],
+        predicted_z=target + torch.tensor([[0.0, 0.0], [0.0, 0.25]]),
+    )
+    metric = {"name": "rollout_probe", "fits": ["per_step", "observed"]}
+    fits = suite.run(lat, [metric])["rollout_probe"]["fits"]
+    np.testing.assert_allclose(fits["per_step"]["rmse_per_step"], [0.0, 0.0], atol=1e-6)
+    np.testing.assert_allclose(fits["observed"]["rmse_per_step"], [0.0, 0.25], atol=1e-6)
+
+
 def test_rollout_probe_reads_each_dot_from_its_own_targets():
     """A dot read through another dot's target columns, or averaged over the wrong dots, scores the
     readable dot as unreadable. The predictions hold the action dot's position and nothing of the fixed

@@ -10,6 +10,7 @@ Sources:
                 rollout_probe's readout on other inputs: what one frame shows, what its score owes to the
                 right first frame, and what the actions alone give
   rank_spectrum EpiWM worldmodel/analysis/probes.py (the-puzzler/epijepa@0d43616)
+  latent_spread the observed and the predicted embeddings' spread and norm, on test frames
 """
 
 from dataclasses import replace
@@ -112,7 +113,7 @@ def _rollout_scores(prediction, y, test_t, steps):
     }
 
 
-def rollout_probe(lat, max_train=None, max_test=None, seed=0, targets=None):
+def rollout_probe(lat, max_train=None, max_test=None, seed=0, targets=None, fits=(), fit="shared"):
     """Joint linear position readout shared across all open-loop timesteps.
 
     The linear readout is fit in float64, since a float32 fit inflates r.
@@ -128,7 +129,16 @@ def rollout_probe(lat, max_train=None, max_test=None, seed=0, targets=None):
     Sobal et al.'s code does. Without ``targets`` the one dot is ``dot_x``, ``dot_y`` and the result
     is its entry. Each dot's entry also holds, under ``coordinates``, the two coordinates' errors on
     their own, keyed by target name.
+
+    ``fits`` adds the same result for other ways to fit the readout, under a ``fits`` key. They tell a
+    lost position from one the steps encode differently: ``per_step`` fits one readout per step,
+    ``shared_matched`` the shared one on as many frames as each of those, and ``observed`` one on
+    the observed embeddings of the train frames.
     """
+    if fits:
+        args = (lat, max_train, max_test, seed, targets)
+        extra = {name: rollout_probe(*args, fit=name) for name in fits}
+        return {**rollout_probe(*args), "fits": extra}
     if lat.predicted_z is None:
         raise ValueError("rollout_probe requires predicted_z from rollout extraction")
     dots = {"dot": ("dot_x", "dot_y")} if targets is None else dict(targets)
@@ -141,18 +151,26 @@ def rollout_probe(lat, max_train=None, max_test=None, seed=0, targets=None):
     if not len(tr) or not len(te):
         raise ValueError("rollout_probe requires valid train and test frames")
     predicted_z, target = lat.predicted_z.numpy(), lat.target.numpy()[:, :, columns]
-
-    probe = probes.fit_probe(
-        "linear",
-        predicted_z[n[tr], t[tr]].astype(np.float64),
-        target[n[tr], t[tr]],
-    )
-    y = target[n[te], t[te]]
-    prediction = probe.predict(predicted_z[n[te], t[te]].astype(np.float64))
+    steps = lat.valid.shape[1]
+    everything = slice(None)
+    if fit == "per_step":
+        groups = [(t[tr] == step, t[te] == step) for step in range(steps)]
+    elif fit == "shared_matched":
+        rows = np.random.default_rng(seed).choice(len(tr), len(tr) // steps, replace=False)
+        groups = [(rows, everything)]
+    elif fit in ("shared", "observed"):
+        groups = [(everything, everything)]
+    else:
+        raise ValueError(f"unknown rollout_probe fit: {fit}")
+    x = (lat.z.numpy() if fit == "observed" else predicted_z)[n[tr], t[tr]]
+    x_test, y_train, y = predicted_z[n[te], t[te]], target[n[tr], t[tr]], target[n[te], t[te]]
+    prediction = np.empty(y.shape)
+    for rows, rows_test in groups:
+        probe = probes.fit_probe("linear", x[rows], y_train[rows])
+        prediction[rows_test] = probe.predict(x_test[rows_test])
     centre = np.full_like(y, 0.5)
     # The first frame's true position at every step: what a rollout that never moves the dot scores.
     copy_first = target[n[te], 0]
-    steps = lat.valid.shape[1]
     results = {}
     for i, name in enumerate(dots):
         pair = slice(2 * i, 2 * i + 2)
@@ -165,7 +183,7 @@ def rollout_probe(lat, max_train=None, max_test=None, seed=0, targets=None):
         }
         results[name] = {
             "units": "coordinate side length",
-            "n_train": len(tr),
+            "n_train": sum(len(x[rows]) for rows, _ in groups),
             "n_test": len(te),
             "n_test_per_step": [int((t[te] == step).sum()) for step in range(steps)],
             **model,
@@ -277,6 +295,23 @@ def rank_spectrum(lat, frame=None, top=32, max_frames=None, seed=0, validation_o
     }
 
 
+def latent_spread(lat, max_test=None, seed=0):
+    """Mean over dimensions of the per-dimension standard deviation, and the mean embedding L2 norm,
+    of the observed and the predicted embeddings on the test frames."""
+    if lat.predicted_z is None:
+        raise ValueError("latent_spread requires predicted_z from rollout extraction")
+    n, t, side = _frames(lat)
+    _, te = _split(side, None, max_test, seed)
+    out = {"n_test": len(te)}
+    for name, embeddings in (("observed", lat.z), ("predicted", lat.predicted_z)):
+        z = embeddings.numpy()[n[te], t[te]].astype(np.float64)
+        out[name] = {
+            "per_dim_std_mean": float(z.std(axis=0).mean()),
+            "l2_norm_mean": float(np.linalg.norm(z, axis=1).mean()),
+        }
+    return out
+
+
 METRICS = {
     f.__name__: f
     for f in (
@@ -287,6 +322,7 @@ METRICS = {
         action_probe,
         reverse_probe,
         rank_spectrum,
+        latent_spread,
     )
 }
 
