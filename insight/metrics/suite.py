@@ -9,6 +9,9 @@ Sources:
   frame_probe, shuffled_rollout_probe, action_probe
                 rollout_probe's readout on other inputs: what one frame shows, what its score owes to the
                 right context, and what the actions alone give
+  rollout_state_probe
+                the rollout probes of mkarmann/motion-jepa@1ef29a7 (train_probes.py): state_probe on the
+                predicted embeddings of the open-loop steps
   rank_spectrum EpiWM worldmodel/analysis/probes.py (the-puzzler/epijepa@0d43616)
   latent_spread the observed and the predicted embeddings' spread and norm, on test frames
 """
@@ -72,11 +75,13 @@ def state_probe(
     max_train=20000,
     max_test=5000,
     seed=0,
+    by_step=False,
 ):
     """Decode each target from the latent with each probe kind and window.
 
     Window w reads [z_{t-w+1}; ...; z_t]. All windows use the same frames
-    (t >= max(windows) - 1), so they differ only in the input.
+    (t >= max(windows) - 1), so they differ only in the input. ``by_step`` also scores each fit
+    on the test frames of each position t, as a ``per_step`` list.
     """
     z = lat.z.numpy()
     n, t, side = _frames(lat, max(windows) - 1)
@@ -94,7 +99,16 @@ def state_probe(
     fits = [(i, w, kind) for i in range(len(targets)) for w in windows for kind in kinds]
     scores = Parallel()(
         delayed(probes.probe_errors)(
-            kind, inputs[w][0], ys[i][tr], inputs[w][1], ys[i][te], angles[i], controls[i], seed
+            kind,
+            inputs[w][0],
+            ys[i][tr],
+            inputs[w][1],
+            ys[i][te],
+            angles[i],
+            controls[i],
+            seed,
+            t[te] if by_step else None,
+            lat.valid.shape[1],
         )
         for i, w, kind in fits
     )
@@ -105,6 +119,24 @@ def state_probe(
     for (i, w, kind), score in zip(fits, scores, strict=True):
         out[lat.target_names[targets[i]]][f"{kind}_w{w}"] = score
     return out
+
+
+def rollout_state_probe(
+    lat, groups=None, kinds=("linear", "mlp"), max_train=20000, max_test=5000, seed=0
+):
+    """``state_probe`` on the predicted embeddings of the open-loop steps, fit on the steps pooled.
+
+    As in the MotionJEPA release (mkarmann/motion-jepa@1ef29a7), the probe reads the predictions
+    after the context and is scored against the true state at the same frames. ``per_step`` lists
+    the scores of step k, k steps after the last context frame, which is left out (None).
+    """
+    if lat.predicted_z is None:
+        raise ValueError("rollout_state_probe requires predicted_z from rollout extraction")
+    lat = _from_context(lat)
+    valid = lat.valid.clone()
+    valid[:, 0] = False
+    lat = replace(lat, z=lat.predicted_z, valid=valid)
+    return state_probe(lat, groups, kinds, (1,), max_train, max_test, seed, by_step=True)
 
 
 def _rollout_scores(prediction, y, test_t, steps):
@@ -328,6 +360,7 @@ METRICS = {
     for f in (
         state_probe,
         rollout_probe,
+        rollout_state_probe,
         frame_probe,
         shuffled_rollout_probe,
         action_probe,

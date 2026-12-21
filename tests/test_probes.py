@@ -123,15 +123,16 @@ def test_first_frame_rollout_joint_position_rmse():
     np.testing.assert_allclose(result["r"], 0.05 / center_steps.mean(), atol=1e-6)
 
 
-def test_two_frame_rollout_continues_from_the_last_context_frame_with_the_action_leaving_it():
-    """Pairing the context's last frame with the previous action, or scoring from the first context
-    frame, would still give plausible rollouts and readouts."""
+@pytest.mark.parametrize("history", [1, 3])
+def test_rollout_readouts_score_each_step_against_the_state_after_the_last_context_frame(history):
+    """Pairing the context's last frame with the previous action, or cutting the predictions and the
+    targets at different frames, would still give plausible rollouts and readouts."""
 
-    class TranslateTwo(Translate):
-        num_frames = 2
+    class TranslateHistory(Translate):
+        num_frames = history
 
     gen = torch.Generator().manual_seed(0)
-    n, steps = 40, 4
+    n, steps = 40, history + 2
     positions = torch.rand(n, steps, 2, generator=gen)
     action = 0.1 * torch.rand(n, steps, 2, generator=gen)
     batch = {
@@ -139,10 +140,11 @@ def test_two_frame_rollout_continues_from_the_last_context_frame_with_the_action
         "action": action,
         "valid": torch.ones(n, steps, dtype=torch.bool),
     }
-    model = LeWM(PixelEncoder(), TranslateTwo(), torch.nn.Identity())
+    model = LeWM(PixelEncoder(), TranslateHistory(), torch.nn.Identity())
     extracted = extract(model, [batch], Passthrough(), rollout=True)
-    third = positions[:, 1] + action[:, 1]
-    expected = torch.stack([positions[:, 0], positions[:, 1], third, third + action[:, 2]], dim=1)
+    expected = positions.clone()
+    for t in range(history, steps):
+        expected[:, t] = expected[:, t - 1] + action[:, t - 1]
     torch.testing.assert_close(extracted["predicted_z"], expected)
 
     lat = Latents(
@@ -154,10 +156,19 @@ def test_two_frame_rollout_continues_from_the_last_context_frame_with_the_action
         target_angle=[False, False],
         target_group=["state", "state"],
     )
-    result = suite.run(lat, [{"name": "rollout_probe"}])["rollout_probe"]
-    assert result["n_test_per_step"] == [10, 10, 10]
+    result = suite.run(
+        lat, [{"name": "rollout_probe"}, {"name": "rollout_state_probe", "kinds": ["linear"]}]
+    )
+    assert result["rollout_probe"]["n_test_per_step"] == [10, 10, 10]
     # The predictions equal the true positions, so a readout aligned with the targets is exact.
-    assert result["mean_rmse"] < 1e-6
+    assert result["rollout_probe"]["mean_rmse"] < 1e-6
+    for name in ("dot_x", "dot_y"):
+        scores = result["rollout_state_probe"][name]["linear_w1"]
+        assert scores["mae"] < 1e-5
+        # One entry per step from the last context frame on; context frames are not rollout steps.
+        assert len(scores["per_step"]) == 3
+        assert scores["per_step"][0] is None
+        assert all(step["mae"] < 1e-5 for step in scores["per_step"][1:])
 
 
 @pytest.mark.parametrize(("lag", "readable"), [(1, True), (0, False)])
