@@ -28,10 +28,8 @@ class MovingDot(snv.Env):
     state_names = ("dot_x", "dot_y")
     state_layout = ((("dot", "position"), 2, 0),)
     action_dim = 2
-    action_leaf = "dot.position"  # the State field the action moves
     action_low, action_high = -MAX_STEP, MAX_STEP
     default_size = 32
-    MARGIN = MARGIN
 
     def make_variation_space(self):
         return spaces.Dict(
@@ -55,7 +53,7 @@ class MovingDot(snv.Env):
         if active is not None:
             move = move * active[:, None]
         rows.copy_((rows + move).clamp(MARGIN, 1 - MARGIN))
-        return snv.StepResult({"state": self.get_state()}, batch_size=[self.num_envs])
+        return self._step_result(self.get_state())
 
     def render_float(self, state, size=None):
         """``render`` of a full State before the rounding to uint8: float frames in [0, 255]."""

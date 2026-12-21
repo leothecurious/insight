@@ -4,13 +4,19 @@ Datasets hold state rows. The model's frames are drawn on the training device by
 ``gpu_transform``, which stable-pretraining finds through ``Subset`` and applies to every batch.
 """
 
+import inspect
+import json
+
+import h5py
 import numpy as np
 import stable_pretraining as spt
 import stable_worldmodel as swm
 import torch
 from omegaconf import OmegaConf
+from stable_envs.registry import REGISTRY
 from stable_pretraining.data import dataset_stats, gpu_transforms, transforms
 
+from insight.data.collect import KWARGS_ATTR
 from insight.data.frames import Frames
 
 
@@ -56,12 +62,40 @@ def fit_pixel_stats(cfg, dataset, mask):
     return {"mean": [mean.item()] * 3, "std": [std.item()] * 3}
 
 
+def _non_default(env, kwargs):
+    """``kwargs`` without the entries at the env constructor's default, which a file collected before
+    kwargs were recorded (none stored) was drawn with. Both sides are compared in their JSON form, where
+    a tuple is a list; a default JSON cannot hold matches nothing."""
+    kwargs = json.loads(json.dumps(kwargs or {}))
+    if not kwargs:
+        return kwargs
+    params = inspect.signature(REGISTRY[env].__init__).parameters
+    defaults = {k: p.default for k, p in params.items() if p.default is not p.empty}
+    defaults = json.loads(json.dumps(defaults, default=repr))
+    return {k: v for k, v in kwargs.items() if k not in defaults or defaults[k] != v}
+
+
+def _load(cfg, **overrides):
+    """Load a dataset of ``cfg`` and check that its frame spec sets the env kwargs the file was collected with."""
+    dataset = swm.data.load_dataset(**{**cfg["dataset"], **overrides})
+    with h5py.File(dataset.h5_path) as f:
+        recorded = json.loads(f.attrs.get(KWARGS_ATTR, "{}"))
+    env = cfg["frames"]["env"]
+    given = cfg["frames"].get("kwargs")
+    if _non_default(env, recorded) != _non_default(env, given):
+        raise ValueError(
+            f"{dataset.h5_path} was collected with env kwargs {recorded}, "
+            f"but the frame spec has {given or {}}"
+        )
+    return dataset
+
+
 def _split(cfg, seed):
     """Return ``(dataset, train, val, mask)``: the loaded dataset, the two sides and the mask of
     training episodes."""
-    dataset = swm.data.load_dataset(**cfg["dataset"])
+    dataset = _load(cfg)
     if "val" in cfg["split"]:
-        val = swm.data.load_dataset(**{**cfg["dataset"], **cfg["split"]["val"]})
+        val = _load(cfg, **cfg["split"]["val"])
         return dataset, dataset, val, np.ones(len(dataset.lengths), dtype=bool)
     split = cfg["split"]
     return dataset, *split_episodes(dataset, split["val_fraction"], split.get("seed", seed))
@@ -84,7 +118,7 @@ def build(cfg, seed, files=None):
     cfg = OmegaConf.to_container(cfg, resolve=True)
     dataset, train, val, mask = _split(cfg, seed)
     if files:
-        train, val = (swm.data.load_dataset(**{**cfg["dataset"], "name": name}) for name in files)
+        train, val = (_load(cfg, name=name) for name in files)
         datasets = [train, val]
     else:
         datasets = [dataset] if isinstance(val, spt.data.Subset) else [dataset, val]

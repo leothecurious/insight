@@ -775,6 +775,7 @@ source = { editable = "." }
 dependencies = [
     { name = "einops" },
     { name = "joblib" },
+    { name = "pillow" },
     { name = "scikit-learn" },
     { name = "stable-envs", extra = ["navigation", "pusht"] },
     { name = "stable-pretraining" },
@@ -794,6 +795,7 @@ dev = [
 requires-dist = [
     { name = "einops", specifier = ">=0.8.2" },
     { name = "joblib", specifier = ">=1.6.0" },
+    { name = "pillow", specifier = ">=12.3.0" },
     { name = "scikit-learn", specifier = ">=1.7" },
     { name = "stable-envs", extras = ["pusht", "navigation"], git = "https://github.com/galilai-group/stable-envs?rev=e2715139fd5e581f57f20cd0d2393b539351d37d" },
     { name = "stable-pretraining", specifier = "==0.1.8" },

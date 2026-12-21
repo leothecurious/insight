@@ -48,8 +48,6 @@ class ThreeDots(snv.Env):
     action_dim = 2  # the action dot's move; the random dot's moves are drawn inside the environment
     action_low, action_high = -MAX_STEP, MAX_STEP
     default_size = 32
-    MARGIN = MARGIN
-    action_leaf = "action_dot.position"
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -94,7 +92,7 @@ class ThreeDots(snv.Env):
             move, random_move = move * active[:, None], random_move * active[:, None]
         rows[:, :2] = (rows[:, :2] + move).clamp(MARGIN, 1 - MARGIN)
         rows[:, 2:4] = (rows[:, 2:4] + random_move).clamp(MARGIN, 1 - MARGIN)
-        return snv.StepResult({"state": self.get_state()}, batch_size=[self.num_envs])
+        return self._step_result(self.get_state())
 
     @torch.no_grad()
     def _render(
