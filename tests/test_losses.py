@@ -368,6 +368,7 @@ def test_future_pixels_scores_each_prediction_against_the_frame_num_preds_later(
         num_preds=num_preds,
         sigreg_weight=0.0,
         beta=1.0,
+        latent_weight=0.0,
     )
     emb = torch.cat([first, rest], 1)
     pred = module.model.predict(emb[:, :history], batch["action"][:, :history])
@@ -378,8 +379,9 @@ def test_future_pixels_scores_each_prediction_against_the_frame_num_preds_later(
         ]
     ).mean()
     torch.testing.assert_close(output["pixel_loss"], expected, rtol=1e-5, atol=1e-7)
+    torch.testing.assert_close(output["loss"], expected, rtol=1e-5, atol=1e-7)
 
-    grad_first, grad_rest = torch.autograd.grad(output["pixel_loss"], [first, rest])
+    grad_first, grad_rest = torch.autograd.grad(output["loss"], [first, rest])
     assert grad_first.abs().sum() > 0
     assert (grad_rest[:, : history - 1].flatten(2).abs().sum(-1) > 0).all()
     assert grad_rest[:, history - 1 :].abs().sum() == 0
