@@ -475,7 +475,7 @@ class Dino(snv.Env):
             )
         jump = torch.as_tensor(actions, dtype=torch.float32, device=self.device)[:, 0]
         self._scatter(self._advance(self._gather(), jump))
-        return snv.StepResult({"state": self.get_state()}, batch_size=[self.num_envs])
+        return self._step_result(self.get_state())
 
     def _advance(self, prev, jump):
         """One step of ``(n, 14)`` rows; the release's ``simulate`` loop body, knobs added.

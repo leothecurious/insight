@@ -53,7 +53,7 @@ class MovingDot(snv.Env):
         if active is not None:
             move = move * active[:, None]
         rows.copy_((rows + move).clamp(MARGIN, 1 - MARGIN))
-        return snv.StepResult({"state": self.get_state()}, batch_size=[self.num_envs])
+        return self._step_result(self.get_state())
 
     def render_float(self, state, size=None):
         """``render`` of a full State before the rounding to uint8: float frames in [0, 255]."""
