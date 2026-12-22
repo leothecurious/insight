@@ -25,19 +25,6 @@ def test_eps_spans_exact_to_chance():
         assert lo <= res["eps"] <= hi, res
 
 
-def test_residual_mlp_is_seeded_and_predicts_rows_independently(monkeypatch):
-    # Batch norm left in training mode would make a row's prediction depend on the others.
-    monkeypatch.setitem(probes.RESIDUAL_MLP, "steps", 30)
-    X = np.random.default_rng(0).normal(size=(300, 8))
-    y = np.stack([X[:, 0] * X[:, 1], X[:, 2]], 1)
-    state = torch.get_rng_state()
-    first = probes.fit_probe("residual_mlp", X, y, seed=1)
-    assert torch.equal(torch.get_rng_state(), state)
-    pred = first.predict(X)
-    np.testing.assert_array_equal(probes.fit_probe("residual_mlp", X, y, seed=1).predict(X), pred)
-    np.testing.assert_allclose(first.predict(X[:5]), pred[:5], rtol=1e-5, atol=1e-6)
-
-
 def test_linear_probe_reads_weak_directions_of_float32_embeddings():
     """A float32 least squares drops this direction, which scores a readable target as lost."""
     strong, weak = np.random.default_rng(0).normal(size=(2, 4000))
@@ -88,6 +75,11 @@ def test_first_frame_rollout_joint_position_rmse():
     valid[4, 2] = False
     batch = {"pixels": pixels, "action": action, "valid": valid}
     extracted = extract(translation_model(), [batch], Passthrough(), rollout=True)
+    without_shuffle = extract(
+        translation_model(), [batch], Passthrough(), rollout=True, shuffled=False
+    )
+    assert "shuffled_z" not in without_shuffle
+    torch.testing.assert_close(without_shuffle["predicted_z"], extracted["predicted_z"])
     future_changed = {**batch, "pixels": batch["pixels"].clone()}
     future_changed["pixels"][:, 1:] = -7.0
     torch.testing.assert_close(
@@ -277,3 +269,49 @@ def test_rollout_probe_reads_each_dot_from_its_own_targets():
     np.testing.assert_allclose(
         result["average"]["r"], centre_fixed / (centre_action + centre_fixed), rtol=1e-4
     )
+
+
+def test_reference_probe_uses_full_windows_and_pooled_groups(monkeypatch):
+    # One incomplete train window must be dropped; a constant group has undefined NMSE.
+    from insight.metrics import reference_probe as reference
+
+    def zero_head(kind, dim, outputs):
+        head = torch.nn.Linear(dim, outputs)
+        torch.nn.init.zeros_(head.weight)
+        torch.nn.init.zeros_(head.bias)
+        return head
+
+    monkeypatch.setattr(reference, "_head", zero_head)
+    monkeypatch.setattr(torch.optim.AdamW, "step", lambda self: None)
+
+    z = torch.arange(6 * 3, dtype=torch.float32).reshape(6, 3, 1)
+    target = torch.cat((z, torch.ones_like(z)), dim=2)
+    valid = torch.ones(6, 3, dtype=torch.bool)
+    valid[2, -1] = False
+    lat = Latents(
+        z=z,
+        action=z,
+        valid=valid,
+        target=target,
+        episode=torch.arange(6),
+        train=torch.tensor([True, True, True, True, False, False]),
+        target_names=["varying", "constant"],
+        target_angle=[False, False],
+        target_group=["state", "state"],
+        predicted_z=z,
+        history=1,
+    )
+    result = reference.reference_probe(
+        lat,
+        {"varying": ["varying"], "constant": ["constant"]},
+        2,
+        kinds=["linear"],
+        batch_size=2,
+        device="cpu",
+        precision="fp32",
+    )
+    assert result["counts"]["train"] == {"usable": 3, "selected": 3, "used": 2, "dropped": 1}
+    assert np.isnan(result["scores"]["rollout"]["linear"]["constant"])
+    scores = result["scores"]["rollout"]["linear"]
+    assert scores["varying"] == pytest.approx(91.0)
+    assert scores["avg"] == pytest.approx(91.4)

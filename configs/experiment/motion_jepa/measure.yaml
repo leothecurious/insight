@@ -1,0 +1,38 @@
+# @package _global_
+windows:
+  frames: 8
+  min_frames: 8
+  n_train: 1000000
+  n_val: 10000
+  start: any_start
+  precision: bf16
+  rollout: true
+  shuffled: false
+metrics:
+  - name: reference_probe
+    horizon: 5
+    device: ${device}
+    groups:
+      Cactus: [cactus_x]
+      Clouds: [cloud0_scroll, cloud_height, cloud1_scroll, cloud2_scroll]
+      Dino: [dino_y]
+      Hearts: [hearts]
+      Sky: [sky_tint]
+data:
+  measure:
+    files: [dino_probe.h5, dino_test.h5]
+    columns: [{column: state, dim: 14}]
+    targets:
+      - {name: cloud0_scroll, column: state, index: 0}
+      - {name: dino_y, column: state, index: 1}
+      - {name: dino_vy, column: state, index: 2}
+      - {name: cactus_x, column: state, index: 3}
+      - {name: cactus_speed, column: state, index: 4}
+      - {name: hearts, column: state, index: 5}
+      - {name: cloud_height, column: state, index: 6}
+      - {name: sky_tint, column: state, index: 7}
+      - {name: cloud1_scroll, column: state, index: 8}
+      - {name: cloud2_scroll, column: state, index: 9}
+pred_copy: null
+pairs: null
+colour: null

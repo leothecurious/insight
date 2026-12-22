@@ -5,16 +5,11 @@ Inputs are standardized and targets stay in dataset units. Angles are fit as
 (cos, sin), decoded with atan2 and scored by circular MAE. The error ratio
 eps = 100 * MAE / MAE_control compares against an MLP from the true state to
 shuffled targets, so 0 is exact decoding and 100 matches that baseline's error.
-
-The ``residual_mlp`` kind is the high-capacity probe of the MotionJEPA paper
-(Karmann et al., arXiv 2609.23881, supplement "Residual MLP Probe"; release
-mkarmann/motion-jepa at commit 1ef29a7), written from the paper's description.
 """
 
 import numpy as np
 import torch
 from scipy.stats import pearsonr
-from sklearn.base import BaseEstimator
 from sklearn.linear_model import LinearRegression, RidgeCV
 from sklearn.metrics import r2_score
 from sklearn.neural_network import MLPRegressor
@@ -30,16 +25,6 @@ MLP = {
     "n_iter_no_change": 20,
     "validation_fraction": 0.1,
     "max_iter": 300,
-}
-
-# 7812 = 1M windows // 128 steps; a step reads 640 frames (128 windows of 5 predicted frames).
-RESIDUAL_MLP = {
-    "width": 128,
-    "blocks": 3,
-    "lr": 3e-3,
-    "weight_decay": 1e-3,
-    "steps": 7812,
-    "batch_frames": 640,
 }
 
 
@@ -61,57 +46,8 @@ class ResidualBlock(torch.nn.Module):
         return x + self.layers(x)
 
 
-class ResidualMLP(BaseEstimator):
-    """Stem, residual blocks and a normalized head, fit by AdamW on squared error.
-
-    The training length is ``steps`` batches of ``batch_frames`` rows, reshuffled
-    whenever the rows run out, not a number of epochs. All outputs share one network.
-    """
-
-    def __init__(self, seed=0):
-        self.seed = seed
-
-    def fit(self, X, y):
-        cfg = RESIDUAL_MLP
-        X = torch.as_tensor(np.asarray(X), dtype=torch.float32)
-        self.squeeze_ = y.ndim == 1
-        y = torch.as_tensor(np.asarray(y), dtype=torch.float32).reshape(len(X), -1)
-        batch = min(cfg["batch_frames"], len(X))
-        # The seed fixes initialization and shuffling. It reseeds the CPU generator only, since
-        # torch.manual_seed would also reseed the CUDA devices, and the caller's state is restored.
-        with torch.random.fork_rng(devices=[]):
-            torch.default_generator.manual_seed(self.seed)
-            self.net_ = torch.nn.Sequential(
-                torch.nn.Linear(X.shape[1], cfg["width"]),
-                *(ResidualBlock(cfg["width"]) for _ in range(cfg["blocks"])),
-                torch.nn.BatchNorm1d(cfg["width"]),
-                torch.nn.ReLU(),
-                torch.nn.Linear(cfg["width"], y.shape[1]),
-            )
-            opt = torch.optim.AdamW(
-                self.net_.parameters(), lr=cfg["lr"], weight_decay=cfg["weight_decay"]
-            )
-            order, pos = torch.randperm(len(X)), 0
-            for _ in range(cfg["steps"]):
-                if pos + batch > len(X):
-                    order, pos = torch.randperm(len(X)), 0
-                rows = order[pos : pos + batch]
-                pos += batch
-                loss = (self.net_(X[rows]) - y[rows]).pow(2).mean()
-                opt.zero_grad()
-                loss.backward()
-                opt.step()
-        return self
-
-    def predict(self, X):
-        """Predictions from the batch-norm running statistics, so a row does not depend on the others."""
-        with torch.no_grad():
-            p = self.net_.eval()(torch.as_tensor(np.asarray(X), dtype=torch.float32)).numpy()
-        return p[:, 0] if self.squeeze_ else p
-
-
 def fit_probe(kind, X, y, seed=0):
-    """OLS (``linear``), ridge with leave-one-out alpha (``ridge``), the two-layer MLP (``mlp``) or the residual MLP (``residual_mlp``) on standardized X."""
+    """OLS (``linear``), ridge with leave-one-out alpha (``ridge``), the two-layer MLP (``mlp``) on standardized X."""
     steps = [StandardScaler()]
     if kind == "linear":
         # Least squares drops singular values below max(X.shape) * eps of X's dtype, which in float32
@@ -122,8 +58,6 @@ def fit_probe(kind, X, y, seed=0):
         head = RidgeCV(alphas=np.logspace(-2, 4, 13))
     elif kind == "mlp":
         head = MLPRegressor(**MLP, random_state=seed)
-    elif kind == "residual_mlp":
-        head = ResidualMLP(seed)
     else:
         raise ValueError(kind)
     if y.ndim == 2 and y.shape[1] == 1:
