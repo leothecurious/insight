@@ -168,13 +168,21 @@ def decoded_feedback_rollout(model, decoder, roller, context, own, candidates):
     feedback = [np.repeat(roller.encode(context)[:, None], s, axis=1)]
     decoded_images = []
     for step in range(t):
-        info = {"pixels": current, "action_history": own_actions}
-        predicted = model.rollout(info, roller.actions(candidates[:, :, step : step + 1]))
-        latent = predicted["predicted_emb"][:, :, -1]
+        # LeWM encodes only sample zero before expanding its initial embedding.  Flattening
+        # here gives every candidate its own one-sample rollout and preserves its decoded history.
+        flat_pixels = current.reshape(current.shape[0] * s, 1, *current.shape[2:])
+        flat_history = own_actions.reshape(own_actions.shape[0] * s, 1, *own_actions.shape[2:])
+        flat_action = roller.actions(candidates[:, :, step : step + 1]).reshape(
+            candidates.shape[0] * s, 1, 1, -1
+        )
+        predicted = model.rollout(
+            {"pixels": flat_pixels, "action_history": flat_history}, flat_action
+        )
+        latent = predicted["predicted_emb"][:, 0, -1].reshape(context.shape[0], s, -1)
         image = decoder(latent.reshape(-1, latent.shape[-1])).float()
         image = image.reshape(latent.shape[0], latent.shape[1], *image.shape[1:])
         decoded_images.append(image.cpu().numpy()[:, :, None])
-        feedback.append(predicted["predicted_emb"][:, :, -1].cpu().numpy()[:, :, None])
+        feedback.append(latent.cpu().numpy()[:, :, None])
         current = torch.cat([current[:, :, 1:], image[:, :, None]], dim=2)
         own_actions = torch.cat(
             [own_actions[:, :, 1:], roller.actions(candidates[:, :, step : step + 1])], dim=2
@@ -183,8 +191,19 @@ def decoded_feedback_rollout(model, decoder, roller, context, own, candidates):
 
 
 def measure_decoded_feedback(
-    model, decoder, bank, transform, normalize, ids, *, split="development", families=None,
-    device="cuda", batch_size=32, output=None,
+    model,
+    decoder,
+    bank,
+    transform,
+    normalize,
+    ids,
+    *,
+    split="development",
+    families=None,
+    device="cuda",
+    batch_size=32,
+    output=None,
+    provenance=None,
 ):
     """Save aligned native and image-feedback embeddings for capped lamp-off Dino cases.
 
@@ -200,7 +219,11 @@ def measure_decoded_feedback(
     part = bank_lib.section(bank, "decision_capped")
     press = bank_lib.section(bank, "press_capped")
     split_id = bank_lib.SPLITS.index(split)
-    families_all = np.unique(part["family"][part["split"] == split_id])
+    families_all = np.unique(
+        part["family"][
+            (part["split"] == split_id) & (part["kind"] == bank_lib.KINDS.index("crossed"))
+        ]
+    )
     press_families_all = np.unique(press["family"][press["split"] == split_id])
     selected = families_all if families is None else families_all[:families]
     selected_press = press_families_all if families is None else press_families_all[:families]
@@ -209,36 +232,84 @@ def measure_decoded_feedback(
     if not keep.any():
         raise ValueError("no capped decision families match the requested split")
     kwargs = {"lamp": "off"}
-    condition_roller = Roller(model, transform, normalize, ids, device, batch_size).for_condition("off")
+    condition_roller = Roller(model, transform, normalize, ids, device, batch_size).for_condition(
+        "off"
+    )
     decoder = decoder.to(device).eval().requires_grad_(False)
     model = model.to(device).eval().requires_grad_(False)
     root = Path(output)
+    if root.exists() and any(root.iterdir()):
+        raise FileExistsError(f"decoded feedback output is not empty: {root}")
     root.mkdir(parents=True, exist_ok=True)
     records = []
+
     def save_case(kind, index, context, own, candidates, labels, steps, evidence):
         native, feedback, feedback_images = decoded_feedback_rollout(
             model, decoder, condition_roller, context, own, candidates
         )
+        native_latent = torch.as_tensor(native[:, :, 3], device=device)
+        native_first = (
+            decoder(native_latent.reshape(-1, native_latent.shape[-1])).float().cpu().numpy()
+        )
+        native_first = native_first.reshape(feedback_images[:, :, 0].shape)
+        first_step_error = float(np.max(np.abs(native_first - feedback_images[:, :, 0])))
         stem = f"{kind}_{int(index):06d}"
         np.savez_compressed(
-            root / f"{stem}.npz", native=native, feedback=feedback,
-            feedback_images=feedback_images, **labels, **evidence
+            root / f"{stem}.npz",
+            native=native,
+            feedback=feedback,
+            feedback_images=feedback_images,
+            first_step_max_abs=np.float32(first_step_error),
+            first_step_equal=np.bool_(np.isclose(first_step_error, 0.0, atol=1e-5)),
+            **labels,
+            **evidence,
         )
-        records.append({"kind": kind, "index": int(index), "family": int(labels["family"]),
-                        "template": str(labels["template"]), "steps": np.asarray(steps).tolist(),
-                        "candidate_shape": list(candidates.shape), "artifact": f"{stem}.npz"})
+        records.append(
+            {
+                "kind": kind,
+                "index": int(index),
+                "family": int(labels["family"]),
+                "template": str(labels["template"]),
+                "steps": np.asarray(steps).tolist(),
+                "candidate_shape": list(candidates.shape),
+                "artifact": f"{stem}.npz",
+            }
+        )
+
     for i in np.flatnonzero(keep):
         context = torch.as_tensor(part["ctx"][i])
         own = np.repeat(part["ctx_actions"][i][None], context.shape[0], axis=0)
-        candidates = torch.as_tensor(np.repeat(part["schedules"][i][None], context.shape[0], axis=0))
         endpoint = np.asarray(part["endpoint"][i])
-        actual = condition_roller.pixels(torch.as_tensor(part["end"][i].reshape(-1, part["end"].shape[-1]))[:, None]).cpu().numpy()[:, 0]
+        candidates = torch.as_tensor(
+            np.repeat(part["schedules"][i, :, : int(endpoint)][None], context.shape[0], axis=0)
+        )
+        actual = (
+            condition_roller.pixels(
+                torch.as_tensor(part["end"][i].reshape(-1, part["end"].shape[-1]))[:, None]
+            )
+            .cpu()
+            .numpy()[:, 0]
+        )
         actual = actual.reshape(part["end"][i].shape[0], part["end"][i].shape[1], *actual.shape[1:])
-        save_case("decision", i, context, own, candidates, {
-            "family": part["family"][i], "template": part["template"][i],
-            "endpoint": endpoint, "true_height": part["end"][i, ..., d.DINO_Y],
-            "true_hearts": d._heart_count(torch.as_tensor(part["end"][i, ..., d.HEARTS])).numpy(),
-        }, endpoint, {"actual_endpoint": actual})
+        save_case(
+            "decision",
+            i,
+            context,
+            own,
+            candidates,
+            {
+                "family": part["family"][i],
+                "template": part["template"][i],
+                "endpoint": endpoint,
+                "endpoint_index": endpoint,
+                "true_height": part["end"][i, ..., d.DINO_Y],
+                "true_hearts": d._heart_count(
+                    torch.as_tensor(part["end"][i, ..., d.HEARTS])
+                ).numpy(),
+            },
+            endpoint,
+            {"actual_endpoint": actual},
+        )
     for i in np.flatnonzero(pkeep):
         context = torch.as_tensor(press["ctx"][i])
         own = np.repeat(press["ctx_actions"][i][None], context.shape[0], axis=0)
@@ -246,26 +317,57 @@ def measure_decoded_feedback(
         jump = press["base"][i].copy()
         jump[np.arange(jump.shape[0]), press["step"][i] - 1] = 1
         candidates = torch.as_tensor(
-            np.repeat(np.stack([jump, press["base"][i]], axis=1).reshape(-1, jump.shape[-1])[None, ..., :step], context.shape[0], axis=0)
+            np.repeat(
+                np.stack([jump, press["base"][i]], axis=1).reshape(-1, jump.shape[-1])[
+                    None, ..., :step
+                ],
+                context.shape[0],
+                axis=0,
+            )
         )
         fresh = torch.as_tensor(press["fresh"][i])
         fresh_last = fresh[:, :, -1].reshape(-1, fresh.shape[-1])
-        fresh_actual = condition_roller.pixels(fresh.reshape(-1, fresh.shape[-1])[:, None]).cpu().numpy()[:, 0]
+        fresh_actual = (
+            condition_roller.pixels(fresh.reshape(-1, fresh.shape[-1])[:, None]).cpu().numpy()[:, 0]
+        )
         fresh_actual = fresh_actual.reshape(*fresh.shape[:-1], *fresh_actual.shape[1:])
         before = fresh_last.repeat_interleave(2, dim=0)
         action = torch.zeros((before.shape[0], 2), dtype=before.dtype)
         action[::2, 0] = 1.0
         after = bank_lib.simulate(bank_lib.environment(True), before, action)[:, 0]
-        after_actual = condition_roller.pixels(after[:, None]).cpu().numpy()[:, 0].reshape(
-            *fresh.shape[:2], 2, *fresh_actual.shape[3:]
+        after_actual = (
+            condition_roller.pixels(after[:, None])
+            .cpu()
+            .numpy()[:, 0]
+            .reshape(*fresh.shape[:2], 2, *fresh_actual.shape[3:])
         )
-        save_case("press", i, context, own, candidates, {
-            "family": press["family"][i], "template": press["template"][i],
-            "step": press["step"][i], "true_height": press["height"][i],
-        }, press["step"][i], {"fresh_actual": fresh_actual, "fresh_after": after_actual})
-    manifest = {"bank_digest": bank_lib.digest(bank), "split": split, "families": selected.tolist(),
-                "press_families": selected_press.tolist(),
-                "lamp": kwargs["lamp"], "records": records}
+        save_case(
+            "press",
+            i,
+            context,
+            own,
+            candidates,
+            {
+                "family": press["family"][i],
+                "template": press["template"][i],
+                "step": press["step"][i],
+                "fork_index": press["step"][i],
+                "true_height": press["height"][i],
+            },
+            press["step"][i],
+            {"fresh_actual": fresh_actual, "fresh_after": after_actual},
+        )
+    manifest = {
+        "bank_digest": bank_lib.digest(bank),
+        "split": split,
+        "families": selected.tolist(),
+        "press_families": selected_press.tolist(),
+        "decision_kind": "crossed",
+        "lamp": kwargs["lamp"],
+        "records": records,
+    }
+    if provenance:
+        manifest["provenance"] = provenance
     (root / "decoded_feedback_manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
     return manifest
 

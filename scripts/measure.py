@@ -134,17 +134,34 @@ def measure_decoded_feedback(cfg, train, model, ds, weights_path):
     decoder = swm.wm.utils.load_pretrained(
         f"{cfg.run}/decoder/{cfg.weights}", cache_dir=cfg.paths.runs
     )
-    bank_path = Path(swm.data.utils.get_cache_dir(cfg.paths.data, sub_folder="datasets")) / f"{cfg.decoded_feedback.bank}.npz"
+    bank_path = (
+        Path(swm.data.utils.get_cache_dir(cfg.paths.data, sub_folder="datasets"))
+        / f"{cfg.decoded_feedback.bank}.npz"
+    )
     bank_data = bank.load(bank_path)
     files = OmegaConf.select(cfg, "data.measure.files") or train.data.measure.get("files")
     train_set, _ = build(train.data, train.seed, files)
     dataset = data.side(train_set)[0]
     out = Path(cfg.decoded_feedback.output or weights_path.parent / "decoded_feedback")
+    decoder_path = Path(cfg.paths.runs) / "checkpoints" / cfg.run / "decoder" / cfg.weights
     return export_feedback(
-        model, decoder, bank_data, dataset.gpu_transform, dataset.transform,
-        OmegaConf.to_container(train.data.ids), split=cfg.decoded_feedback.split,
-        families=cfg.decoded_feedback.families, device=cfg.device,
-        batch_size=cfg.decoded_feedback.batch_size, output=out,
+        model,
+        decoder,
+        bank_data,
+        dataset.gpu_transform,
+        dataset.transform,
+        OmegaConf.to_container(train.data.ids),
+        split=cfg.decoded_feedback.split,
+        families=cfg.decoded_feedback.families,
+        device=cfg.device,
+        batch_size=cfg.decoded_feedback.batch_size,
+        output=out,
+        provenance={
+            "model_sha256": hashlib.sha256(weights_path.read_bytes()).hexdigest(),
+            "decoder_sha256": hashlib.sha256(decoder_path.read_bytes()).hexdigest(),
+            "bank_sha256": hashlib.sha256(bank_path.read_bytes()).hexdigest(),
+            "measure_files": [str(Path(f)) for f in files],
+        },
     )
 
 
@@ -195,8 +212,11 @@ def run(cfg):
             )
         decoded = measure_decoded_feedback(cfg, train, model, dataset, run_dir / cfg.weights)
         if decoded is not None:
-            metrics["decoded_feedback"] = {"manifest": str(cfg.decoded_feedback.output or "decoded_feedback"),
-                                            "records": len(decoded["records"]), "bank_digest": decoded["bank_digest"]}
+            metrics["decoded_feedback"] = {
+                "manifest": str(cfg.decoded_feedback.output or "decoded_feedback"),
+                "records": len(decoded["records"]),
+                "bank_digest": decoded["bank_digest"],
+            }
     seconds = time.perf_counter() - start
 
     print(json.dumps(metrics, indent=1))
