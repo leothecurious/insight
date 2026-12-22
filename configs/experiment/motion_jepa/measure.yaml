@@ -11,6 +11,11 @@ windows:
 metrics:
   - name: reference_probe
     horizon: 5
+    required_history: 3
+    seed: ${seed}
+    precision: ${windows.precision}
+    max_train: ${windows.n_train}
+    max_test: ${windows.n_val}
     device: ${device}
     groups:
       Cactus: [cactus_x]

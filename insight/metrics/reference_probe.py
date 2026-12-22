@@ -2,7 +2,23 @@
 
 import torch
 
-from insight.metrics.probes import ResidualBlock
+
+class ResidualBlock(torch.nn.Module):
+    """Two pre-activation layers added to the input."""
+
+    def __init__(self, width):
+        super().__init__()
+        self.layers = torch.nn.Sequential(
+            torch.nn.BatchNorm1d(width),
+            torch.nn.ReLU(),
+            torch.nn.Linear(width, width),
+            torch.nn.BatchNorm1d(width),
+            torch.nn.ReLU(),
+            torch.nn.Linear(width, width),
+        )
+
+    def forward(self, x):
+        return x + self.layers(x)
 
 
 def _head(kind, dim, outputs):
@@ -30,15 +46,18 @@ def reference_probe(
     device="cuda",
     precision="bf16",
     seed=0,
+    required_history=None,
 ):
     """Fit jointly on raw states and score pooled group NMSE; zero baseline returns NaN."""
     if lat.predicted_z is None:
         raise ValueError("reference_probe requires rollout extraction")
+    if required_history is not None and lat.history != required_history:
+        raise ValueError(f"reference_probe requires history {required_history}, got {lat.history}")
     end = lat.history + horizon
     if horizon < 1 or end > lat.valid.shape[1]:
         raise ValueError("invalid rollout horizon")
     indices = {name: [lat.target_names.index(col) for col in cols] for name, cols in groups.items()}
-    indices["avg"] = [i for cols in indices.values() for i in cols]
+    indices["avg"] = list(dict.fromkeys(i for cols in indices.values() for i in cols))
     valid = lat.valid[:, :end].all(dim=1)
     generator = torch.Generator().manual_seed(seed)
     sides = []
@@ -60,6 +79,7 @@ def reference_probe(
         "counts": counts,
         "horizon": horizon,
         "history": lat.history,
+        "seed": seed,
         "precision": precision,
         "budget": {"train": max_train, "test": max_test},
         "scores": {},

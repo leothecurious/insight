@@ -303,7 +303,7 @@ def test_reference_probe_uses_full_windows_and_pooled_groups(monkeypatch):
     )
     result = reference.reference_probe(
         lat,
-        {"varying": ["varying"], "constant": ["constant"]},
+        {"varying": ["varying"], "constant": ["constant"], "overlap": ["varying"]},
         2,
         kinds=["linear"],
         batch_size=2,
@@ -315,3 +315,32 @@ def test_reference_probe_uses_full_windows_and_pooled_groups(monkeypatch):
     scores = result["scores"]["rollout"]["linear"]
     assert scores["varying"] == pytest.approx(91.0)
     assert scores["avg"] == pytest.approx(91.4)
+    assert result["seed"] == 0
+    with pytest.raises(ValueError, match="requires history 3"):
+        reference.reference_probe(lat, {"varying": ["varying"]}, 2, required_history=3)
+
+
+def test_cached_latents_require_explicit_target_override(tmp_path):
+    from omegaconf import OmegaConf
+
+    from scripts.measure import get_latents
+
+    z = torch.zeros(1, 1, 1)
+    lat = Latents(
+        z=z,
+        action=z,
+        valid=torch.ones(1, 1, dtype=torch.bool),
+        target=z,
+        episode=torch.zeros(1),
+        train=torch.ones(1, dtype=torch.bool),
+        target_names=["one"],
+        target_angle=[False],
+        target_group=["state"],
+    )
+    path = tmp_path / "latents.pt"
+    lat.save(path)
+    cfg = OmegaConf.create({"latents_path": str(path), "embedding": "projector"})
+    assert get_latents(cfg, None, None, None, None, None).target_names == ["one"]
+    cfg.data = {"measure": {"targets": [{"name": "one"}, {"name": "two"}]}}
+    with pytest.raises(ValueError, match="target names do not match"):
+        get_latents(cfg, None, None, None, None, None)

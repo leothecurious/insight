@@ -25,6 +25,9 @@ from insight.metrics.latents import Latents, extract
 def get_latents(cfg, train, model, path, train_set, val_set):
     if cfg.latents_path:
         lat = Latents.load(cfg.latents_path)
+        targets = OmegaConf.select(cfg, "data.measure.targets")
+        if targets is not None and lat.target_names != [t.name for t in targets]:
+            raise ValueError(f"{cfg.latents_path} target names do not match measure override")
         if lat.embedding != cfg.embedding:
             raise ValueError(f"{cfg.latents_path} stores {lat.embedding}, expected {cfg.embedding}")
         return lat

@@ -8,7 +8,6 @@ shuffled targets, so 0 is exact decoding and 100 matches that baseline's error.
 """
 
 import numpy as np
-import torch
 from scipy.stats import pearsonr
 from sklearn.linear_model import LinearRegression, RidgeCV
 from sklearn.metrics import r2_score
@@ -28,26 +27,8 @@ MLP = {
 }
 
 
-class ResidualBlock(torch.nn.Module):
-    """Two pre-activation layers (batch norm, ReLU, linear) added to the input."""
-
-    def __init__(self, width):
-        super().__init__()
-        self.layers = torch.nn.Sequential(
-            torch.nn.BatchNorm1d(width),
-            torch.nn.ReLU(),
-            torch.nn.Linear(width, width),
-            torch.nn.BatchNorm1d(width),
-            torch.nn.ReLU(),
-            torch.nn.Linear(width, width),
-        )
-
-    def forward(self, x):
-        return x + self.layers(x)
-
-
 def fit_probe(kind, X, y, seed=0):
-    """OLS (``linear``), ridge with leave-one-out alpha (``ridge``), the two-layer MLP (``mlp``) on standardized X."""
+    """OLS (``linear``), ridge with leave-one-out alpha (``ridge``) or the two-layer MLP (``mlp``) on standardized X."""
     steps = [StandardScaler()]
     if kind == "linear":
         # Least squares drops singular values below max(X.shape) * eps of X's dtype, which in float32
