@@ -256,6 +256,8 @@ def measure_decoded_feedback(
     pkeep = (press["split"] == split_id) & np.isin(press["family"], selected_press)
     if not keep.any():
         raise ValueError("no capped decision families match the requested split")
+    if not pkeep.any():
+        raise ValueError("no capped press families match the requested split")
     condition_roller = Roller(model, transform, normalize, ids, device, batch_size).for_condition(
         "off"
     )

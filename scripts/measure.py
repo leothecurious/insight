@@ -130,19 +130,22 @@ def measure_decoded_feedback(cfg, train, model, ds, weights_path):
     if cfg.weights == "random":
         raise ValueError("decoded_feedback requires a trained LeWM checkpoint")
     target = str(train.model.get("_target_", train.model.get("_target", "")))
-    if "LeWM" not in target:
+    if target != "stable_worldmodel.wm.lewm.LeWM":
         raise ValueError("decoded_feedback requires the pinned LeWM model")
-    environment = str(train.data.get("env", train.data.get("environment", "Dino")))
+    environment = str(train.data.frames.get("env", ""))
     if environment.lower() != "dino":
         raise ValueError("decoded_feedback requires the Dino environment")
+    if train.data.dataset.get("frameskip", 1) != 1:
+        raise ValueError("decoded_feedback requires frameskip=1")
+    if train.wm.get("history_size") != 3 or train.model.predictor.get("num_frames") != 3:
+        raise ValueError("decoded_feedback requires three-frame LeWM history")
     if (train.data.frames.kwargs or {}).get("lamp") not in (None, "off"):
         raise ValueError("decoded_feedback only supports lamp-off training frames")
     from insight.metrics.reversals import measure_decoded_feedback as export_feedback
 
     decoder_path = weights_path.parent / "decoder" / weights_path.name
     decoder = swm.wm.utils.load_pretrained(
-        f"{weights_path.parent.name}/decoder/{weights_path.name}",
-        cache_dir=weights_path.parents[2],
+        f"{cfg.run}/decoder/{cfg.weights}", cache_dir=cfg.paths.runs
     )
     bank_path = (
         Path(swm.data.utils.get_cache_dir(cfg.paths.data, sub_folder="datasets"))
