@@ -17,8 +17,10 @@ class Latents:
     target   (N, T, M)  probe targets in dataset units
     episode  (N,)       dataset episode of each window
     train    (N,)       probe-train side of the episode split
-    predicted_z (N, T, D) optional open-loop rollout from frame 0, including frame 0
-    shuffled_z  (N, T, D) optional rollout over the same actions from another window's frame 0
+    predicted_z (N, T, D) optional open-loop rollout from the first ``history`` frames; those frames
+                are the encoded context and the rest are predictions
+    shuffled_z  (N, T, D) optional rollout over the same actions from another window's context
+    history     context frames the rollout reads, the predictor's ``num_frames``
     embedding selected encoder output, projector or backbone_cls
     """
 
@@ -34,6 +36,7 @@ class Latents:
     predicted_z: torch.Tensor | None = None
     embedding: str = "projector"
     shuffled_z: torch.Tensor | None = None
+    history: int = 1
 
     def save(self, path):
         torch.save(vars(self), path)
@@ -49,9 +52,13 @@ def extract(model, loader, transform, precision="fp32", rollout=False, *, embedd
 
     ``transform`` is the dataset's ``gpu_transform``, which turns the state rows of a batch into
     the normalized frames the model trained on. ``embedding`` selects the projected embedding or
-    the backbone CLS token. With ``rollout``, the model also predicts each window from its first frame
-    and actions, and ``predicted_z`` holds the projected embeddings. ``shuffled_z`` holds the same
-    rollout started from the first frame of the previous window of the batch.
+    the backbone CLS token. With ``rollout``, the model also predicts each window from its first
+    ``history`` frames and the actions after them, as LeWM's rollout takes them: ``history - 1``
+    executed action blocks, then the candidates from the block that leaves the last context frame.
+    ``predicted_z`` holds the projected embeddings. ``shuffled_z`` holds the same rollout started from
+    the context frames and executed actions of the previous window of the batch, followed by this
+    window's candidates. With ``rollout`` the result also holds ``history``, which the readouts use
+    to start at the last context frame.
     """
     device = next(model.parameters()).device
     transform.to(device)
@@ -62,7 +69,7 @@ def extract(model, loader, transform, precision="fp32", rollout=False, *, embedd
         raise ValueError("rollout extraction requires embedding=projector")
     out = {"z": [], "action": [], "valid": []}
     if rollout:
-        assert model.predictor.num_frames == 1, "the rollout reads one context frame"
+        history = model.predictor.num_frames
         out["predicted_z"], out["shuffled_z"] = [], []
     for batch in loader:
         batch = {k: v.to(device, non_blocking=True) for k, v in batch.items()}
@@ -73,20 +80,27 @@ def extract(model, loader, transform, precision="fp32", rollout=False, *, embedd
             else:
                 z = model.encode({"pixels": pixels})["emb"]
             if rollout:
-                first = pixels[:, None, :1]
+                if pixels.shape[1] <= history:
+                    raise ValueError(f"rollout needs more than {history} frames per window")
+                context = pixels[:, None, :history]
                 # The last action leaves the window.
                 actions = batch["action"][:, None, :-1]
+                past, candidates = actions[:, :, : history - 1], actions[:, :, history - 1 :]
                 # The fork gives both rollouts the same random draws, for models that sample.
                 with torch.random.fork_rng([device] if device.type == "cuda" else []):
-                    shuffled = model.rollout({"pixels": first.roll(1, 0)}, actions)
-                predicted = model.rollout({"pixels": first}, actions)
+                    shuffled = model.rollout(
+                        {"pixels": context.roll(1, 0), "action_history": past.roll(1, 0)},
+                        candidates,
+                    )
+                predicted = model.rollout({"pixels": context, "action_history": past}, candidates)
                 out["predicted_z"].append(predicted["predicted_emb"][:, 0].float().cpu())
                 out["shuffled_z"].append(shuffled["predicted_emb"][:, 0].float().cpu())
         out["z"].append(z.float().cpu())
         out["action"].append(batch["action"].cpu())
         out["valid"].append(batch["valid"].cpu())
     # Pop each list as it is joined so the chunks and the joined tensor are never all held at once.
-    return {k: torch.cat(out.pop(k)) for k in list(out)}
+    joined = {k: torch.cat(out.pop(k)) for k in list(out)}
+    return {**joined, "history": history} if rollout else joined
 
 
 def _encode_backbone_cls(model, pixels):

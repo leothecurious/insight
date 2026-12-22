@@ -13,7 +13,7 @@ from sklearn.linear_model import LinearRegression, RidgeCV
 from sklearn.metrics import r2_score
 from sklearn.neural_network import MLPRegressor
 from sklearn.pipeline import make_pipeline
-from sklearn.preprocessing import StandardScaler
+from sklearn.preprocessing import FunctionTransformer, StandardScaler
 
 MLP = {
     "hidden_layer_sizes": (128, 64),
@@ -29,7 +29,11 @@ MLP = {
 
 def fit_probe(kind, X, y, seed=0):
     """OLS (``linear``), ridge with leave-one-out alpha (``ridge``) or the two-layer MLP (``mlp``) on standardized X."""
+    steps = [StandardScaler()]
     if kind == "linear":
+        # Least squares drops singular values below max(X.shape) * eps of X's dtype, which in float32
+        # loses weak directions that still carry a target. The cast runs before every fit and predict.
+        steps.insert(0, FunctionTransformer(np.asarray, kw_args={"dtype": np.float64}))
         head = LinearRegression()
     elif kind == "ridge":
         head = RidgeCV(alphas=np.logspace(-2, 4, 13))
@@ -39,7 +43,7 @@ def fit_probe(kind, X, y, seed=0):
         raise ValueError(kind)
     if y.ndim == 2 and y.shape[1] == 1:
         y = y[:, 0]
-    return make_pipeline(StandardScaler(), head).fit(X, y)
+    return make_pipeline(*steps, head).fit(X, y)
 
 
 def windowed(z, n, t, width):
@@ -79,13 +83,26 @@ def control_mae(state_tr, y_tr, state_te, y_te, angle, seed=0):
     return mae(decode_target(m.predict(state_te), angle), y_te, angle)
 
 
-def probe_errors(kind, X_tr, y_tr, X_te, y_te, angle, control, seed=0):
+def probe_errors(kind, X_tr, y_tr, X_te, y_te, angle, control, seed=0, steps=None, n_steps=None):
     """Fit one probe for one target; MAE, eps, R^2 and Pearson r on test.
 
-    For angles R^2 and r are taken over the (cos, sin) outputs.
+    For angles R^2 and r are taken over the (cos, sin) outputs. With ``steps``, the step of each
+    test row, the same fit is also scored on each step's rows, as a list of ``n_steps`` scores
+    (None where a step has no test rows) under ``per_step``, against the same control.
     """
     m = fit_probe(kind, X_tr, encode_target(y_tr, angle), seed)
     p = m.predict(X_te).reshape(len(X_te), -1)
+    out = _scores(p, y_te, angle, control)
+    if steps is not None:
+        out["per_step"] = [
+            _scores(p[steps == k], y_te[steps == k], angle, control) if (steps == k).any() else None
+            for k in range(n_steps)
+        ]
+    return out
+
+
+def _scores(p, y_te, angle, control):
+    """MAE, eps, R^2 and Pearson r of probe outputs ``p`` against the targets ``y_te``."""
     y = encode_target(y_te, angle)
     err = mae(decode_target(p, angle), y_te, angle)
     r = [

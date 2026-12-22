@@ -31,8 +31,8 @@ windows:
   n_val: 200
   start: episode_start # episode_start | any_start
   precision: fp32 # fp32 | bf16 | fp16
-  # also predict each window from its first frame and its actions (the rollout_probe and
-  # shuffled_rollout_probe metrics)
+  # also predict each window from its first context frames (the predictor's history), the actions
+  # between them and the actions after (the rollout_probe and shuffled_rollout_probe metrics)
   rollout: false
   batch_size: 16
   num_workers: 0

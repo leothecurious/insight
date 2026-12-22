@@ -21,7 +21,8 @@ Each knob is off by default and then leaves the release unchanged:
   and its own phase and speed. It never collides.
 - ``ceiling``: ``(low, high)`` of a per-episode height, uniform and constant within the episode. It is
   drawn as a bar and stops the jump there, so the dino lands sooner and may jump again. Start states are
-  drawn without it, so a start may hold the dino above the bar, and the first step caps it.
+  drawn without it, so a start may hold the dino above the bar, and the first step caps it. With
+  ``ceiling_levels``, a subset of that range, the height is one of those values instead.
 - ``lamp``: an indicator that row ``t + 1`` draws, lit when action ``t`` was a jump; the first row's lamp
   is off. With ``"replay"`` it is lit by the jump of the previous environment in the batch instead, so
   it has the actions' marginal and is independent of the episode's own actions when the episodes'
@@ -295,14 +296,19 @@ def _blit(images, sprite, cx, feet_cy):
     _, sh, sw = sprite.shape
     px = (cx * w - sw * 0.5).round().long()
     py = (feet_cy * h - sh).round().long()
-    ys = torch.arange(h, device=images.device)
-    xs = torch.arange(w, device=images.device)
-    sy = ys.view(1, h, 1) - py.view(n, 1, 1)
-    sx = xs.view(1, 1, w) - px.view(n, 1, 1)
+    # Keep each sprite's window inside the image, masking the clipped sprite pixels.
+    wh, ww = min(sh, h), min(sw, w)
+    ys = torch.arange(wh, device=images.device)
+    xs = torch.arange(ww, device=images.device)
+    y = py.clamp(0, h - wh)[:, None, None] + ys[None, :, None]
+    x = px.clamp(0, w - ww)[:, None, None] + xs[None, None, :]
+    sy, sx = y - py[:, None, None], x - px[:, None, None]
     valid = (sy >= 0) & (sy < sh) & (sx >= 0) & (sx < sw)
-    patch = sprite[:, sy.clamp(0, sh - 1), sx.clamp(0, sw - 1)].permute(1, 0, 2, 3)
-    a = patch[:, 3:4] * valid.unsqueeze(1).to(dtype=patch.dtype)
-    return patch[:, :3] * a + images * (1.0 - a)
+    patch = sprite[:, sy.clamp(0, sh - 1), sx.clamp(0, sw - 1)].permute(1, 2, 3, 0)
+    a = patch[..., 3:4] * valid.unsqueeze(-1)
+    b = torch.arange(n, device=images.device)[:, None, None]
+    images[b, :, y, x] = patch[..., :3] * a + images[b, :, y, x] * (1.0 - a)
+    return images
 
 
 def _draw_hearts(images, strips, hearts):
@@ -311,10 +317,7 @@ def _draw_hearts(images, strips, hearts):
     _, _, sh, sw = hud.shape
     py, px = round(0.028 * h), w - round(0.03 * w) - sw
     patch = images[:, :, py : py + sh, px : px + sw]
-    images = images.clone()
-    images[:, :, py : py + sh, px : px + sw] = hud[:, :3] * hud[:, 3:4] + patch * (
-        1.0 - hud[:, 3:4]
-    )
+    patch.copy_(hud[:, :3] * hud[:, 3:4] + patch * (1.0 - hud[:, 3:4]))
     return images
 
 
@@ -337,21 +340,21 @@ def _cloud_layers(layers, scrolls, h, w, y_shift):
     xs = torch.linspace(-1.0 + 1.0 / w, 1.0 - 1.0 / w, w, device=device, dtype=dtype)
     grid_y, grid_x = torch.meshgrid(ys, xs, indexing="ij")
     nk = n * k
-    scroll = scrolls.reshape(nk, 1, 1)
-    dy = (y_shift.unsqueeze(1).expand(n, k).reshape(nk, 1, 1) - 0.5) * 4.0 * CLOUD_Y_SHIFT
+    scroll = scrolls.T.reshape(nk, 1, 1)
+    dy = (y_shift.repeat(k).reshape(nk, 1, 1) - 0.5) * 4.0 * CLOUD_Y_SHIFT
     sample_x = ((grid_x + 1.0) * 0.5 * w + scroll * tile_w + 0.5) / tile_w * 2.0 - 1.0
     sample_x = torch.remainder(sample_x + 1.0, 2.0) - 1.0
     sample_y = grid_y.expand(nk, -1, -1) - dy
-    grid = torch.stack([sample_x, sample_y], dim=-1)
+    # Stack each texture's frame grids along height to share the texture across the whole batch.
+    grid = torch.stack([sample_x, sample_y], dim=-1).reshape(k, n * h, w, 2)
     premult = torch.cat([layers[:, :3] * layers[:, 3:4], layers[:, 3:4]], dim=1)
-    premult = premult.unsqueeze(0).expand(n, -1, -1, -1, -1)
-    premult = premult.reshape(nk, 4, layers.shape[2], layers.shape[3])
     sampled = F.grid_sample(
         premult, grid, mode="bilinear", padding_mode="border", align_corners=False
     )
-    a = sampled[:, 3:4].clamp(0.0, 1.0)
-    rgb = sampled[:, :3] / a.clamp(min=1e-6)
-    return rgb.view(n, k, 3, h, w), a.view(n, k, 1, h, w)
+    sampled = sampled.reshape(k, 4, n, h, w).permute(2, 0, 1, 3, 4)
+    a = sampled[:, :, 3:4].clamp(0.0, 1.0)
+    rgb = sampled[:, :, :3] / a.clamp(min=1e-6)
+    return rgb, a
 
 
 @register
@@ -372,6 +375,7 @@ class Dino(snv.Env):
         *args,
         decoy=False,
         ceiling=None,
+        ceiling_levels=None,
         lamp=None,
         cloud_scale=1.0,
         **kwargs,
@@ -385,7 +389,18 @@ class Dino(snv.Env):
                     f"ceiling heights must satisfy {CLEAR_Y:.3f} < low <= high <= 1, so that a "
                     f"well-timed jump still clears the cactus; got {ceiling}"
                 )
+        if ceiling_levels is not None:
+            ceiling_levels = tuple(float(v) for v in ceiling_levels)
+            if (
+                ceiling is None
+                or not ceiling_levels
+                or not all(ceiling[0] <= v <= ceiling[1] for v in ceiling_levels)
+            ):
+                raise ValueError(
+                    f"ceiling_levels {ceiling_levels} must lie within ceiling {ceiling}"
+                )
         self.decoy, self.ceiling, self.lamp = bool(decoy), ceiling, lamp
+        self.ceiling_levels = ceiling_levels
         self.cloud_scale = float(cloud_scale)
         on = {DECOY_X: self.decoy, CEILING: ceiling is not None, LAMP: lamp is not None}
         self._drawn = [c for c in range(len(FIELDS)) if c in DRAWN or on.get(c)]
@@ -450,7 +465,11 @@ class Dino(snv.Env):
         # The knobs' fields come last and are drawn whether or not a knob is on, so the other columns and
         # the stream of later resets are the same for every knob setting.
         decoy_x, decoy_v = uniform(), uniform()
-        ceiling = uniform(*(self.ceiling or (1.0, 1.0)))
+        if self.ceiling_levels:
+            levels = torch.tensor(self.ceiling_levels)
+            ceiling = levels[(uniform() * len(levels)).long().clamp(max=len(levels) - 1)]
+        else:
+            ceiling = uniform(*(self.ceiling or (1.0, 1.0)))
         start[:, DECOY_X], start[:, DECOY_V] = (decoy_x, decoy_v) if self.decoy else (0.0, 0.0)
         start[:, CEILING] = ceiling  # 1 (no cap) when the ceiling is off
         start[:, LAMP] = 0.0  # no action precedes the first row
@@ -475,7 +494,7 @@ class Dino(snv.Env):
             )
         jump = torch.as_tensor(actions, dtype=torch.float32, device=self.device)[:, 0]
         self._scatter(self._advance(self._gather(), jump))
-        return snv.StepResult({"state": self.get_state()}, batch_size=[self.num_envs])
+        return self._step_result(self.get_state())
 
     def _advance(self, prev, jump):
         """One step of ``(n, 14)`` rows; the release's ``simulate`` loop body, knobs added.
