@@ -1,0 +1,20 @@
+# LeWM's loss (insight.losses.lewm.lewm) plus `beta` times the pixel error of decoding each teacher-forced
+# prediction against the frame it predicts. The window, context, predictor call, targets and SIGReg are
+# lewm's.
+forward:
+  _target_: insight.losses.lewm.lewm_future_pixels
+  _partial_: true
+  history_size: ${wm.history_size}
+  num_preds: ${wm.num_preds}
+  sigreg_weight: 0.09
+  beta: ??? # weight of the pixel error, set by each cell
+  grad_share_every: 50 # a multiple of trainer.log_every_n_steps; see insight.losses.common.log_step
+regularizers:
+  sigreg:
+    _target_: stable_worldmodel.wm.loss.SIGReg
+modules:
+  decoder:
+    _target_: stable_pretraining.backbone.CNNImageDecoder
+    embed_dim: ${embed_dim}
+    img_size: ${img_size}
+    start_size: 7 # img_size / start_size must be a power of two: 28, 112 and 224 px frames

@@ -346,6 +346,45 @@ def test_grounded_pixel_gradient_reaches_only_the_reset_frames():
     assert grad_rest[:, [0, 2, 3]].abs().sum() == 0  # frames 1, 3 and 4
 
 
+def test_future_pixels_scores_each_prediction_against_the_frame_num_preds_later():
+    """Prediction t, made from the context up to frame t, is decoded and scored against frame
+    t + num_preds, and the pixel term's gradient reaches only the context frames, never the frames that
+    are only targets. Targets off by one would train without error, as would a decoder fed the target
+    frames' embeddings."""
+    from insight.losses.lewm import lewm_future_pixels
+
+    history, num_preds = 3, 2
+    frames = history + num_preds
+    first = torch.randn(B, 1, D, requires_grad=True)
+    rest = torch.randn(B, frames - 1, D, requires_grad=True)
+    module, batch = sequence_module(first, rest, torch.randn(B, frames, D))
+    batch["pixels"] = torch.randn(B, frames, 3, 2, 2)
+    module.decoder = torch.nn.Sequential(torch.nn.Linear(D, 12), torch.nn.Unflatten(1, (3, 2, 2)))
+    output = lewm_future_pixels(
+        module,
+        batch,
+        "fit",
+        history_size=history,
+        num_preds=num_preds,
+        sigreg_weight=0.0,
+        beta=1.0,
+    )
+    emb = torch.cat([first, rest], 1)
+    pred = module.model.predict(emb[:, :history], batch["action"][:, :history])
+    expected = torch.stack(
+        [
+            (module.decoder(pred[:, t]) - batch["pixels"][:, t + num_preds]).pow(2).mean()
+            for t in range(history)
+        ]
+    ).mean()
+    torch.testing.assert_close(output["pixel_loss"], expected, rtol=1e-5, atol=1e-7)
+
+    grad_first, grad_rest = torch.autograd.grad(output["pixel_loss"], [first, rest])
+    assert grad_first.abs().sum() > 0
+    assert (grad_rest[:, : history - 1].flatten(2).abs().sum(-1) > 0).all()
+    assert grad_rest[:, history - 1 :].abs().sum() == 0
+
+
 def test_observed_lewm_predicts_each_frame_from_the_one_before_only():
     """The observed-frame control must see one frame per prediction; a predictor given the whole window
     would attend to earlier frames and change the context as well as the horizon."""
