@@ -25,9 +25,11 @@ schedules alone, and the cactus column of the last frame with an assumed speed. 
 frames gets no score, and its records say so.
 """
 
+import copy
 import hashlib
 
 import numpy as np
+import stable_pretraining as spt
 import torch
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import r2_score
@@ -35,6 +37,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 from insight.data import reversals as bank_lib
+from insight.data.frames import Frames
 from insight.envs import dino as d
 from insight.metrics import probes
 from insight.metrics.suite import _frames, _split
@@ -101,6 +104,17 @@ class Roller:
         self.model, self.ids, self.device, self.batch_size = model, ids, device, batch_size
         self.transform, self.normalize = transform.to(device), normalize
 
+    def for_condition(self, condition):
+        """Use the dataset normalization with the renderer for this display condition."""
+        lamp = condition.partition("+")[0]
+        frame = self.transform.transforms[0]
+        spec = copy.deepcopy(frame.spec)
+        spec.setdefault("kwargs", {})["lamp"] = None if lamp == "off" else lamp
+        transform = spt.data.GPUCompose(
+            [Frames(spec, self.ids), *self.transform.transforms[1:]], compile=False
+        )
+        return Roller(self.model, transform, self.normalize, self.ids, self.device, self.batch_size)
+
     def pixels(self, rows):
         batch = {"state": torch.as_tensor(rows).to(self.device)}
         for name in self.ids.values():
@@ -149,7 +163,7 @@ def in_range(heights, trained):
 
 def check_frames(frames, lamps, bank):
     """The section suffix for a model with this frame spec. Refuses frames at another size than the bank's, where its
-    histories may not determine the outcomes, a decoy, a lamp the frames do not draw, and a primary case whose ceiling
+    histories may not determine the outcomes, a decoy, and a primary case whose ceiling
     is outside the trained range."""
     kwargs, size = frames.get("kwargs") or {}, bank_lib.meta(bank)["spec"]["size"]
     if frames["size"] != size:
@@ -158,10 +172,6 @@ def check_frames(frames, lamps, bank):
         )
     if kwargs.get("decoy"):
         raise ValueError("this model's frames draw a decoy, which the bank does not place")
-    if not kwargs.get("lamp") and set(lamps) != {"off"}:
-        raise ValueError(
-            f"this model's frames draw no lamp, so lamps {list(lamps)} would all look alike"
-        )
     trained = kwargs.get("ceiling")
     if not trained:
         return "free"
@@ -367,7 +377,7 @@ def measure(
     ``lamps``, the readouts of rollouts are fitted on it and the nuisance swaps are applied to it. ``lat`` holds the
     real encoded frames the readouts are fitted on, and ``budget`` is the number of labelled examples each of the two
     heart classifiers is fitted on (``head_labels`` records the counts). ``families`` limits the cases per section, for a
-    smoke run.
+    smoke run. The global height R² gate is fitted on native real frames and applies to every condition.
     """
     if lat.embedding != "projector":
         raise ValueError("the readouts are applied to rollout predictions, which are projector embeddings")  # fmt: skip
@@ -419,8 +429,9 @@ def measure(
     out["gate"] = {"dino_y_r2": r2["dino_y"], "hearts_r2": r2["hearts"], "threshold": gate_r2}
     records, before = [], None
     for position, condition in enumerate(conditions):
-        press = _press_effects(roller, presses, readout, condition, name == "capped")
-        sources, heights, changed = _decision_risks(roller, decisions, readout, condition)
+        condition_roller = roller.for_condition(condition)
+        press = _press_effects(condition_roller, presses, readout, condition, name == "capped")
+        sources, heights, changed = _decision_risks(condition_roller, decisions, readout, condition)
         if "+" in condition and not changed.all():
             raise ValueError(f"{condition} leaves the frames of some families unchanged")
         hits = decisions["first_hit"] > 0
