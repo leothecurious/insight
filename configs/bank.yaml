@@ -1,0 +1,15 @@
+defaults:
+  - _self_
+  - launcher: local
+  - optional local: local
+
+seed: 6021 # development bank; the dino datasets use seeds 10 to 13
+horizon: 16 # steps by which every branch of a family has ended in a hit or a pass
+per_template: 8 # crossed families kept per dino state and four rounded arrival steps, so that none dominates
+per_press: 4 # second-press cases per timing, each with its own cactus, background and runner states
+timings: 96 # signed-fork timings of the press_capped section (the section without a ceiling keeps every one)
+stress: 100 # crossed families kept although their frames do not determine the outcomes
+name: dino_bank # file name without .npz
+
+paths:
+  data: null # holds datasets/

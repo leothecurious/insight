@@ -50,6 +50,20 @@ pred_copy:
 pairs:
   suite: colour # colour | t_position
   n: 256
+# Score the model on the Dino bank (insight.metrics.reversals), built by scripts/bank.py; null skips it. Probes are
+# fitted on the real frames of the windows above. A record per family is written beside the results.
+reversals: null
+#  bank: dino_bank # name of the bank file in datasets/
+#  lamps: ["off"] # off | coupled | replay; each selects its renderer
+#  display: null # the lamp the model trained on, among lamps; null takes the one its frames draw, else off
+#  split: evaluation # development | evaluation
+#  families: null # cases per section, for a smoke run
+#  batch_size: 32
+#  gate_r2: 0.5 # native real-frame probe R^2 gate, applied to every condition
+#  real_min: 0.9 # share of real hit and of real pass endpoints the heart classifier must recognise
+#  local_min: 0.5 # share of the true press effect that real frames must show at every bar height; stored, gates nothing
+#  budget: 2000 # labelled examples of each of the two heart classifiers
+
 tag_size: 5 # corner tag of the pair metric and the colour probe; a run trained with a tag uses its own size
 
 # Decode the stamped colour from the latents.

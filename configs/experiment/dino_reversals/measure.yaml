@@ -1,0 +1,16 @@
+# @package _global_
+# Score a Dino model on the bank of scripts/bank.py. The probes are fitted on the real encoded frames of the probe
+# file's 4-frame episodes. The model's own frame settings choose the sections with or without a ceiling.
+windows:
+  frames: 4
+  min_frames: 4
+  n_train: 5000
+  n_val: 1000
+  batch_size: 64
+metrics: []
+pred_copy: null
+pairs: null
+colour: null
+reversals:
+  bank: dino_bank
+  lamps: ["off"]
