@@ -28,18 +28,22 @@ from insight.metrics.latents import Latents, extract
 def get_latents(cfg, train, model, path, train_set, val_set):
     if cfg.latents_path:
         lat = Latents.load(cfg.latents_path)
+        targets = OmegaConf.select(cfg, "data.measure.targets")
+        if targets is not None and lat.target_names != [t.name for t in targets]:
+            raise ValueError(f"{cfg.latents_path} target names do not match measure override")
         if lat.embedding != cfg.embedding:
             raise ValueError(f"{cfg.latents_path} stores {lat.embedding}, expected {cfg.embedding}")
         return lat
 
+    measure = OmegaConf.merge(train.data.measure, OmegaConf.select(cfg, "data.measure") or {})
     frame_columns = {leaf.column for leaf in train.data.frames.leaves.values()}
     if train.data.frames.get("nuisance"):
         frame_columns |= set(train.data.ids.values())
     frame_columns = sorted(frame_columns)
     loader, target, episode, is_train = data.windows_loader(
-        train_set, val_set, frame_columns, train.data.measure, cfg.windows, cfg.seed
+        train_set, val_set, frame_columns, measure, cfg.windows, cfg.seed
     )
-    targets = train.data.measure.targets
+    targets = measure.targets
     out = extract(
         model,
         loader,
@@ -47,6 +51,7 @@ def get_latents(cfg, train, model, path, train_set, val_set):
         cfg.windows.precision,
         cfg.windows.rollout,
         embedding=cfg.embedding,
+        shuffled=cfg.windows.shuffled,
     )
     lat = Latents(
         **out,
