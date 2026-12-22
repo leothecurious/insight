@@ -198,7 +198,26 @@ def test_display_renderer_uses_requested_lamp(bank):
     assert torch.equal(off.for_condition("off").pixels(off_rows), expected)
     coupled = scoring.display(rows, own, donor, "coupled")
     assert torch.equal(native.for_condition("coupled").pixels(coupled), native.pixels(coupled))
-    assert not torch.equal(off.for_condition("coupled").pixels(coupled), expected)
+    assert torch.equal(off.for_condition("coupled").pixels(coupled), native.pixels(coupled))
+    assert not torch.equal(native.pixels(coupled), expected)
     assert torch.equal(
         native.for_condition("off").pixels(scoring.display(rows, donor, own, "off")), expected
     )
+
+
+def test_display_override_must_match_native(bank):
+    from types import SimpleNamespace
+
+    frames = {"size": reversals.SIZE, "kwargs": {"lamp": None}}
+    with pytest.raises(ValueError, match="does not match the native"):
+        scoring.measure(
+            None,
+            SimpleNamespace(embedding="projector"),
+            bank,
+            None,
+            None,
+            None,
+            frames,
+            lamps=("off", "coupled"),
+            display="coupled",
+        )

@@ -384,7 +384,10 @@ def measure(
     name = check_frames(frames, lamps, bank)
     kwargs = frames.get("kwargs") or {}
     ceiling = kwargs.get("ceiling")
-    display = display or kwargs.get("lamp") or "off"
+    native = kwargs.get("lamp") or "off"
+    if display is not None and display != native:
+        raise ValueError(f"display {display} does not match the native {native} renderer")
+    display = native
     if display not in lamps:
         raise ValueError(
             f"the model trained on the {display} lamp, which is not among {list(lamps)}"

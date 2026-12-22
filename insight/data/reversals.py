@@ -735,7 +735,7 @@ def load(path):
 
 def lamp_rows(rows, own, donor, mode):
     """Set the lamp column of ``(..., T, 14)`` rows: action ``t`` of the history (``coupled``) or of its donor
-    (``replay``) lights frame ``t + 1``. ``off`` is dark, which a frame spec with a lamp draws as an unlit disc."""
+    (``replay``) lights frame ``t + 1``. ``off`` clears the bit; the renderer determines whether an icon is drawn."""
     rows = rows.clone()
     rows[..., d.LAMP] = 0.0
     if mode != "off":
