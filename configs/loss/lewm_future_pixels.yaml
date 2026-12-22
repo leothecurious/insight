@@ -8,6 +8,7 @@ forward:
   num_preds: ${wm.num_preds}
   sigreg_weight: 0.09
   beta: ??? # weight of the pixel error, set by each cell
+  latent_weight: 1.0 # set to 0 for pixel prediction with SIGReg
   grad_share_every: 50 # a multiple of trainer.log_every_n_steps; see insight.losses.common.log_step
 regularizers:
   sigreg:

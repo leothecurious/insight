@@ -229,15 +229,16 @@ def lewm_future_pixels(
     num_preds: int,
     sigreg_weight: float,
     beta: float,
+    latent_weight: float = 1.0,
     grad_share_every: int | None = None,
 ) -> dict[str, Any]:
     """``lewm``'s loss plus ``beta`` times the pixel error of decoding its predictions.
 
     The predictions are the teacher-forced ones ``lewm`` scores, made from up to ``history_size`` observed
     frames. Prediction ``t`` is decoded and scored against the frame ``num_preds`` after its context
-    position, the frame its latent target is the embedding of. At ``beta`` 0 the loss and every gradient
-    on ``lewm``'s modules are ``lewm``'s. On the training steps ``grad_share_every`` picks, the two
-    prediction terms' shares of the gradient norm at the frame embeddings and their cosine are logged.
+    position, the frame its latent target is the embedding of. ``latent_weight`` scales the latent
+    prediction term independently of SIGReg. On the training steps ``grad_share_every`` picks, the
+    two prediction terms' shares of the gradient norm at the frame embeddings and their cosine are logged.
     """
     output, emb, pred_emb = _lewm_terms(
         self,
@@ -249,7 +250,8 @@ def lewm_future_pixels(
     output["pixel_loss"] = _pixel_mse_stepwise(
         self.decoder, pred_emb, batch["pixels"][:, num_preds:]
     )
+    latent_term = latent_weight * output["pred_loss"]
     pixel_term = beta * output["pixel_loss"]
-    output["loss"] = output["loss"] + pixel_term
-    terms = {"latent": output["pred_loss"], "pixel": pixel_term}
+    output["loss"] = latent_term + sigreg_weight * output["sigreg_loss"] + pixel_term
+    terms = {"latent": latent_term, "pixel": pixel_term}
     return log_step(self, stage, output, emb, terms, grad_share_every)
