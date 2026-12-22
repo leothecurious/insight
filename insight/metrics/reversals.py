@@ -227,11 +227,14 @@ def measure_decoded_feedback(
     press_families_all = np.unique(press["family"][press["split"] == split_id])
     selected = families_all if families is None else families_all[:families]
     selected_press = press_families_all if families is None else press_families_all[:families]
-    keep = np.isin(part["family"], selected)
-    pkeep = np.isin(press["family"], selected_press)
+    keep = (
+        (part["split"] == split_id)
+        & (part["kind"] == bank_lib.KINDS.index("crossed"))
+        & np.isin(part["family"], selected)
+    )
+    pkeep = (press["split"] == split_id) & np.isin(press["family"], selected_press)
     if not keep.any():
         raise ValueError("no capped decision families match the requested split")
-    kwargs = {"lamp": "off"}
     condition_roller = Roller(model, transform, normalize, ids, device, batch_size).for_condition(
         "off"
     )
@@ -253,6 +256,49 @@ def measure_decoded_feedback(
         )
         native_first = native_first.reshape(feedback_images[:, :, 0].shape)
         first_step_error = float(np.max(np.abs(native_first - feedback_images[:, :, 0])))
+        if kind == "decision":
+            selected_step = int(np.asarray(steps)) - 1
+            selected_latent = torch.as_tensor(native[:, :, 3 + selected_step], device=device)
+            native_selected = (
+                decoder(selected_latent.reshape(-1, selected_latent.shape[-1]))
+                .float()
+                .cpu()
+                .numpy()
+            )
+            native_selected = native_selected.reshape(
+                context.shape[0], candidates.shape[1], *feedback_images.shape[3:]
+            )
+            evidence = {
+                **evidence,
+                "native_selected": native_selected,
+                "feedback_selected": feedback_images[:, :, selected_step],
+            }
+        else:
+            selected_steps = np.asarray(steps).astype(int) - 1
+            native_grid = native.reshape(context.shape[0], 3, 2, native.shape[2], -1)
+            selected_latent = torch.as_tensor(
+                np.stack([native_grid[:, j, :, 3 + selected_steps[j]] for j in range(3)], axis=1),
+                device=device,
+            )
+            native_selected = (
+                decoder(selected_latent.reshape(-1, selected_latent.shape[-1]))
+                .float()
+                .cpu()
+                .numpy()
+            )
+            native_selected = native_selected.reshape(
+                context.shape[0], 3, 2, *feedback_images.shape[3:]
+            )
+            feedback_grid = feedback_images.reshape(
+                context.shape[0], 3, 2, feedback_images.shape[2], *feedback_images.shape[3:]
+            )
+            evidence = {
+                **evidence,
+                "native_selected": native_selected,
+                "feedback_selected": np.stack(
+                    [feedback_grid[:, j, :, selected_steps[j]] for j in range(3)], axis=1
+                ),
+            }
         stem = f"{kind}_{int(index):06d}"
         np.savez_compressed(
             root / f"{stem}.npz",
@@ -308,7 +354,10 @@ def measure_decoded_feedback(
                 ).numpy(),
             },
             endpoint,
-            {"actual_endpoint": actual},
+            {
+                "actual_endpoint": actual,
+                "actual_selected": actual,
+            },
         )
     for i in np.flatnonzero(pkeep):
         context = torch.as_tensor(press["ctx"][i])
@@ -335,12 +384,37 @@ def measure_decoded_feedback(
         action = torch.zeros((before.shape[0], 2), dtype=before.dtype)
         action[::2, 0] = 1.0
         after = bank_lib.simulate(bank_lib.environment(True), before, action)[:, 0]
+        simulated_height = after[:, d.DINO_Y].numpy().reshape(fresh.shape[0], fresh.shape[1], 2)
+        np.testing.assert_allclose(simulated_height, press["height"][i], rtol=0, atol=1e-6)
         after_actual = (
             condition_roller.pixels(after[:, None])
             .cpu()
             .numpy()[:, 0]
             .reshape(*fresh.shape[:2], 2, *fresh_actual.shape[3:])
         )
+        fresh_context = fresh.reshape(-1, *fresh.shape[2:])
+        fresh_own = torch.as_tensor(press["fresh_actions"][i]).repeat(fresh.shape[0], 1)
+        fresh_candidates = torch.tensor([[[1], [0]]], dtype=torch.long).repeat(
+            fresh_context.shape[0], 1, 1
+        )
+        fresh_native, fresh_feedback, fresh_images = decoded_feedback_rollout(
+            model, decoder, condition_roller, fresh_context, fresh_own, fresh_candidates
+        )
+        fresh_native_images = (
+            decoder(
+                torch.as_tensor(fresh_native[:, :, 3], device=device).reshape(
+                    -1, fresh_native.shape[-1]
+                )
+            )
+            .float()
+            .cpu()
+            .numpy()
+        )
+        fresh_native_images = fresh_native_images.reshape(fresh_images.shape)
+        fresh_native_images = fresh_native_images.reshape(
+            *fresh.shape[:2], 2, *fresh_images.shape[3:]
+        )
+        fresh_feedback_images = fresh_images.reshape(*fresh.shape[:2], 2, *fresh_images.shape[3:])
         save_case(
             "press",
             i,
@@ -355,7 +429,14 @@ def measure_decoded_feedback(
                 "true_height": press["height"][i],
             },
             press["step"][i],
-            {"fresh_actual": fresh_actual, "fresh_after": after_actual},
+            {
+                "fresh_actual": fresh_actual,
+                "fresh_after": after_actual,
+                "fresh_native": fresh_native.reshape(*fresh.shape[:2], 2, 4, -1),
+                "fresh_feedback": fresh_feedback.reshape(*fresh.shape[:2], 2, 4, -1),
+                "fresh_native_images": fresh_native_images,
+                "fresh_feedback_images": fresh_feedback_images,
+            },
         )
     manifest = {
         "bank_digest": bank_lib.digest(bank),
@@ -363,7 +444,7 @@ def measure_decoded_feedback(
         "families": selected.tolist(),
         "press_families": selected_press.tolist(),
         "decision_kind": "crossed",
-        "lamp": kwargs["lamp"],
+        "lamp": "off",
         "records": records,
     }
     if provenance:
