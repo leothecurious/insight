@@ -153,7 +153,7 @@ class Roller:
 
 
 @torch.inference_mode()
-def decoded_feedback_rollout(model, decoder, roller, context, own, candidates):
+def _decoded_feedback_rollout_chunk(model, decoder, roller, context, own, candidates):
     """Return native and decoded-image feedback embeddings for one aligned rollout.
 
     ``context`` is ``(B, 3, state)`` and ``candidates`` is ``(B, S, T)``. The
@@ -190,6 +190,23 @@ def decoded_feedback_rollout(model, decoder, roller, context, own, candidates):
     return native, np.concatenate(feedback, axis=2), np.concatenate(decoded_images, axis=2)
 
 
+def decoded_feedback_rollout(model, decoder, roller, context, own, candidates):
+    """Run decoded feedback in bounded context batches."""
+    outputs = []
+    for start in range(0, len(context), roller.batch_size):
+        outputs.append(
+            _decoded_feedback_rollout_chunk(
+                model,
+                decoder,
+                roller,
+                context[start : start + roller.batch_size],
+                own[start : start + roller.batch_size],
+                candidates[start : start + roller.batch_size],
+            )
+        )
+    return tuple(np.concatenate([part[i] for part in outputs], axis=0) for i in range(3))
+
+
 def measure_decoded_feedback(
     model,
     decoder,
@@ -216,6 +233,10 @@ def measure_decoded_feedback(
         raise ValueError("decoded feedback requires an output directory")
     if split not in bank_lib.SPLITS:
         raise ValueError(f"unknown split {split}")
+    if families is not None and families <= 0:
+        raise ValueError("decoded feedback families must be positive")
+    if batch_size <= 0:
+        raise ValueError("decoded feedback batch_size must be positive")
     part = bank_lib.section(bank, "decision_capped")
     press = bank_lib.section(bank, "press_capped")
     split_id = bank_lib.SPLITS.index(split)
@@ -241,9 +262,10 @@ def measure_decoded_feedback(
     decoder = decoder.to(device).eval().requires_grad_(False)
     model = model.to(device).eval().requires_grad_(False)
     root = Path(output)
-    if root.exists() and any(root.iterdir()):
-        raise FileExistsError(f"decoded feedback output is not empty: {root}")
-    root.mkdir(parents=True, exist_ok=True)
+    try:
+        root.mkdir(parents=True, exist_ok=False)
+    except FileExistsError as exc:
+        raise FileExistsError(f"decoded feedback output already exists: {root}") from exc
     records = []
 
     def save_case(kind, index, context, own, candidates, labels, steps, evidence):
@@ -304,7 +326,6 @@ def measure_decoded_feedback(
             root / f"{stem}.npz",
             native=native,
             feedback=feedback,
-            feedback_images=feedback_images,
             first_step_max_abs=np.float32(first_step_error),
             first_step_equal=np.bool_(np.isclose(first_step_error, 0.0, atol=1e-5)),
             **labels,
@@ -355,8 +376,13 @@ def measure_decoded_feedback(
             },
             endpoint,
             {
-                "actual_endpoint": actual,
                 "actual_selected": actual,
+                "candidate_actions": part["schedules"][i, :, : int(endpoint)],
+                "context_actions": part["ctx_actions"][i],
+                "world_order": np.arange(context.shape[0]),
+                "initial_hearts": d._heart_count(
+                    torch.as_tensor(part["ctx"][i, :, -1, d.HEARTS])
+                ).numpy(),
             },
         )
     for i in np.flatnonzero(pkeep):
@@ -374,6 +400,7 @@ def measure_decoded_feedback(
                 axis=0,
             )
         )
+        candidate_actions = np.stack([jump, press["base"][i]], axis=1)
         fresh = torch.as_tensor(press["fresh"][i])
         fresh_last = fresh[:, :, -1].reshape(-1, fresh.shape[-1])
         fresh_actual = (
@@ -386,6 +413,9 @@ def measure_decoded_feedback(
         after = bank_lib.simulate(bank_lib.environment(True), before, action)[:, 0]
         simulated_height = after[:, d.DINO_Y].numpy().reshape(fresh.shape[0], fresh.shape[1], 2)
         np.testing.assert_allclose(simulated_height, press["height"][i], rtol=0, atol=1e-6)
+        actual_hearts = (
+            d._heart_count(after[:, d.HEARTS]).numpy().reshape(fresh.shape[0], fresh.shape[1], 2)
+        )
         after_actual = (
             condition_roller.pixels(after[:, None])
             .cpu()
@@ -431,7 +461,15 @@ def measure_decoded_feedback(
             press["step"][i],
             {
                 "fresh_actual": fresh_actual,
-                "fresh_after": after_actual,
+                "actual_selected": after_actual,
+                "actual_hearts": actual_hearts,
+                "candidate_actions": candidate_actions[:, :, :step],
+                "context_actions": press["ctx_actions"][i],
+                "fresh_actions": press["fresh_actions"][i],
+                "stratum": press["stratum"][i],
+                "ceilings": press["ceilings"][i],
+                "world_order": np.arange(fresh.shape[0]),
+                "initial_hearts": d._heart_count(fresh[:, :, -1, d.HEARTS]).numpy(),
                 "fresh_native": fresh_native.reshape(*fresh.shape[:2], 2, 4, -1),
                 "fresh_feedback": fresh_feedback.reshape(*fresh.shape[:2], 2, 4, -1),
                 "fresh_native_images": fresh_native_images,
@@ -449,7 +487,9 @@ def measure_decoded_feedback(
     }
     if provenance:
         manifest["provenance"] = provenance
-    (root / "decoded_feedback_manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    manifest_path = root / "decoded_feedback_manifest.json"
+    manifest["manifest"] = str(manifest_path)
+    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
     return manifest
 
 

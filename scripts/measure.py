@@ -127,6 +127,14 @@ def measure_decoded_feedback(cfg, train, model, ds, weights_path):
     """Export aligned native and decoded-image feedback artifacts for capped Dino."""
     if not cfg.get("decoded_feedback"):
         return None
+    if cfg.weights == "random":
+        raise ValueError("decoded_feedback requires a trained LeWM checkpoint")
+    target = str(train.model.get("_target_", train.model.get("_target", "")))
+    if "LeWM" not in target:
+        raise ValueError("decoded_feedback requires the pinned LeWM model")
+    environment = str(train.data.get("env", train.data.get("environment", "Dino")))
+    if environment.lower() != "dino":
+        raise ValueError("decoded_feedback requires the Dino environment")
     if (train.data.frames.kwargs or {}).get("lamp") not in (None, "off"):
         raise ValueError("decoded_feedback only supports lamp-off training frames")
     from insight.metrics.reversals import measure_decoded_feedback as export_feedback
@@ -214,7 +222,7 @@ def run(cfg):
         decoded = measure_decoded_feedback(cfg, train, model, dataset, run_dir / cfg.weights)
         if decoded is not None:
             metrics["decoded_feedback"] = {
-                "manifest": str(cfg.decoded_feedback.output or "decoded_feedback"),
+                "manifest": decoded["manifest"],
                 "records": len(decoded["records"]),
                 "bank_digest": decoded["bank_digest"],
             }
