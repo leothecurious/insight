@@ -123,6 +123,31 @@ def measure_reversals(cfg, train, model, lat, ds, records_stem, weights_path):
     return {**scores, "records": str(records_path)}
 
 
+def measure_decoded_feedback(cfg, train, model, ds, weights_path):
+    """Export aligned native and decoded-image feedback artifacts for capped Dino."""
+    if not cfg.get("decoded_feedback"):
+        return None
+    if (train.data.frames.kwargs or {}).get("lamp") not in (None, "off"):
+        raise ValueError("decoded_feedback only supports lamp-off training frames")
+    from insight.metrics.reversals import measure_decoded_feedback as export_feedback
+
+    decoder = swm.wm.utils.load_pretrained(
+        f"{cfg.run}/decoder/{cfg.weights}", cache_dir=cfg.paths.runs
+    )
+    bank_path = Path(swm.data.utils.get_cache_dir(cfg.paths.data, sub_folder="datasets")) / f"{cfg.decoded_feedback.bank}.npz"
+    bank_data = bank.load(bank_path)
+    files = OmegaConf.select(cfg, "data.measure.files") or train.data.measure.get("files")
+    train_set, _ = build(train.data, train.seed, files)
+    dataset = data.side(train_set)[0]
+    out = Path(cfg.decoded_feedback.output or weights_path.parent / "decoded_feedback")
+    return export_feedback(
+        model, decoder, bank_data, dataset.gpu_transform, dataset.transform,
+        OmegaConf.to_container(train.data.ids), split=cfg.decoded_feedback.split,
+        families=cfg.decoded_feedback.families, device=cfg.device,
+        batch_size=cfg.decoded_feedback.batch_size, output=out,
+    )
+
+
 @hydra.main(version_base=None, config_path="../configs", config_name="measure")
 def run(cfg):
     if cfg.get("pred_copy") and cfg.embedding != "projector":
@@ -168,6 +193,10 @@ def run(cfg):
                 run_dir / f"{stem}_reversals",
                 run_dir / cfg.weights,
             )
+        decoded = measure_decoded_feedback(cfg, train, model, dataset, run_dir / cfg.weights)
+        if decoded is not None:
+            metrics["decoded_feedback"] = {"manifest": str(cfg.decoded_feedback.output or "decoded_feedback"),
+                                            "records": len(decoded["records"]), "bank_digest": decoded["bank_digest"]}
     seconds = time.perf_counter() - start
 
     print(json.dumps(metrics, indent=1))
