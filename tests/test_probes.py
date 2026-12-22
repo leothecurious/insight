@@ -25,6 +25,15 @@ def test_eps_spans_exact_to_chance():
         assert lo <= res["eps"] <= hi, res
 
 
+def test_linear_probe_reads_weak_directions_of_float32_embeddings():
+    """A float32 least squares drops this direction, which scores a readable target as lost."""
+    strong, weak = np.random.default_rng(0).normal(size=(2, 4000))
+    X = np.stack([strong, strong + 1e-4 * weak], 1).astype(np.float32)
+    tr, te = slice(0, 3000), slice(3000, None)
+    res = probes.probe_errors("linear", X[tr], weak[tr], X[te], weak[te], False, control=1.0)
+    assert res["r2"] > 0.99, res
+
+
 class PixelEncoder(torch.nn.Module):
     """Reads a position stored in a frame's channels."""
 
@@ -114,6 +123,54 @@ def test_first_frame_rollout_joint_position_rmse():
     np.testing.assert_allclose(result["r"], 0.05 / center_steps.mean(), atol=1e-6)
 
 
+@pytest.mark.parametrize("history", [1, 3])
+def test_rollout_readouts_score_each_step_against_the_state_after_the_last_context_frame(history):
+    """Pairing the context's last frame with the previous action, or cutting the predictions and the
+    targets at different frames, would still give plausible rollouts and readouts."""
+
+    class TranslateHistory(Translate):
+        num_frames = history
+
+    gen = torch.Generator().manual_seed(0)
+    n, steps = 40, history + 2
+    positions = torch.rand(n, steps, 2, generator=gen)
+    action = 0.1 * torch.rand(n, steps, 2, generator=gen)
+    batch = {
+        "pixels": positions[..., None, None],
+        "action": action,
+        "valid": torch.ones(n, steps, dtype=torch.bool),
+    }
+    model = LeWM(PixelEncoder(), TranslateHistory(), torch.nn.Identity())
+    extracted = extract(model, [batch], Passthrough(), rollout=True)
+    expected = positions.clone()
+    for t in range(history, steps):
+        expected[:, t] = expected[:, t - 1] + action[:, t - 1]
+    torch.testing.assert_close(extracted["predicted_z"], expected)
+
+    lat = Latents(
+        **extracted,
+        target=expected.flip(-1),
+        episode=torch.arange(n),
+        train=torch.arange(n) < 30,
+        target_names=["dot_y", "dot_x"],
+        target_angle=[False, False],
+        target_group=["state", "state"],
+    )
+    result = suite.run(
+        lat, [{"name": "rollout_probe"}, {"name": "rollout_state_probe", "kinds": ["linear"]}]
+    )
+    assert result["rollout_probe"]["n_test_per_step"] == [10, 10, 10]
+    # The predictions equal the true positions, so a readout aligned with the targets is exact.
+    assert result["rollout_probe"]["mean_rmse"] < 1e-6
+    for name in ("dot_x", "dot_y"):
+        scores = result["rollout_state_probe"][name]["linear_w1"]
+        assert scores["mae"] < 1e-5
+        # One entry per step from the last context frame on; context frames are not rollout steps.
+        assert len(scores["per_step"]) == 3
+        assert scores["per_step"][0] is None
+        assert all(step["mae"] < 1e-5 for step in scores["per_step"][1:])
+
+
 @pytest.mark.parametrize(("lag", "readable"), [(1, True), (0, False)])
 def test_action_probe_reads_only_the_actions_already_taken(lag, readable):
     """An off-by-one would drop the action that reached a frame, or add the one that leaves it."""
@@ -135,6 +192,34 @@ def test_action_probe_reads_only_the_actions_already_taken(lag, readable):
     )
     r = suite.run(lat, [{"name": "action_probe"}])["action_probe"]["r"]
     assert r < 1e-3 if readable else r > 0.9
+
+
+def test_rollout_probe_per_step_and_observed_fits():
+    """A per-step readout scored on another step's frames reads exact steps as wrong, and an
+    ``observed`` fit that reads the rollout embeddings repeats the shared fit.
+
+    Step s predicts the position shifted by 0.25 s in y and the observed embeddings hold it unshifted,
+    so each step's own readout is exact and the observed one errs by the shift.
+    """
+    grid = torch.tensor([0.125, 0.375, 0.625, 0.875])
+    target = torch.cartesian_prod(grid, grid)[:, None].repeat(1, 2, 1)
+    n = len(target)
+    lat = Latents(
+        z=target,
+        action=torch.zeros(n, 2, 2),
+        valid=torch.ones(n, 2, dtype=torch.bool),
+        target=target,
+        episode=torch.arange(n),
+        train=torch.arange(n) < 12,
+        target_names=["dot_x", "dot_y"],
+        target_angle=[False, False],
+        target_group=["state", "state"],
+        predicted_z=target + torch.tensor([[0.0, 0.0], [0.0, 0.25]]),
+    )
+    metric = {"name": "rollout_probe", "fits": ["per_step", "observed"]}
+    fits = suite.run(lat, [metric])["rollout_probe"]["fits"]
+    np.testing.assert_allclose(fits["per_step"]["rmse_per_step"], [0.0, 0.0], atol=1e-6)
+    np.testing.assert_allclose(fits["observed"]["rmse_per_step"], [0.0, 0.25], atol=1e-6)
 
 
 def test_rollout_probe_reads_each_dot_from_its_own_targets():

@@ -195,3 +195,64 @@ def test_discrete_rollout_head_uses_training_support(bank, monkeypatch):
     unsupported["press_capped.ceilings"].flat[0] = 0.9
     with pytest.raises(ValueError, match="trained levels"):
         scoring.check_frames(frames, ["off"], unsupported)
+
+
+def test_display_renderer_uses_requested_lamp(bank):
+    """The same physical rows render identically off, whatever the training display."""
+    import stable_pretraining as spt
+    from omegaconf import OmegaConf
+    from stable_pretraining.data import dataset_stats, gpu_transforms
+
+    from insight.data.frames import Frames
+
+    cfg = OmegaConf.load("configs/data/dino.yaml")
+    cfg.frames.size = reversals.SIZE
+    ids = OmegaConf.to_container(cfg.ids)
+    spec = OmegaConf.to_container(cfg.frames, resolve=True)
+    rows = torch.as_tensor(reversals.section(bank, "decision_capped")["ctx"][:1, 0])
+    own = torch.tensor([[0, 1]])
+    donor = 1 - own
+
+    def roller(lamp):
+        spec["kwargs"]["lamp"] = lamp
+        transform = spt.data.GPUCompose(
+            [
+                Frames(spec.copy() | {"kwargs": spec["kwargs"].copy()}, ids),
+                gpu_transforms.GPUNormalize(
+                    **dataset_stats.ImageNet, source="pixels", target="pixels"
+                ),
+            ],
+            compile=False,
+        )
+        return scoring.Roller(None, transform, None, ids, "cpu", 4)
+
+    off, native = roller(None), roller("coupled")
+    off_rows = scoring.display(rows, own, donor, "off")
+    expected = off.pixels(off_rows)
+    assert torch.equal(native.for_condition("off").pixels(off_rows), expected)
+    assert torch.equal(off.for_condition("off").pixels(off_rows), expected)
+    coupled = scoring.display(rows, own, donor, "coupled")
+    assert torch.equal(native.for_condition("coupled").pixels(coupled), native.pixels(coupled))
+    assert torch.equal(off.for_condition("coupled").pixels(coupled), native.pixels(coupled))
+    assert not torch.equal(native.pixels(coupled), expected)
+    assert torch.equal(
+        native.for_condition("off").pixels(scoring.display(rows, donor, own, "off")), expected
+    )
+
+
+def test_display_override_must_match_native(bank):
+    from types import SimpleNamespace
+
+    frames = {"size": reversals.SIZE, "kwargs": {"lamp": None}}
+    with pytest.raises(ValueError, match="does not match the native"):
+        scoring.measure(
+            None,
+            SimpleNamespace(embedding="projector"),
+            bank,
+            None,
+            None,
+            None,
+            frames,
+            lamps=("off", "coupled"),
+            display="coupled",
+        )

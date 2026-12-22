@@ -12,10 +12,10 @@ import torch
 
 
 def side(x):
-    """Dataset and episodes of one side of a ``build`` split: a ``Subset`` of an episode split, or a whole dataset."""
+    """Dataset and episodes with clips of one side of a ``build`` split: a ``Subset`` of an episode split, or a whole dataset."""
     if isinstance(x, spt.data.Subset):
         return x.dataset, np.unique([x.dataset.clip_indices[i][0] for i in x.indices])
-    return x, np.arange(len(x.lengths))
+    return x, np.unique([ep for ep, _ in x.clip_indices])
 
 
 def sample_windows(ds, episodes, num_frames, min_frames, start, n, seed):

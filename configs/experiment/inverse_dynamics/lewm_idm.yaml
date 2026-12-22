@@ -1,0 +1,10 @@
+# @package _global_
+# Compared with LeWM (loss=lewm): the same SIGReg weight, plus the inverse term at weight 1 on the
+# action-contrastive-jepa head, so the inverse term is the only change. Data is chosen on the command line
+# (data=pusht or data=dino).
+defaults:
+  - override /loss: inverse_dynamics
+loss:
+  forward:
+    sigreg_weight: 0.09
+    inverse_weight: 1.0

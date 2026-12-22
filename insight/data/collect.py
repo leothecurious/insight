@@ -47,10 +47,11 @@ def collect(path, frames, policy, sequences, steps, seed, first_episode, chunk, 
         for first in range(0, sequences, chunk):
             state = env.reset(seed=seed) if first == 0 else env.reset()
             actions = policy(chunk, steps, float(env.action_high), rng).to(env.device)
-            states = [state.clone()]
-            for t in range(steps):
-                states.append(env.step(actions[:, t], states=None, frames=None)["state"].clone())
-            states = torch.stack(states, 1)
+            states = state.unsqueeze(1)
+            if steps:
+                states = torch.cat(
+                    [states, env.step(actions, frames=None, state=False)["states"]], 1
+                )
             columns = {
                 name: x.reshape(chunk, length, -1).cpu().numpy()
                 for name, x in frames.columns(states.reshape(-1)).items()

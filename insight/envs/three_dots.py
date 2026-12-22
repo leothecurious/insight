@@ -92,7 +92,7 @@ class ThreeDots(snv.Env):
             move, random_move = move * active[:, None], random_move * active[:, None]
         rows[:, :2] = (rows[:, :2] + move).clamp(MARGIN, 1 - MARGIN)
         rows[:, 2:4] = (rows[:, 2:4] + random_move).clamp(MARGIN, 1 - MARGIN)
-        return snv.StepResult({"state": self.get_state()}, batch_size=[self.num_envs])
+        return self._step_result(self.get_state())
 
     @torch.no_grad()
     def _render(

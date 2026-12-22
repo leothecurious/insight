@@ -1,0 +1,10 @@
+# @package _global_
+# Compared with smwm: Dino's data and the release's inverse strength. The release trains the head on raw 0/1
+# jumps at weight 1, and insight z-scores the action, which multiplies the squared error by 1 / sigma^2 = 4 for
+# p = 0.5 (sigma = 0.5), so the weight is scaled by sigma^2 = 0.25.
+defaults:
+  - /experiment/inverse_dynamics/smwm
+  - override /data: dino
+loss:
+  forward:
+    inverse_weight: 0.25

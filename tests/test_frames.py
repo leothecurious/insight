@@ -4,12 +4,12 @@ from torch.utils.data import DataLoader
 from toy import DEVICE, agent_position, build_toy_dot, build_toy_tworoom, draw, rgb
 
 
-def test_dot_frames_follow_state_rows(tmp_path, monkeypatch):
+def test_dot_frames_follow_state_rows(tmp_path):
     """Collect, write, load and render a tiny moving-dot set: each frame draws its own row's dot.
 
     A wrong column, leaf, axis order or (B, T) layout puts the dot away from its row's position.
     """
-    batch = draw(build_toy_dot(tmp_path, monkeypatch))
+    batch = draw(build_toy_dot(tmp_path))
 
     weight = rgb(batch["pixels"])[:, :, 0]  # (B, T, H, W): the dot, grey in every channel
     size = weight.shape[-1]
@@ -24,13 +24,13 @@ def test_dot_frames_follow_state_rows(tmp_path, monkeypatch):
     )
 
 
-def test_tworoom_frames_follow_state_rows(tmp_path, monkeypatch):
+def test_tworoom_frames_follow_state_rows(tmp_path):
     """Collect, write, load and render a toy TwoRoom file: each frame draws its own row's agent.
 
     A wrong column, leaf or (B, T) layout puts the agent on another row's position, more than
     10 px away.
     """
-    train = build_toy_tworoom(tmp_path, monkeypatch)
+    train = build_toy_tworoom(tmp_path)
 
     batch = next(iter(DataLoader(train, batch_size=len(train))))
     gpu_transform = train.dataset.gpu_transform.to(DEVICE)  # spt does this on the first batch
