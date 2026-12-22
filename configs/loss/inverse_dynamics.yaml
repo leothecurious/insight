@@ -1,0 +1,19 @@
+# LeWM plus an inverse-dynamics term: a head regresses the executed action from consecutive frame embeddings.
+# The head defaults to action-contrastive-jepa's. Each experiment sets the two weights.
+forward:
+  _target_: insight.losses.inverse_dynamics.inverse_dynamics
+  _partial_: true
+  history_size: ${wm.history_size}
+  num_preds: ${wm.num_preds}
+  sigreg_weight: ???
+  inverse_weight: ???
+regularizers:
+  sigreg:
+    _target_: stable_worldmodel.wm.loss.SIGReg
+modules:
+  inverse_head:
+    _target_: insight.losses.inverse_dynamics.InverseDynamicsHead
+    latent_dim: ${embed_dim}
+    action_dim: ${model.action_encoder.input_dim} # the action block of one step, set by train.py
+    hidden_dim: 512
+    depth: 2 # hidden layers

@@ -1,0 +1,9 @@
+# @package _global_
+# Measure a model with a multi-frame history: rollout_state_probe on its open-loop predictions from the
+# first context frames and state_probe on its encoder latents, both reading the data config's targets
+# in the state group.
+windows:
+  rollout: true
+metrics:
+  - {name: state_probe, groups: [state], kinds: [linear, mlp], windows: [1]}
+  - {name: rollout_state_probe, groups: [state], kinds: [linear, mlp]}

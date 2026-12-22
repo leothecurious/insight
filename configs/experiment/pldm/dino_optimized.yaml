@@ -1,0 +1,16 @@
+# @package _global_
+# PLDM with the MotionJEPA release's tuned Dino weights (configs/dino_pldm_optimized.yaml). Compared with
+# dino_default it raises the temporal variance and covariance and sets the inverse term on; tuning changed
+# these together. Data is chosen on the command line (data=dino, or data=pusht for a smoke).
+defaults:
+  - override /loss: pldm
+loss:
+  forward:
+    std_weight: 18.0
+    cov_weight: 12.0
+    temp_align_weight: 0.2
+    std_t_weight: 20.0
+    cov_t_weight: 50.0
+    # The release's 1.0 acts on raw 0/1 jumps. The z-scored jumps here have four times their variance, so
+    # the same error costs four times as much and 0.25 matches the release's strength.
+    idm_weight: 0.25

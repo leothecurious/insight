@@ -30,6 +30,7 @@ from torchvision.transforms.v2.functional import normalize
 from insight.data.frames import Frames
 from insight.data.nuisance import CornerSquare
 from insight.metrics import probes, stimuli
+from insight.metrics.data import side
 
 REPS = ("backbone", "projection")
 
@@ -66,13 +67,14 @@ def render(frames, columns, device, chunk=512):
 
 
 def sample_frames(frames, ds, n, seed, device):
-    """One random row from each of ``n`` random episodes of ``ds``, drawn through ``frames``.
+    """One random row from each of ``n`` random episodes of ``ds`` that have clips, drawn through ``frames``.
 
     Frames of one episode look alike, so two from the same episode would pair as different content.
     A dataset with fewer than ``n`` episodes gives one frame each.
     """
     rng = np.random.default_rng(seed)
-    episodes = rng.choice(len(ds.lengths), min(n, len(ds.lengths)), replace=False)
+    episodes = side(ds)[1]
+    episodes = rng.choice(episodes, min(n, len(episodes)), replace=False)
     # A chunk holds whole frameskip blocks; its first row is the frame.
     starts = rng.integers(ds.lengths[episodes] - ds.frameskip + 1)
     chunks = ds.load_chunk(episodes, starts, starts + ds.frameskip)

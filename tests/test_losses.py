@@ -346,6 +346,47 @@ def test_grounded_pixel_gradient_reaches_only_the_reset_frames():
     assert grad_rest[:, [0, 2, 3]].abs().sum() == 0  # frames 1, 3 and 4
 
 
+def test_future_pixels_scores_each_prediction_against_the_frame_num_preds_later():
+    """Prediction t, made from the context up to frame t, is decoded and scored against frame
+    t + num_preds, and the pixel term's gradient reaches only the context frames, never the frames that
+    are only targets. Targets off by one would train without error, as would a decoder fed the target
+    frames' embeddings."""
+    from insight.losses.lewm import lewm_future_pixels
+
+    history, num_preds = 3, 2
+    frames = history + num_preds
+    first = torch.randn(B, 1, D, requires_grad=True)
+    rest = torch.randn(B, frames - 1, D, requires_grad=True)
+    module, batch = sequence_module(first, rest, torch.randn(B, frames, D))
+    batch["pixels"] = torch.randn(B, frames, 3, 2, 2)
+    module.decoder = torch.nn.Sequential(torch.nn.Linear(D, 12), torch.nn.Unflatten(1, (3, 2, 2)))
+    output = lewm_future_pixels(
+        module,
+        batch,
+        "fit",
+        history_size=history,
+        num_preds=num_preds,
+        sigreg_weight=0.0,
+        beta=1.0,
+        latent_weight=0.0,
+    )
+    emb = torch.cat([first, rest], 1)
+    pred = module.model.predict(emb[:, :history], batch["action"][:, :history])
+    expected = torch.stack(
+        [
+            (module.decoder(pred[:, t]) - batch["pixels"][:, t + num_preds]).pow(2).mean()
+            for t in range(history)
+        ]
+    ).mean()
+    torch.testing.assert_close(output["pixel_loss"], expected, rtol=1e-5, atol=1e-7)
+    torch.testing.assert_close(output["loss"], expected, rtol=1e-5, atol=1e-7)
+
+    grad_first, grad_rest = torch.autograd.grad(output["loss"], [first, rest])
+    assert grad_first.abs().sum() > 0
+    assert (grad_rest[:, : history - 1].flatten(2).abs().sum(-1) > 0).all()
+    assert grad_rest[:, history - 1 :].abs().sum() == 0
+
+
 def test_observed_lewm_predicts_each_frame_from_the_one_before_only():
     """The observed-frame control must see one frame per prediction; a predictor given the whole window
     would attend to earlier frames and change the context as well as the horizon."""
@@ -428,11 +469,11 @@ def test_sobal_rssm_experiments_keep_the_settings_of_their_code(condition):
     assert cfg.model.zero_init_z is False
 
 
-def motionjepa_module():
-    """The model, loss modules and forward the motionjepa loss config wires, as scripts/train.py builds them."""
+def loss_module(*overrides):
+    """The model, loss modules and forward a loss config wires, as scripts/train.py builds them."""
     torch.manual_seed(0)
     with initialize_config_dir(str(CONFIGS), version_base=None):
-        cfg = compose("train", overrides=["loss=motionjepa", "model.action_encoder.input_dim=2"])
+        cfg = compose("train", overrides=["model.action_encoder.input_dim=2", *overrides])
     models = {"model": instantiate(cfg.model)}
     models |= {name: instantiate(c) for name, c in cfg.loss.modules.items()}
     models |= {name: instantiate(c) for name, c in cfg.loss.regularizers.items()}
@@ -446,7 +487,7 @@ def test_motionjepa_trains_both_branches_on_signed_differences_of_consecutive_fr
     prediction from that pair's two embeddings, with gradient on both sides of every pair. An auxiliary
     term left out of the loss, a detached target or source embedding, or a pairing off by one would train
     and log without error."""
-    module, batch, cfg, forward = motionjepa_module()
+    module, batch, cfg, forward = loss_module("loss=motionjepa")
     output = forward(module, batch, "fit")
 
     emb = output["emb"]
@@ -498,3 +539,34 @@ def test_motionjepa_trains_both_branches_on_signed_differences_of_consecutive_fr
     grad = torch.autograd.grad(output["pred_loss"], emb)[0]
     assert grad[:, 0].abs().sum() > 0  # the main prediction reads the first frame's embedding
     assert grad[:, -1].abs().sum() > 0  # and its target stays in the graph
+
+
+def test_inverse_dynamics_scores_action_t_on_the_pair_t_t_plus_one_and_trains_every_frame():
+    """The head must read frames t and t + 1 and be scored against action t, with the window's last action
+    unused, and the term must reach the embedding of every frame, both as the start and as the end of a
+    pair. A pairing off by one or a detached end would train and log without error."""
+    module, batch, _, forward = loss_module("+experiment=inverse_dynamics/lewm_idm")
+    action = batch["action"].clone()
+    output = forward(module, batch, "fit")
+
+    emb = output["emb"]
+    expected = torch.stack(
+        [
+            (module.inverse_head(emb[:, t], emb[:, t + 1]) - action[:, t]).pow(2).mean()
+            for t in range(emb.shape[1] - 1)
+        ]
+    ).mean()
+    torch.testing.assert_close(output["inverse_loss"], expected)
+    grad = torch.autograd.grad(output["inverse_loss"], emb)[0]
+    assert (grad.abs().sum((0, 2)) > 0).all()
+
+
+def test_pldm_temporal_covariance_ignores_offsets_that_do_not_vary_over_time():
+    """The temporal terms read each sample's embeddings across time, so frames repeated over time have
+    zero temporal covariance. Terms left with the time mean in them, as stable-worldmodel's ``PLDMLoss``
+    computes them, would penalize each sample's offset and still train and log without error."""
+    module, batch, _, forward = loss_module("+experiment=pldm/dino_optimized")
+    batch["pixels"] = batch["pixels"][:, :1].expand_as(batch["pixels"])
+    output = forward(module, batch, "fit")
+
+    assert output["cov_t_loss"].abs() < 1e-6

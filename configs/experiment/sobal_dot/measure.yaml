@@ -13,9 +13,10 @@ windows:
   batch_size: 256
 # The rollout readouts run before state_probe, whose idle worker processes keep their memory.
 metrics:
-  - {name: rollout_probe}
+  - {name: rollout_probe, fits: [per_step, shared_matched, observed]}
   - {name: shuffled_rollout_probe}
   - {name: action_probe}
+  - {name: latent_spread}
   - {name: state_probe, groups: [state], kinds: [linear, mlp], windows: [1]}
   - {name: rank_spectrum, frame: null, max_frames: 20000}
 pairs: null
