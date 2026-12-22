@@ -89,11 +89,6 @@ def hearts_of(rows):
     return d._heart_count(rows[..., d.HEARTS])
 
 
-def draw(env, rows):
-    """The ``(n, 3, 112, 112)`` uint8 frames of ``(n, 14)`` rows."""
-    return env._draw(rows[:, env._drawn], SIZE).mul(255).round().to(torch.uint8)
-
-
 def plans(presses, horizon):
     """0/1 schedules ``(n, horizon)`` from tuples of 1-based press steps."""
     out = torch.zeros(len(presses), horizon, dtype=torch.uint8)
@@ -502,7 +497,9 @@ def same_frame_heights(env, ceiling, points=400):
     rows[:, d.CEILING] = torch.cat(
         [torch.linspace(LOWEST, 1 - 1e-4, points - 1), torch.tensor([ceiling])]
     )
-    frames = torch.cat([draw(env, part).flatten(1) for part in rows.split(64)])
+    frames = torch.cat(
+        [env.render(part[:, env._drawn], size=SIZE).flatten(1) for part in rows.split(64)]
+    )
     return rows[(frames == frames[-1]).all(1), d.CEILING]
 
 
