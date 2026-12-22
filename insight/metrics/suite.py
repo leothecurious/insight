@@ -24,6 +24,7 @@ from sklearn.metrics import r2_score
 from sklearn.utils.parallel import Parallel, delayed
 
 from insight.metrics import probes
+from insight.metrics.reference_probe import reference_probe
 
 
 def _frames(lat, min_t=0):
@@ -264,6 +265,8 @@ def frame_probe(lat, **params):
 
 def shuffled_rollout_probe(lat, **params):
     """``rollout_probe``'s readout, fitted as there, scored on rollouts from another window's context."""
+    if lat.shuffled_z is None:
+        raise ValueError("shuffled_rollout_probe requires shuffled rollout extraction")
     test_shuffled = torch.where(lat.train[:, None, None], lat.predicted_z, lat.shuffled_z)
     return rollout_probe(replace(lat, predicted_z=test_shuffled), **params)
 
@@ -359,6 +362,7 @@ METRICS = {
     f.__name__: f
     for f in (
         state_probe,
+        reference_probe,
         rollout_probe,
         rollout_state_probe,
         frame_probe,

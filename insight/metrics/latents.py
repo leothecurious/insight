@@ -47,7 +47,16 @@ class Latents:
 
 
 @torch.inference_mode()
-def extract(model, loader, transform, precision="fp32", rollout=False, *, embedding="projector"):
+def extract(
+    model,
+    loader,
+    transform,
+    precision="fp32",
+    rollout=False,
+    *,
+    embedding="projector",
+    shuffled=True,
+):
     """Draw and encode every frame of each window. Returns z, action and valid.
 
     ``transform`` is the dataset's ``gpu_transform``, which turns the state rows of a batch into
@@ -70,7 +79,9 @@ def extract(model, loader, transform, precision="fp32", rollout=False, *, embedd
     out = {"z": [], "action": [], "valid": []}
     if rollout:
         history = model.predictor.num_frames
-        out["predicted_z"], out["shuffled_z"] = [], []
+        out["predicted_z"] = []
+        if shuffled:
+            out["shuffled_z"] = []
     for batch in loader:
         batch = {k: v.to(device, non_blocking=True) for k, v in batch.items()}
         pixels = transform(batch)["pixels"]
@@ -87,14 +98,16 @@ def extract(model, loader, transform, precision="fp32", rollout=False, *, embedd
                 actions = batch["action"][:, None, :-1]
                 past, candidates = actions[:, :, : history - 1], actions[:, :, history - 1 :]
                 # The fork gives both rollouts the same random draws, for models that sample.
-                with torch.random.fork_rng([device] if device.type == "cuda" else []):
-                    shuffled = model.rollout(
-                        {"pixels": context.roll(1, 0), "action_history": past.roll(1, 0)},
-                        candidates,
-                    )
+                if shuffled:
+                    with torch.random.fork_rng([device] if device.type == "cuda" else []):
+                        shuffled_result = model.rollout(
+                            {"pixels": context.roll(1, 0), "action_history": past.roll(1, 0)},
+                            candidates,
+                        )
                 predicted = model.rollout({"pixels": context, "action_history": past}, candidates)
                 out["predicted_z"].append(predicted["predicted_emb"][:, 0].float().cpu())
-                out["shuffled_z"].append(shuffled["predicted_emb"][:, 0].float().cpu())
+                if shuffled:
+                    out["shuffled_z"].append(shuffled_result["predicted_emb"][:, 0].float().cpu())
         out["z"].append(z.float().cpu())
         out["action"].append(batch["action"].cpu())
         out["valid"].append(batch["valid"].cpu())

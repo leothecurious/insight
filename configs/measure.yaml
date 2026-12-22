@@ -33,6 +33,7 @@ windows:
   precision: fp32 # fp32 | bf16 | fp16
   # also predict each window from its first context frames (the predictor's history), the actions
   # between them and the actions after (the rollout_probe and shuffled_rollout_probe metrics)
+  shuffled: true # also extract shuffled rollouts when rollout is enabled
   rollout: false
   batch_size: 16
   num_workers: 0
