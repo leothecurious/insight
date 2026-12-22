@@ -162,6 +162,41 @@ def test_every_fork_has_both_signs_and_no_constant_interaction_wins(bank):
     assert balanced["constant"]["rmse"] >= balanced["constant"]["zero_rmse"] - 1e-9
 
 
+def test_discrete_rollout_head_uses_training_support(bank, monkeypatch):
+    """The rollout readout must see the same ceiling support and start filter as training."""
+    levels = [0.8, 0.86, 0.95, 0.995]
+
+    class Recorder:
+        def rollout(self, rows, own, candidates):
+            self.starts = rows[:, 0]
+            return np.zeros((len(rows), 1, 3 + candidates.shape[-1], 2))
+
+    monkeypatch.setattr(scoring, "fit_classifier", lambda x, y: (x, y))
+    roller = Recorder()
+    x, y = scoring.rollout_head(roller, [0.8, 0.995], 8, 256, 0, "off", levels)
+    assert len(x) == len(y) == 256
+    assert (roller.starts[:, d.DINO_Y] <= min(levels)).all()
+    observed = roller.starts[:, d.CEILING].numpy()
+    assert np.isclose(observed[:, None], levels, rtol=0, atol=1e-6).any(1).all()
+    assert all(np.isclose(observed, level).any() for level in levels)
+
+    continuous = Recorder()
+    x, y = scoring.rollout_head(continuous, [0.8, 0.995], 8, 256, 0, "off")
+    assert len(x) == len(y) == 256
+    assert (continuous.starts[:, d.DINO_Y] <= 0.8).all()
+    bars = continuous.starts[:, d.CEILING].numpy()
+    assert ((bars >= 0.8) & (bars <= 0.995)).all()
+    assert (~np.isclose(bars[:, None], levels, rtol=0, atol=1e-6).any(1)).any()
+
+    frames = {"size": reversals.SIZE, "kwargs": {"ceiling": [0.8, 0.995], "ceiling_levels": levels}}
+    assert scoring.check_frames(frames, ["off"], bank) == "capped"
+    unsupported = dict(bank)
+    unsupported["press_capped.ceilings"] = bank["press_capped.ceilings"].copy()
+    unsupported["press_capped.ceilings"].flat[0] = 0.9
+    with pytest.raises(ValueError, match="trained levels"):
+        scoring.check_frames(frames, ["off"], unsupported)
+
+
 def test_display_renderer_uses_requested_lamp(bank):
     """The same physical rows render identically off, whatever the training display."""
     import stable_pretraining as spt

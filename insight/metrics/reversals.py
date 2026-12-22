@@ -29,6 +29,7 @@ import copy
 import hashlib
 
 import numpy as np
+import stable_envs as snv
 import stable_pretraining as spt
 import torch
 from sklearn.linear_model import LogisticRegression
@@ -180,6 +181,9 @@ def check_frames(frames, lamps, bank):
     heights = np.unique(np.concatenate([x.ravel() for x in used]))
     if not in_range(heights, trained).all():
         raise ValueError(f"the bank's ceilings {heights} leave the trained range {list(trained)}")
+    levels = kwargs.get("ceiling_levels")
+    if levels and not np.isclose(heights[:, None], levels, rtol=0, atol=1e-6).any(axis=1).all():
+        raise ValueError(f"the bank's ceilings {heights} leave the trained levels {list(levels)}")
     return "capped"
 
 
@@ -335,17 +339,20 @@ def local_contrast(part, real, threshold):
     return {"by_bar": by_bar, "min": low, "threshold": threshold, "passed": bool(low >= threshold)}
 
 
-def rollout_head(roller, ceiling, horizon, n, seed, condition):
+def rollout_head(roller, ceiling, horizon, n, seed, condition, ceiling_levels=None):
     """A heart classifier fitted on predicted frames, one random step each, of ``n`` random rollouts from natural starts
     with the runner below its bar, shown under ``condition``. Starts are drawn until ``n`` of them are valid."""
-    env = bank_lib.environment(bool(ceiling))
+    env = (
+        snv.make("Dino", num_envs=1, device="cpu", ceiling=ceiling, ceiling_levels=ceiling_levels)
+        if ceiling
+        else bank_lib.environment(False)
+    )
     rng = np.random.default_rng([seed, 2**30])
     rows = []
     while sum(map(len, rows)) < n:
         start = env._start(n, rng)
         if ceiling:
-            start[:, d.CEILING] = torch.from_numpy(rng.uniform(*ceiling, size=n)).float()
-            start = start[start[:, d.DINO_Y] < start[:, d.CEILING]]
+            start = start[start[:, d.DINO_Y] <= min(ceiling_levels or ceiling)]
         rows.append(start)
     rows = torch.cat(rows)[:n]
     commands = (rng.random((n, 2 + horizon)) < 0.5).astype(np.uint8)
@@ -401,7 +408,9 @@ def measure(
     horizon = spec["horizon"]
     roller = Roller(model, transform, normalize, ids, device, batch_size)
     readout, r2 = fit_readouts(lat, budget, seed=seed)
-    readout["rollout_classifier"] = rollout_head(roller, ceiling, horizon, budget, seed, display)
+    readout["rollout_classifier"] = rollout_head(
+        roller, ceiling, horizon, budget, seed, display, kwargs.get("ceiling_levels")
+    )
     heads = {k: head_identity(v) for k, v in sorted(readout.items())}
     shared = {
         "bank": bank_lib.digest(bank), "spec": spec, "checkpoint": checkpoint, "checkpoint_sha256": checkpoint_hash,
