@@ -77,4 +77,4 @@ tests/       regression tests for silent failures
 
 ## License
 
-MIT, except `insight/envs/dino.py`, which adapts the MotionJEPA Dino game ([mkarmann/motion-jepa](https://github.com/mkarmann/motion-jepa), CC BY-NC 4.0) and is non-commercial.
+MIT, except `insight/envs/dino.py` and `insight/losses/pldm.py`, which adapt the MotionJEPA Dino game and PLDM loss ([mkarmann/motion-jepa](https://github.com/mkarmann/motion-jepa), CC BY-NC 4.0) and are non-commercial.

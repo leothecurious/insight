@@ -518,3 +518,14 @@ def test_inverse_dynamics_scores_action_t_on_the_pair_t_t_plus_one_and_trains_ev
     torch.testing.assert_close(output["inverse_loss"], expected)
     grad = torch.autograd.grad(output["inverse_loss"], emb)[0]
     assert (grad.abs().sum((0, 2)) > 0).all()
+
+
+def test_pldm_temporal_covariance_ignores_offsets_that_do_not_vary_over_time():
+    """The temporal terms read each sample's embeddings across time, so frames repeated over time have
+    zero temporal covariance. Terms left with the time mean in them, as stable-worldmodel's ``PLDMLoss``
+    computes them, would penalize each sample's offset and still train and log without error."""
+    module, batch, _, forward = loss_module("+experiment=pldm/dino_optimized")
+    batch["pixels"] = batch["pixels"][:, :1].expand_as(batch["pixels"])
+    output = forward(module, batch, "fit")
+
+    assert output["cov_t_loss"].abs() < 1e-6
