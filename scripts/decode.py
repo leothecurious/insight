@@ -103,7 +103,7 @@ def decode_run(cfg, name):
         references = (
             ("rollout", dec[:, 1:]),
             ("no_dot", background.expand_as(true)),
-            ("copy_first", true[:, :1].expand_as(true)),
+            ("copy_first", pixels[:, :1].expand_as(true)),
         )
         for ref, image in references:
             sums[ref] += (image - true).pow(2).sum(dim=(0, 1, 3, 4))
