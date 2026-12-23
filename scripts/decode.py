@@ -20,12 +20,13 @@ import hydra
 import numpy as np
 import stable_worldmodel as swm
 import torch
-from omegaconf import OmegaConf
 from PIL import Image, ImageDraw
 from stable_pretraining.data import dataset_stats
 
-from insight.checkpoints import filename
+from insight.checkpoints import filename, load_config
+from insight.checkpoints import run_dir as checkpoint_dir
 from insight.data.build import build
+from insight.data.frames import frame_columns
 from insight.metrics import data
 from insight.metrics.latents import PRECISION
 from insight.provenance import dataset_hashes, digest, resolved_config, revision
@@ -36,9 +37,7 @@ FRAMES = [1, 8, 16]  # predicted frames the PNG shows: the first, middle and las
 
 
 def run_dir(cfg, name):
-    return Path(
-        swm.data.utils.get_cache_dir(cfg.paths.runs, sub_folder="checkpoints"), name
-    ).resolve()
+    return checkpoint_dir(cfg.paths.runs, name)
 
 
 def to_img(frame, mean, std):
@@ -53,9 +52,7 @@ def decode_run(cfg, name):
 
     Returns the record and the shown windows.
     """
-    directory = run_dir(cfg, name)
-    train = OmegaConf.load(directory / "config.yaml")
-    train.data.dataset.cache_dir = cfg.paths.data
+    train = load_config(cfg.paths.runs, name, cfg.paths.data)
     weights = cfg.weights or filename(
         train.series, train.trainer.max_epochs, train.trainer.max_epochs
     )
@@ -66,15 +63,13 @@ def decode_run(cfg, name):
     decoder = decoder.to(device).eval().requires_grad_(False)
 
     _, val_set = build(train.data, train.seed, train.data.measure.files)
-    frame_columns = {leaf.column for leaf in train.data.frames.leaves.values()}
-    if train.data.frames.get("nuisance"):
-        frame_columns |= set(train.data.ids.values())
+    columns = frame_columns(train.data.frames, train.data.ids, train.data.frames.get("nuisance"))
     # The validation windows measure draws: same sampler, count and seed.
     w = cfg.windows
     ds, episodes = data.side(val_set)
     windows = data.sample_windows(ds, episodes, w.frames, w.min_frames, w.start, w.n_val, cfg.seed)
     loader = torch.utils.data.DataLoader(
-        data.Windows(ds, windows, w.frames, ["action", *sorted(frame_columns)]),
+        data.Windows(ds, windows, w.frames, ["action", *columns]),
         batch_size=w.batch_size,
         num_workers=w.num_workers,
     )
@@ -104,7 +99,7 @@ def decode_run(cfg, name):
         references = (
             ("rollout", dec[:, 1:]),
             ("no_dot", background.expand_as(true)),
-            ("copy_first", true[:, :1].expand_as(true)),
+            ("copy_first", pixels[:, :1].expand_as(true)),
         )
         for ref, image in references:
             sums[ref] += (image - true).pow(2).sum(dim=(0, 1, 3, 4))

@@ -19,7 +19,7 @@ import torch.nn.functional as F
 from einops import rearrange
 from torch import nn
 
-from insight.losses.common import log_step
+from insight.losses.common import log_step, observed_predictions
 
 if TYPE_CHECKING:
     from stable_pretraining import Module
@@ -71,14 +71,7 @@ def motionjepa(
     diff_sigreg_weight: float,
 ) -> dict[str, Any]:
     """``lewm``'s loss plus the two difference terms, weighted by the config."""
-    # NaN actions mark the start of an episode.
-    batch["action"] = torch.nan_to_num(batch["action"], 0.0)
-
-    output = self.model.encode(batch)
-    emb, act_emb = output["emb"], output["act_emb"]
-    pred_emb = self.model.predict(emb[:, :history_size], act_emb[:, :history_size])
-
-    output["pred_loss"] = (pred_emb - emb[:, num_preds:]).pow(2).mean()
+    output, emb, _ = observed_predictions(self.model, batch, history_size, num_preds)
     output["sigreg_loss"] = self.sigreg(rearrange(emb, "b t d -> t b d"))
 
     diff_emb = _difference_embeddings(self.diff_encoder, self.diff_projector, batch["pixels"])
