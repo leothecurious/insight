@@ -19,8 +19,11 @@ import torch
 from joblib import parallel_config
 from omegaconf import OmegaConf
 
+from insight.checkpoints import load_config
+from insight.checkpoints import run_dir as checkpoint_dir
 from insight.data import reversals as bank
 from insight.data.build import build
+from insight.data.frames import frame_columns
 from insight.metrics import data, pairs, predictor, reversals, stimuli, suite
 from insight.metrics.latents import Latents, extract
 
@@ -36,12 +39,9 @@ def get_latents(cfg, train, model, path, train_set, val_set):
         return lat
 
     measure = OmegaConf.merge(train.data.measure, OmegaConf.select(cfg, "data.measure") or {})
-    frame_columns = {leaf.column for leaf in train.data.frames.leaves.values()}
-    if train.data.frames.get("nuisance"):
-        frame_columns |= set(train.data.ids.values())
-    frame_columns = sorted(frame_columns)
+    columns = frame_columns(train.data.frames, train.data.ids, train.data.frames.get("nuisance"))
     loader, target, episode, is_train = data.windows_loader(
-        train_set, val_set, frame_columns, measure, cfg.windows, cfg.seed
+        train_set, val_set, columns, measure, cfg.windows, cfg.seed
     )
     targets = measure.targets
     out = extract(
@@ -127,10 +127,8 @@ def measure_reversals(cfg, train, model, lat, ds, records_stem, weights_path):
 def run(cfg):
     if cfg.get("pred_copy") and cfg.embedding != "projector":
         raise ValueError("pred_copy requires embedding=projector")
-    run_dir = Path(swm.data.utils.get_cache_dir(cfg.paths.runs, sub_folder="checkpoints"), cfg.run)
-    run_dir = run_dir.resolve()
-    train = OmegaConf.load(run_dir / "config.yaml")
-    train.data.dataset.cache_dir = cfg.paths.data
+    run_dir = checkpoint_dir(cfg.paths.runs, cfg.run)
+    train = load_config(cfg.paths.runs, cfg.run, cfg.paths.data)
 
     if cfg.weights == "random":
         torch.manual_seed(cfg.seed)

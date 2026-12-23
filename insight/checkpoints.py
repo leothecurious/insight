@@ -1,5 +1,22 @@
 """Portable checkpoint naming."""
 
+from pathlib import Path
+
+import stable_worldmodel as swm
+from omegaconf import OmegaConf
+
+
+def run_dir(runs, run):
+    """Resolve a run's checkpoint directory."""
+    return Path(swm.data.utils.get_cache_dir(runs, sub_folder="checkpoints"), run).resolve()
+
+
+def load_config(runs, run, data_root):
+    """Load a run's saved config against the current data root."""
+    config = OmegaConf.load(run_dir(runs, run) / "config.yaml")
+    config.data.dataset.cache_dir = data_root
+    return config
+
 
 def filename(series, epoch, final_epoch):
     """Name a checkpoint from its run series and epoch."""

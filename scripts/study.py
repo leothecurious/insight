@@ -33,12 +33,12 @@ import sys
 import time
 from pathlib import Path
 
-import stable_worldmodel as swm
 import wandb
 from hydra import compose, initialize_config_dir
 from omegaconf import OmegaConf
 
 from insight.checkpoints import filename
+from insight.checkpoints import run_dir as checkpoint_dir
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -73,7 +73,7 @@ def plan(study, name, seed, trial, extra):
             raise SystemExit(
                 f"experiment {cell.experiment} names no val measure config for --trial"
             )
-    run_dir = Path(swm.data.utils.get_cache_dir(cfg.paths.runs, "checkpoints"), run).resolve()
+    run_dir = checkpoint_dir(cfg.paths.runs, run)
     epochs = cfg.trainer.max_epochs
     weights = filename(name, epochs, epochs)
     measure = {
