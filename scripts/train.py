@@ -5,7 +5,6 @@ objective and its training-only modules from the ``loss`` group.
 """
 
 import hashlib
-import os
 from pathlib import Path
 
 import hydra
@@ -111,6 +110,8 @@ def run(cfg):
             raise ValueError(f"resume config differs from {config_path}")
     else:
         run_dir.mkdir(parents=True)
+        import os
+
         if launch := os.environ.get("INSIGHT_STUDY_LAUNCH"):
             (run_dir / "study_launch.json").write_text(launch)
 
