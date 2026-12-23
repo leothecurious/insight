@@ -524,6 +524,16 @@ def fresh_press_embeddings(roller, part, condition):
     return roller.rollout(ctx, own, once)[:, :, 3].copy().reshape(n, w, s, 2, -1)
 
 
+def real_press_rows(part, capped):
+    """Simulator successors after press and wait, ordered like the fresh predictions."""
+    n, w, s = part["height"].shape[:3]
+    before = torch.as_tensor(part["fresh"][..., -1, :]).reshape(-1, 14).repeat_interleave(2, 0)
+    act = torch.tensor([1, 0], dtype=torch.uint8).repeat(n * w * s).reshape(-1, 1)
+    return bank_lib.simulate(bank_lib.environment(capped), before, act)[:, 0].reshape(
+        n, w, s, 2, -1
+    )
+
+
 def real_press_embeddings(roller, part, condition, capped):
     """Embeddings of simulator frames after press and wait: ``(n, world, stratum, 2, D)``."""
     n, w, s = part["height"].shape[:3]
@@ -532,9 +542,8 @@ def real_press_embeddings(roller, part, condition, capped):
     rows = np.arange(n * w)[:, None]
     before = torch.as_tensor(part["fresh"][..., -1, :]).reshape(-1, 14).repeat_interleave(2, 0)
     act = torch.tensor([1, 0], dtype=torch.uint8).repeat(n * w * s).reshape(-1, 1)
-    frames = torch.cat(
-        [before[:, None], bank_lib.simulate(bank_lib.environment(capped), before, act)], 1
-    )
+    after = real_press_rows(part, capped).reshape(-1, 1, 14)
+    frames = torch.cat([before[:, None], after], 1)
     frames = display(frames, act, np.repeat(donor[rows, at + 2], 2)[:, None], condition)
     return roller.encode(frames[:, 1]).reshape(n, w, s, 2, -1)
 

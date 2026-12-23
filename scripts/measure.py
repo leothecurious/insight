@@ -21,7 +21,7 @@ from omegaconf import OmegaConf
 
 from insight.data import reversals as bank
 from insight.data.build import build
-from insight.metrics import data, pairs, predictor, reversals, stimuli, suite
+from insight.metrics import data, lamp, pairs, predictor, reversals, stimuli, suite
 from insight.metrics.latents import Latents, extract
 
 
@@ -158,6 +158,49 @@ def run(cfg):
             metrics["pairs"] = measure_pairs(cfg, train, model, dataset)
         if cfg.get("colour"):
             metrics["colour_probe"] = measure_colour(cfg, train, model, dataset)
+        if cfg.get("lamp"):
+            if cfg.weights == "random":
+                raise ValueError("lamp diagnostic requires a frozen checkpoint")
+            path = Path(
+                swm.data.utils.get_cache_dir(cfg.paths.data, "datasets"), f"{cfg.lamp.bank}.npz"
+            )
+            result = lamp.measure(
+                model,
+                lat,
+                bank.load(path),
+                dataset.gpu_transform,
+                dataset.transform,
+                OmegaConf.to_container(train.data.ids),
+                OmegaConf.to_container(train.data.frames, resolve=True),
+                cfg.device,
+                cfg.lamp.batch_size,
+            )
+            frame_identity = OmegaConf.to_container(train.data.frames, resolve=True)
+            result["arm"] = frame_identity["kwargs"].pop("lamp")
+            result["frame_identity"] = frame_identity
+            result["recipe_identity"] = {
+                key: OmegaConf.to_container(train[key], resolve=True)
+                if OmegaConf.is_config(train[key])
+                else train[key]
+                for key in ("model", "loss", "seed", "optimizer", "schedule", "loader", "trainer")
+            }
+            result["sampling_identity"] = OmegaConf.to_container(cfg.windows, resolve=True)
+            identity = hashlib.sha256()
+            for value in (lat.action, lat.valid, lat.target, lat.episode, lat.train):
+                array = value.contiguous().numpy()
+                identity.update(f"{array.dtype}|{array.shape}".encode())
+                identity.update(array.tobytes())
+            result["held_identity"] = identity.hexdigest()
+            result["checkpoint"] = f"{cfg.run}/{cfg.weights}"
+            result["checkpoint_sha256"] = hashlib.sha256(
+                (run_dir / cfg.weights).read_bytes()
+            ).hexdigest()
+            result["train_config"] = OmegaConf.to_container(train, resolve=True)
+            result["measure_config"] = OmegaConf.to_container(cfg, resolve=True)
+            paths = (run_dir / f"{stem}_lamp_{i}.json" for i in itertools.count())
+            output = next(p for p in paths if not p.exists())
+            lamp.write_json(output, result)
+            metrics["lamp"] = {"records": str(output), "spread": result["spread"]}
         if cfg.get("reversals"):
             metrics["reversals"] = measure_reversals(
                 cfg,
