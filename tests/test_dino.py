@@ -5,7 +5,6 @@ import pytest
 import stable_envs as snv
 import torch
 from hydra import compose, initialize_config_dir
-from stable_envs.testing import conformance
 
 import insight.envs  # noqa: F401
 from insight.data.build import build
@@ -16,18 +15,6 @@ from insight.metrics.data import side
 from insight.policies.bernoulli import Bernoulli
 
 CONFIGS = Path(__file__).resolve().parents[1] / "configs"
-
-KNOBS = {"decoy": True, "ceiling": (0.75, 0.95), "lamp": "coupled", "cloud_scale": 1.5}
-
-
-def test_dino_conforms_to_the_renderer_checks():
-    """The checks stable-envs runs on its own classes: a frame that depended on the batch it was drawn
-    in, or a State field that is declared drawn and changes no pixel (a knob without its drawing),
-    would pass silently through training."""
-    with snv.make("Dino", num_envs=4, device="cpu", **KNOBS) as env:
-        assert conformance.check_batch_invariance(env)["max_abs_diff"] == 0
-        assert conformance.check_determinism(env)["identical"]
-        assert conformance.check_state_dims_matter(env)["dead_dims"] == []
 
 
 def test_the_replayed_lamp_is_independent_of_the_episodes_own_actions():

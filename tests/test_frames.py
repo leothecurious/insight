@@ -3,6 +3,22 @@ import torch
 from torch.utils.data import DataLoader
 from toy import DEVICE, agent_position, build_toy_dot, build_toy_tworoom, draw, rgb
 
+from insight.metrics.data import Windows, side, window_rows
+
+
+def test_window_rows_align_with_loaded_frames_and_padding(tmp_path):
+    ds, _ = side(build_toy_tworoom(tmp_path))
+    windows = [(1, 3, 3), (2, 8, 2)]
+    loaded = Windows(ds, windows, 4, ["pos_agent", "action"])
+    rows = window_rows(ds, windows, 4)
+    for i, (ep, start, n) in enumerate(windows):
+        steps = start + 2 * np.minimum(np.arange(4), n - 1)
+        expected = agent_position(ep, steps)
+        np.testing.assert_array_equal(loaded[i]["pos_agent"], expected)
+        np.testing.assert_array_equal(ds.get_col_data("pos_agent")[rows[i]], expected)
+        np.testing.assert_array_equal(loaded[i]["valid"], np.arange(4) < n)
+        assert (loaded[i]["action"][n:] == 0).all()
+
 
 def test_dot_frames_follow_state_rows(tmp_path):
     """Collect, write, load and render a tiny moving-dot set: each frame draws its own row's dot.

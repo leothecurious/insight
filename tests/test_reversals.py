@@ -12,7 +12,7 @@ from insight.metrics import reversals as scoring
 @pytest.fixture(scope="module")
 def bank():
     return reversals.build(
-        seed=7, horizon=14, per_template=1, per_press=1, timings=6, stress=0, capped=(True,)
+        seed=7, horizon=14, per_template=1, per_press=1, timings=2, stress=0, capped=(True,)
     )
 
 

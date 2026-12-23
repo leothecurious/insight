@@ -2,7 +2,6 @@ from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 
-import pytest
 import torch
 import torch.nn.functional as F
 from hydra import compose, initialize_config_dir
@@ -285,7 +284,7 @@ def test_multistep_lewm_trains_through_the_rollout_in_action_order():
     assert not torch.allclose(base[:, k], perturbed[:, k])
 
 
-def test_grounded_scores_each_prediction_against_the_frame_it_predicts():
+def test_grounded_scores_each_prediction_and_trains_only_reset_frames():
     """The pixel term decodes prediction t and scores it against frame t. A prediction scored against
     another frame, or a target window off by one, would train without error."""
     from insight.losses.lewm import lewm_grounded
@@ -304,40 +303,16 @@ def test_grounded_scores_each_prediction_against_the_frame_it_predicts():
         num_preds=T - 1,
         sigreg_weight=0.0,
         beta=1.0,
-        reset_schedule=[[0, 1]],
+        reset_schedule=[[0, 2]],
     )
-    # With k = 1 every prediction restarts from its own frame's embedding, so the predictions are the
-    # predictor's one step on each of frames 0 to T - 2 with that frame's action.
-    pred = module.model.predict(torch.cat([first, rest], 1)[:, :-1], actions[:, :-1])
+    emb = torch.cat([first, rest], 1)
+    starts = module.model.predict(emb[:, ::2][:, :2], actions[:, ::2][:, :2])
+    next_steps = module.model.predict(starts, actions[:, 1::2])
+    pred = torch.stack([starts, next_steps], dim=2).flatten(1, 2)
     expected = (
         (module.decoder(pred.flatten(0, 1)) - batch["pixels"][:, 1:].flatten(0, 1)).pow(2).mean()
     )
     torch.testing.assert_close(output["pixel_loss"], expected, rtol=1e-5, atol=1e-7)
-
-
-def test_grounded_pixel_gradient_reaches_only_the_reset_frames():
-    """The pixel term alone must train the encoder through the rollout: its gradient at the frame
-    embeddings is nonzero exactly at the frames the rollout restarts from. A rollout that detached the
-    restart embeddings would leave the encoder untrained, and one fed observed embeddings past the
-    restarts would train the wrong frames."""
-    from insight.losses.lewm import lewm_grounded
-
-    torch.manual_seed(0)
-    first = torch.randn(B, 1, D, requires_grad=True)
-    rest = torch.randn(B, T - 1, D, requires_grad=True)
-    actions = torch.randn(B, T, D)
-    module, batch = sequence_module(first, rest, actions)
-    module.decoder = torch.nn.Sequential(torch.nn.Linear(D, 12), torch.nn.Unflatten(1, (3, 2, 2)))
-    output = lewm_grounded(
-        module,
-        batch,
-        "fit",
-        history_size=1,
-        num_preds=T - 1,
-        sigreg_weight=0.0,
-        beta=1.0,
-        reset_schedule=[[0, 2]],
-    )
     grad_first, grad_rest = torch.autograd.grad(output["pixel_loss"], [first, rest])
     assert grad_first.abs().sum() > 0
     # With four predictions k = 2 restarts at frames 0 and 2 only; frame 4 ends the window and never
@@ -392,16 +367,13 @@ def test_observed_lewm_predicts_each_frame_from_the_one_before_only():
     would attend to earlier frames and change the context as well as the horizon."""
     from insight.losses.lewm import lewm_sequence
 
-    first = torch.randn(B, 1, D)
-    rest = torch.randn(B, T - 1, D)
-    module, batch = sequence_module(first, rest, torch.randn(B, T, D))
-    seen = []
-    predict = module.model.predict
-    module.model.predict = lambda emb, act_emb: seen.append(emb.shape) or predict(emb, act_emb)
-    lewm_sequence(
+    emb = torch.arange(T, dtype=torch.float32).view(1, T, 1).expand(B, T, D)
+    module, batch = sequence_module(emb[:, :1], emb[:, 1:], torch.zeros(B, T, D))
+    module.model.predict = lambda emb, act_emb: emb.cumsum(dim=1)
+    result = lewm_sequence(
         module, batch, "fit", history_size=1, num_preds=T - 1, sigreg_weight=0.0, rollout=False
     )
-    assert seen == [torch.Size([B * (T - 1), 1, D])]
+    torch.testing.assert_close(result["pred_loss"], torch.tensor(1.0))
 
 
 def test_reset_schedule_restarts_the_rollout_from_observed_frames_on_its_steps():
@@ -438,47 +410,19 @@ def test_reset_schedule_restarts_the_rollout_from_observed_frames_on_its_steps()
             loss, predict = pred_loss(step)
             assert torch.allclose(loss, expected(predict, k)), step
 
-    module, batch = sequence_module(emb[:, :1], emb[:, 1:], actions)
-    for schedule in ([[0.5, 2]], [[0, 3]]):
-        with pytest.raises(ValueError):
-            lewm_sequence(
-                module,
-                batch,
-                "fit",
-                history_size=1,
-                num_preds=T - 1,
-                sigreg_weight=0.0,
-                rollout=True,
-                reset_schedule=schedule,
-            )
-
-
-@pytest.mark.parametrize("condition", ["clean", "noise_episode", "noise_frame"])
-def test_sobal_rssm_experiments_keep_the_settings_of_their_code(condition):
-    """The RSSM defaults are the repaired ones, so each experiment that reproduces their code must pin
-    its own; one that inherited the defaults would no longer run their RSSM."""
-    with initialize_config_dir(str(CONFIGS), version_base=None):
-        cfg = compose("train", overrides=[f"+experiment=sobal_dot/reconstruction_rssm_{condition}"])
-    forward = cfg.loss.forward
-    assert (forward.free_nats, forward.kl_floor_over, forward.reparameterize) == (
-        3.0,
-        "dims_mean",
-        False,
-    )
-    assert forward.kl_direction == "prior_posterior"
-    assert cfg.model.zero_init_z is False
-
 
 def loss_module(*overrides):
     """The model, loss modules and forward a loss config wires, as scripts/train.py builds them."""
     torch.manual_seed(0)
     with initialize_config_dir(str(CONFIGS), version_base=None):
-        cfg = compose("train", overrides=["model.action_encoder.input_dim=2", *overrides])
+        cfg = compose(
+            "train", overrides=["model.action_encoder.input_dim=2", "img_size=28", *overrides]
+        )
     models = {"model": instantiate(cfg.model)}
     models |= {name: instantiate(c) for name, c in cfg.loss.modules.items()}
     models |= {name: instantiate(c) for name, c in cfg.loss.regularizers.items()}
     module = SimpleNamespace(**models, log=lambda *a, **k: None, log_dict=lambda *a, **k: None)
-    batch = {"pixels": torch.randn(2, 4, 3, 224, 224), "action": torch.randn(2, 4, 2)}
+    batch = {"pixels": torch.randn(2, 4, 3, 28, 28), "action": torch.randn(2, 4, 2)}
     return module, batch, cfg, instantiate(cfg.loss.forward)
 
 

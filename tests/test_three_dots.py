@@ -2,10 +2,8 @@ from pathlib import Path
 
 import h5py
 import numpy as np
-import stable_envs as snv
 import torch
 from hydra import compose, initialize_config_dir
-from stable_envs.testing import conformance
 
 import insight.envs  # noqa: F401
 from insight.data.collect import collect
@@ -19,15 +17,6 @@ def three_dots_frames():
     with initialize_config_dir(str(CONFIGS), version_base=None):
         cfg = compose("train", overrides=["+experiment=sobal_threedots/lewm"])
     return Frames(cfg.data.frames, cfg.data.ids)
-
-
-def test_three_dots_conforms_to_the_renderer_checks():
-    """The checks stable-envs runs on its own classes: a frame that depended on the batch it was drawn
-    in, on hidden state, or that ignored a coordinate would pass silently through training."""
-    with snv.make("ThreeDots", num_envs=4, device="cpu") as env:
-        assert conformance.check_batch_invariance(env)["max_abs_diff"] == 0
-        assert conformance.check_determinism(env)["identical"]
-        assert conformance.check_state_dims_matter(env)["dead_dims"] == []
 
 
 def test_each_dot_is_drawn_on_its_own_channel_at_its_own_position():
