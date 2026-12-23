@@ -32,9 +32,8 @@ def cache_identity(cfg, train, run_dir):
     data_cfg = OmegaConf.to_container(train.data, resolve=True)
     measure = OmegaConf.merge(train.data.measure, OmegaConf.select(cfg, "data.measure") or {})
     data_cfg["measure"] = OmegaConf.to_container(measure, resolve=True)
-    data_cfg["measure"]["files"] = OmegaConf.select(
-        cfg, "data.measure.files"
-    ) or train.data.measure.get("files")
+    files = OmegaConf.select(cfg, "data.measure.files") or train.data.measure.get("files")
+    data_cfg["measure"]["files"] = list(files) if files else None
     data_cfg["dataset"].pop("cache_dir", None)
     inputs = dataset_hashes(data_cfg, cfg.paths.data, data_cfg["measure"].get("files") or [])
     texture = (data_cfg["frames"].get("nuisance") or {}).get("wood")
@@ -127,6 +126,8 @@ def get_latents(cfg, train, model, path, train_set, val_set, identity):
         embedding=cfg.embedding,
         shuffled=cfg.windows.shuffled,
     )
+    windows = [d.windows for d in loader.dataset.datasets]
+    windows_sha256 = hashlib.sha256(json.dumps(windows).encode()).hexdigest()
     lat = Latents(
         **out,
         target=torch.from_numpy(target),
@@ -140,7 +141,8 @@ def get_latents(cfg, train, model, path, train_set, val_set, identity):
             "identity": identity,
             "source": revision(),
             "device": cfg.device,
-            "windows": [d.windows for d in loader.dataset.datasets],
+            "windows": windows,
+            "windows_sha256": windows_sha256,
         },
     )
     with path.open("xb") as f:
@@ -273,6 +275,7 @@ def run(cfg):
                 "identity": lat.provenance["identity"],
                 "source": lat.provenance["source"],
                 "window_counts": [len(w) for w in lat.provenance["windows"]],
+                "windows_sha256": lat.provenance["windows_sha256"],
             },
             "scoring": revision(),
         },
