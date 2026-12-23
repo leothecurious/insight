@@ -312,7 +312,7 @@ def effective_rank(Z):
 
 
 def rank_spectrum(lat, frame=None, top=32, max_frames=None, seed=0, validation_only=False):
-    """Effective rank and PCA spectrum for a seeded sample of valid frames.
+    """Effective rank, PCA spectrum and mean per-dimension SD for a seeded sample of valid frames.
 
     Constant embeddings have rank and variance shares of zero.
     """
@@ -329,11 +329,13 @@ def rank_spectrum(lat, frame=None, top=32, max_frames=None, seed=0, validation_o
         n, t = n[keep], t[keep]
     if not len(n):
         raise ValueError("rank_spectrum needs at least one valid frame")
-    erank, sv = effective_rank(lat.z[n, t])
+    z = lat.z[n, t].numpy().astype(np.float64)
+    erank, sv = effective_rank(z)
     variance = sv.square()
     ev = variance / variance.sum() if erank else variance
     return {
         "erank": erank,
+        "per_dim_std_mean": float(z.std(axis=0).mean()),
         "top2_var": float(ev[:2].sum()),
         "spectrum": ev[:top].tolist(),
         "dim": int(lat.z.shape[-1]),
