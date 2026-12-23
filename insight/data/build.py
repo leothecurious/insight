@@ -15,6 +15,7 @@ import torch
 from omegaconf import OmegaConf
 from stable_envs.registry import REGISTRY
 from stable_pretraining.data import dataset_stats, gpu_transforms, transforms
+from stable_worldmodel.data.formats.hdf5 import HDF5Dataset
 
 from insight.data.collect import KWARGS_ATTR
 from insight.data.dino import leave_out_capped_starts
@@ -79,13 +80,15 @@ def _non_default(env, kwargs):
 def _load(cfg, **overrides):
     """Load a dataset of ``cfg`` and check that its frame spec sets the env kwargs the file was collected with."""
     dataset = swm.data.load_dataset(**{**cfg["dataset"], **overrides})
-    with h5py.File(dataset.h5_path) as f:
-        recorded = json.loads(f.attrs.get(KWARGS_ATTR, "{}"))
+    recorded = {}
+    if isinstance(dataset, HDF5Dataset):
+        with h5py.File(dataset.h5_path) as f:
+            recorded = json.loads(f.attrs.get(KWARGS_ATTR, "{}"))
     env = cfg["frames"]["env"]
     given = cfg["frames"].get("kwargs")
     if _non_default(env, recorded) != _non_default(env, given):
         raise ValueError(
-            f"{dataset.h5_path} was collected with env kwargs {recorded}, "
+            f"{overrides.get('name', cfg['dataset']['name'])} was collected with env kwargs {recorded}, "
             f"but the frame spec has {given or {}}"
         )
     leave_out_capped_starts(dataset, cfg["frames"])
