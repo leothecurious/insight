@@ -14,6 +14,7 @@ import time
 from pathlib import Path
 
 import hydra
+import numpy as np
 import stable_worldmodel as swm
 import torch
 from joblib import parallel_config
@@ -21,12 +22,33 @@ from omegaconf import OmegaConf
 
 from insight.data import reversals as bank
 from insight.data.build import build
+from insight.envs import dino
 from insight.metrics import data, lamp, pairs, predictor, reversals, stimuli, suite
 from insight.metrics.latents import Latents, extract
 
 
+def held_identity(val_set, windows, seed):
+    """Identity of sampled held rows, with only the native lamp bit excluded."""
+    ds, episodes = data.side(val_set)
+    sampled = data.sample_windows(
+        ds, episodes, windows.frames, windows.min_frames, windows.start, windows.n_val, seed
+    )
+    rows = data.window_rows(ds, sampled, windows.frames)
+    state = np.asarray(ds.get_col_data("state"))[rows].copy()
+    state[..., dino.LAMP] = 0
+    actions = np.asarray(ds.get_col_data("action"))[rows]
+    digest = hashlib.sha256(str(sampled).encode())
+    for value in (rows, state, actions):
+        array = np.ascontiguousarray(value)
+        digest.update(f"{array.dtype}|{array.shape}".encode())
+        digest.update(array.tobytes())
+    return digest.hexdigest()
+
+
 def get_latents(cfg, train, model, path, train_set, val_set):
     if cfg.latents_path:
+        if cfg.get("lamp"):
+            raise ValueError("lamp diagnostic requires fresh native latents")
         lat = Latents.load(cfg.latents_path)
         targets = OmegaConf.select(cfg, "data.measure.targets")
         if targets is not None and lat.target_names != [t.name for t in targets]:
@@ -123,6 +145,53 @@ def measure_reversals(cfg, train, model, lat, ds, records_stem, weights_path):
     return {**scores, "records": str(records_path)}
 
 
+def measure_lamp(cfg, train, model, lat, ds, records_stem, weights_path, held_identity):
+    if cfg.weights == "random":
+        raise ValueError("lamp diagnostic requires a frozen checkpoint")
+    path = Path(swm.data.utils.get_cache_dir(cfg.paths.data, "datasets"), f"{cfg.lamp.bank}.npz")
+    result = lamp.measure(
+        model,
+        lat,
+        bank.load(path),
+        ds.gpu_transform,
+        ds.transform,
+        OmegaConf.to_container(train.data.ids),
+        OmegaConf.to_container(train.data.frames, resolve=True),
+        cfg.device,
+        cfg.lamp.batch_size,
+    )
+    frame_identity = OmegaConf.to_container(train.data.frames, resolve=True)
+    result["arm"] = frame_identity["kwargs"].pop("lamp")
+    result["frame_identity"] = frame_identity
+    action = ds.transform({"action": torch.tensor([[0.0], [1.0]])})["action"]
+    pixels = {"pixels": torch.tensor([0.0, 0.5, 1.0], device=cfg.device).reshape(1, 1, 3, 1, 1)}
+    for transform in ds.gpu_transform.transforms[1:]:
+        pixels = transform(pixels)
+    result["transform_identity"] = {
+        "action": action.tolist(),
+        "pixels": pixels["pixels"].cpu().tolist(),
+    }
+    result["recipe_identity"] = {
+        key: OmegaConf.to_container(train[key], resolve=True)
+        if OmegaConf.is_config(train[key])
+        else train[key]
+        for key in ("model", "loss", "seed", "optimizer", "schedule", "loader", "trainer")
+    }
+    result["sampling_identity"] = {
+        "windows": OmegaConf.to_container(cfg.windows, resolve=True),
+        "seed": cfg.seed,
+    }
+    result["held_identity"] = held_identity
+    result["checkpoint"] = f"{cfg.run}/{cfg.weights}"
+    result["checkpoint_sha256"] = hashlib.sha256(weights_path.read_bytes()).hexdigest()
+    result["train_config"] = OmegaConf.to_container(train, resolve=True)
+    result["measure_config"] = OmegaConf.to_container(cfg, resolve=True)
+    paths = (Path(f"{records_stem}_{i}.json") for i in itertools.count())
+    output = next(p for p in paths if not p.exists())
+    lamp.write_json(output, result)
+    return {"records": str(output), "spread": result["spread"]}
+
+
 @hydra.main(version_base=None, config_path="../configs", config_name="measure")
 def run(cfg):
     if cfg.get("pred_copy") and cfg.embedding != "projector":
@@ -149,6 +218,7 @@ def run(cfg):
     files = OmegaConf.select(cfg, "data.measure.files") or train.data.measure.get("files")
     train_set, val_set = build(train.data, train.seed, files)
     lat = get_latents(cfg, train, model, latents_path, train_set, val_set)
+    held = held_identity(val_set, cfg.windows, cfg.seed) if cfg.get("lamp") else None
     with parallel_config(n_jobs=cfg.probe_jobs):
         metrics = suite.run(lat, OmegaConf.to_container(cfg.metrics, resolve=True))
         if cfg.get("pred_copy"):
@@ -159,48 +229,16 @@ def run(cfg):
         if cfg.get("colour"):
             metrics["colour_probe"] = measure_colour(cfg, train, model, dataset)
         if cfg.get("lamp"):
-            if cfg.weights == "random":
-                raise ValueError("lamp diagnostic requires a frozen checkpoint")
-            path = Path(
-                swm.data.utils.get_cache_dir(cfg.paths.data, "datasets"), f"{cfg.lamp.bank}.npz"
-            )
-            result = lamp.measure(
+            metrics["lamp"] = measure_lamp(
+                cfg,
+                train,
                 model,
                 lat,
-                bank.load(path),
-                dataset.gpu_transform,
-                dataset.transform,
-                OmegaConf.to_container(train.data.ids),
-                OmegaConf.to_container(train.data.frames, resolve=True),
-                cfg.device,
-                cfg.lamp.batch_size,
+                dataset,
+                run_dir / f"{stem}_lamp",
+                run_dir / cfg.weights,
+                held,
             )
-            frame_identity = OmegaConf.to_container(train.data.frames, resolve=True)
-            result["arm"] = frame_identity["kwargs"].pop("lamp")
-            result["frame_identity"] = frame_identity
-            result["recipe_identity"] = {
-                key: OmegaConf.to_container(train[key], resolve=True)
-                if OmegaConf.is_config(train[key])
-                else train[key]
-                for key in ("model", "loss", "seed", "optimizer", "schedule", "loader", "trainer")
-            }
-            result["sampling_identity"] = OmegaConf.to_container(cfg.windows, resolve=True)
-            identity = hashlib.sha256()
-            for value in (lat.action, lat.valid, lat.target, lat.episode, lat.train):
-                array = value.contiguous().numpy()
-                identity.update(f"{array.dtype}|{array.shape}".encode())
-                identity.update(array.tobytes())
-            result["held_identity"] = identity.hexdigest()
-            result["checkpoint"] = f"{cfg.run}/{cfg.weights}"
-            result["checkpoint_sha256"] = hashlib.sha256(
-                (run_dir / cfg.weights).read_bytes()
-            ).hexdigest()
-            result["train_config"] = OmegaConf.to_container(train, resolve=True)
-            result["measure_config"] = OmegaConf.to_container(cfg, resolve=True)
-            paths = (run_dir / f"{stem}_lamp_{i}.json" for i in itertools.count())
-            output = next(p for p in paths if not p.exists())
-            lamp.write_json(output, result)
-            metrics["lamp"] = {"records": str(output), "spread": result["spread"]}
         if cfg.get("reversals"):
             metrics["reversals"] = measure_reversals(
                 cfg,

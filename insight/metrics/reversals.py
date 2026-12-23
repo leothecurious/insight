@@ -511,7 +511,7 @@ def original_press_embeddings(roller, part, condition):
     return emb.reshape(n, w, s, 2, -1)
 
 
-def fresh_press_embeddings(roller, part, condition):
+def fresh_press_embeddings(roller, part, condition, preserve_first_lamp=False):
     """Embeddings after press and wait from the fresh context: ``(n, world, stratum, 2, D)``."""
     n, w, s = part["height"].shape[:3]
     donor = _flat_worlds(part["donor"], w)
@@ -520,6 +520,19 @@ def fresh_press_embeddings(roller, part, condition):
     own = _flat_worlds(part["fresh_actions"], w).reshape(-1, 2)
     shown = np.stack([donor[rows, at + k] for k in range(2)], -1).reshape(-1, 2)
     ctx = display(part["fresh"].reshape(n * w * s, 3, -1), own, shown, condition)
+    if preserve_first_lamp:
+        if condition != "coupled":
+            raise ValueError("preserving the first lamp requires coupled display")
+        actions = np.concatenate(
+            [np.broadcast_to(part["ctx_actions"][:, None, :], (n, s, 2)), part["base"]], axis=-1
+        )
+        index = part["step"] - 2
+        first = np.where(
+            index >= 0, np.take_along_axis(actions, np.maximum(index, 0)[..., None], -1)[..., 0], 0
+        )
+        ctx[:, 0, d.LAMP] = torch.as_tensor(
+            np.broadcast_to(first[:, None, :], (n, w, s)).reshape(-1).copy()
+        )
     once = np.tile(np.array([[[1], [0]]], np.uint8), (len(own), 1, 1))
     return roller.rollout(ctx, own, once)[:, :, 3].copy().reshape(n, w, s, 2, -1)
 

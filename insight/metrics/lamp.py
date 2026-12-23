@@ -45,7 +45,7 @@ def scalars(pred, refs, scale):
 
 
 def measure(model, lat, bank, transform, normalize, ids, frames, device, batch_size=32):
-    if not (frames.get("kwargs") or {}).get("ceiling"):
+    if reversals.check_frames(frames, ("coupled",), bank) != "capped":
         raise ValueError("lamp diagnostic requires capped Dino frames")
     scale, count = spread(lat)
     part = bank_lib.section(bank, "press_capped")
@@ -56,7 +56,7 @@ def measure(model, lat, bank, transform, normalize, ids, frames, device, batch_s
     roller = reversals.Roller(model, transform, normalize, ids, device, batch_size).for_condition(
         "coupled"
     )
-    predicted = reversals.fresh_press_embeddings(roller, part, "coupled")
+    predicted = reversals.fresh_press_embeddings(roller, part, "coupled", preserve_first_lamp=True)
     n, w, s = part["height"].shape[:3]
     successors = reversals.real_press_rows(part, capped=True)
     states = successors[..., None, :].expand(-1, -1, -1, -1, 2, -1).clone()
@@ -89,10 +89,12 @@ def measure(model, lat, bank, transform, normalize, ids, frames, device, batch_s
     names = np.array(bank_lib.STRATA)[part["stratum"]]
     ignored = np.broadcast_to((names == "ignored")[:, None, :], acting.shape)
     landed = np.broadcast_to((names == "landed")[:, None, :], acting.shape)
-    if (state_changed[ignored] | physical_pixels[ignored] | acting[ignored]).any():
+    if acting[ignored].any() or not acting[landed].all():
+        raise ValueError("press control classification does not match simulation")
+    if (state_changed[~acting] | physical_pixels[~acting]).any():
         raise ValueError("ignored press changes physical state or pixels")
-    if not (acting[landed] & physical_pixels[landed]).all():
-        raise ValueError("landed press lacks physical response or pixels")
+    if not physical_pixels[acting].all():
+        raise ValueError("acting press lacks changed physical pixels")
     encoded = roller.encode(states).astype(np.float64)
     predicted = predicted.astype(np.float64)
     records = []
@@ -132,15 +134,35 @@ def measure(model, lat, bank, transform, normalize, ids, frames, device, batch_s
     }
 
 
+def template_mean(templates, index, category, metric=None):
+    available = []
+    for group in templates.values():
+        values = [
+            pair[index][category] if metric is None else pair[index][category][metric]
+            for pair in group
+        ]
+        available.append([v for v in values if v is not None])
+    return {
+        "mean": float(np.mean([np.mean(group) for group in available if group]))
+        if any(available)
+        else None,
+        "resolved": sum(map(len, available)),
+        "templates": sum(bool(group) for group in available),
+    }
+
+
 def compare(coupled, replay):
     if coupled.get("arm") != "coupled" or replay.get("arm") != "replay":
         raise ValueError("expected coupled then replay training arms")
     if coupled.get("pixel_checks") != "passed" or replay.get("pixel_checks") != "passed":
         raise ValueError("pixel checks did not pass")
+    if coupled.get("checkpoint_sha256") == replay.get("checkpoint_sha256"):
+        raise ValueError("paired checkpoints have identical content")
     for key in (
         "bank",
         "context_display",
         "frame_identity",
+        "transform_identity",
         "held_identity",
         "recipe_identity",
         "sampling_identity",
@@ -178,37 +200,24 @@ def compare(coupled, replay):
         templates = {}
         for x, y in rows:
             templates.setdefault(x["template"], []).append((x, y))
-        scores = [r["score"] for pair in rows for r in pair]
+
         resolved = sum(x["score"] is not None and y["score"] is not None for x, y in rows)
-        means = {}
-        for label, index in (("coupled", 0), ("replay", 1)):
-            means[label] = (
-                float(
-                    np.mean(
-                        [np.mean([pair[index]["score"] for pair in t]) for t in templates.values()]
-                    )
-                )
-                if all(v is not None for v in scores)
-                else None
-            )
-        geometry = {}
-        for category in ("length", "distance", "cosine"):
-            geometry[category] = {}
-            for metric in rows[0][0][category]:
-                geometry[category][metric] = {}
-                for label, index in (("coupled", 0), ("replay", 1)):
-                    values = [
-                        [pair[index][category][metric] for pair in group]
-                        for group in templates.values()
-                    ]
-                    available = [[v for v in group if v is not None] for group in values]
-                    geometry[category][metric][label] = {
-                        "mean": float(np.mean([np.mean(group) for group in available if group]))
-                        if any(available)
-                        else None,
-                        "resolved": sum(len(group) for group in available),
-                        "templates": sum(bool(group) for group in available),
-                    }
+        means = {
+            label: template_mean(templates, index, "score")["mean"]
+            if resolved == len(rows)
+            else None
+            for label, index in (("coupled", 0), ("replay", 1))
+        }
+        geometry = {
+            category: {
+                metric: {
+                    label: template_mean(templates, index, category, metric)
+                    for label, index in (("coupled", 0), ("replay", 1))
+                }
+                for metric in rows[0][0][category]
+            }
+            for category in ("length", "distance", "cosine")
+        }
         out[name] = {
             "geometry": geometry,
             "cases": len(rows),

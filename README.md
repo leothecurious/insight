@@ -75,7 +75,7 @@ configs/     one config root for every script, studies in study/ and W&B tuning 
 tests/       regression tests for silent failures
 ```
 
-For the optional paired lamp diagnostic, measure both frozen models on the development bank with the same native fit and held windows (`windows.start=any_start`, 5,000/1,000 windows). Use the ordinary `scripts/measure.py` command with `+experiment=dino_reversals/measure '+lamp={bank:dino_bank,batch_size:32}'`, the matching native `+data.measure.files=[<fit>,<held>]`, and `reversals=null`. The output beside each checkpoint contains the resolved configurations and case records. Compare them with `uv run scripts/compare_lamp.py <coupled.json> <replay.json> <summary.json>`. The summary reports template-weighted geometry and coverage; incomplete or unresolved cases require inspection before interpreting a comparison.
+For the optional paired lamp diagnostic, measure both frozen models on the development bank with the same native fit and held windows (`windows.start=any_start`, 5,000/1,000 windows). Use the ordinary `scripts/measure.py` command with `+experiment=dino_reversals/measure '+lamp={bank:dino_bank,batch_size:32}'`, the matching native `+data.measure.files=[<fit>,<held>]`, and `reversals=null`. The diagnostic draws fresh native held latents; do not set `latents_path`. The output beside each checkpoint contains the resolved configurations and case records. Compare them with `uv run scripts/compare_lamp.py <coupled.json> <replay.json> <summary.json>`. The summary reports template-weighted geometry and coverage; incomplete or unresolved cases require inspection before interpreting a comparison.
 
 ## License
 
