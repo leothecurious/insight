@@ -46,13 +46,15 @@ from insight.checkpoints import filename
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def resolved(config, overrides):
+def resolved(config, overrides, action_dim=None):
     import stable_pretraining  # noqa: F401  # registers the resolvers used by train.py
 
     with initialize_config_dir(str(ROOT / "configs"), version_base=None):
         cfg = compose(config, overrides)
     if config == "train" and OmegaConf.is_missing(cfg.model.action_encoder, "input_dim"):
-        cfg.model.action_encoder.input_dim = "<derived from dataset at training>"
+        cfg.model.action_encoder.input_dim = (
+            action_dim if action_dim is not None else "<derived from dataset at training>"
+        )
     return normalized(config, OmegaConf.to_container(cfg, resolve=True))
 
 
@@ -195,16 +197,22 @@ def finish(tag, run_dir, weights, train, measure):
                 )
             except (OSError, ValueError) as exc:
                 raise SystemExit(f"{tag}: invalid recovery evidence {pending}") from exc
-            marker = "<derived from dataset at training>"
-            if recipe["model"]["action_encoder"].get("input_dim") == marker:
-                saved["model"]["action_encoder"]["input_dim"] = marker
-                if recipe["model"].get("predictor", {}).get("action_dim") == marker:
-                    saved["model"]["predictor"]["action_dim"] = marker
-            if launch["recipe"] != recipe or saved != recipe:
+            expected = resolved("train", train, saved["model"]["action_encoder"]["input_dim"])
+            if launch["recipe"] != recipe or saved != expected:
                 raise SystemExit(f"{tag}: recovery recipe differs from {pending}")
             weights_digest = digest(run_dir / weights)
-            (run_dir / "weights.sha256").write_text(f"{weights_digest}  {run_dir / weights}\n")
-            (run_dir / "revision").write_text(launch["revision"])
+            checksum = run_dir / "weights.sha256"
+            revision = run_dir / "revision"
+            if checksum.exists():
+                if checksum.read_text().split()[:1] != [weights_digest]:
+                    raise SystemExit(f"{tag}: existing checksum differs from weights")
+            else:
+                checksum.write_text(f"{weights_digest}  {run_dir / weights}\n")
+            if revision.exists():
+                if revision.read_text() != launch["revision"]:
+                    raise SystemExit(f"{tag}: existing revision differs from launch")
+            else:
+                revision.write_text(launch["revision"])
             evidence.write_text(
                 json.dumps(
                     {
