@@ -11,7 +11,7 @@ import hashlib
 import itertools
 import json
 import time
-from importlib.metadata import version
+from importlib.metadata import distribution
 from pathlib import Path
 
 import hydra
@@ -32,8 +32,15 @@ def cache_identity(cfg, train, run_dir):
     data_cfg = OmegaConf.to_container(train.data, resolve=True)
     measure = OmegaConf.merge(train.data.measure, OmegaConf.select(cfg, "data.measure") or {})
     data_cfg["measure"] = OmegaConf.to_container(measure, resolve=True)
+    data_cfg["measure"]["files"] = OmegaConf.select(
+        cfg, "data.measure.files"
+    ) or train.data.measure.get("files")
     data_cfg["dataset"].pop("cache_dir", None)
     inputs = dataset_hashes(data_cfg, cfg.paths.data, data_cfg["measure"].get("files") or [])
+    texture = (data_cfg["frames"].get("nuisance") or {}).get("wood")
+    texture_hash = digest(Path(texture["texture"]).expanduser()) if texture else None
+    if texture and texture.get("sha256") and texture_hash != texture["sha256"]:
+        raise ValueError("wood texture does not match configured sha256")
     weights = (
         {"random_model": OmegaConf.to_container(train.model, resolve=True), "seed": cfg.seed}
         if cfg.weights == "random"
@@ -52,8 +59,11 @@ def cache_identity(cfg, train, run_dir):
         "windows": OmegaConf.to_container(cfg.windows, resolve=True),
         "embedding": cfg.embedding,
         "source_sha256": source_digest(),
+        "lock_sha256": digest(Path(__file__).resolve().parents[1] / "uv.lock"),
+        "texture_sha256": texture_hash,
+        "device": cfg.device,
         "versions": {
-            name: version(name)
+            name: (distribution(name).version, distribution(name).read_text("direct_url.json"))
             for name in ("torch", "numpy", "stable-worldmodel", "stable-pretraining", "stable-envs")
         },
     }
@@ -258,7 +268,14 @@ def run(cfg):
         "measure_seconds": round(seconds, 1),
         "config": OmegaConf.to_container(cfg, resolve=True),
         "metrics": metrics,
-        "provenance": {"extraction": lat.provenance, "scoring": revision()},
+        "provenance": {
+            "extraction": {
+                "identity": lat.provenance["identity"],
+                "source": lat.provenance["source"],
+                "window_counts": [len(w) for w in lat.provenance["windows"]],
+            },
+            "scoring": revision(),
+        },
     }
     if cfg.wandb and train.wandb.enabled:
         import wandb

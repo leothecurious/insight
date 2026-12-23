@@ -9,3 +9,6 @@ live diagnostics (`pred_copy`, `pairs`, `colour`, `reversals`) are all null. Onl
 files: PyTorch deserialization can execute code. Older caches lack the identity needed for
 verification; leave `latents_path` unset to extract a new one. Existing caches are never overwritten;
 subsequent extractions use numbered names recorded in `measure_results.jsonl`.
+
+Source files and textures must remain immutable during extraction and hashing. The extraction device
+is part of cache identity; scoring can select a separate device through its metric settings.

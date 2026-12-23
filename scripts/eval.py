@@ -21,7 +21,7 @@ from torchvision.transforms import v2 as transforms
 from insight.data.build import scalers
 from insight.data.frames import Frames
 from insight.planning.task import ENV_ID
-from insight.provenance import digest, revision
+from insight.provenance import dataset_hashes, digest, input_hash, revision
 
 
 def evaluate(cfg):
@@ -132,6 +132,14 @@ def evaluate(cfg):
         "weights": cfg.weights,
         "provenance": {
             "source": revision(),
+            "train_config": digest(run_dir / "config.yaml"),
+            "inputs": input_hash(cfg.dataset or train.data.dataset.name, cfg.paths.data)
+            if cfg.weights == "random"
+            else {
+                **dataset_hashes(train.data, cfg.paths.data),
+                **input_hash(cfg.dataset or train.data.dataset.name, cfg.paths.data),
+            },
+            "model_config": None if cfg.weights == "random" else digest(run_dir / "config.json"),
             "weights_sha256": None if cfg.weights == "random" else digest(run_dir / cfg.weights),
         },
         "seed": cfg.seed,

@@ -53,6 +53,7 @@ def dataset_hashes(data, cache_dir, files=()):
     from stable_worldmodel.data.utils import get_cache_dir
 
     dataset = data["dataset"]
+    cache_dir = dataset.get("cache_dir", cache_dir)
     names = [(dataset["name"], cache_dir)]
     if "val" in data["split"]:
         val = data["split"]["val"]
@@ -66,3 +67,17 @@ def resolved_config(cfg):
     from omegaconf import OmegaConf
 
     return OmegaConf.to_container(cfg, resolve=True)
+
+
+def append_record(path, record):
+    import json
+
+    with Path(path).open("a") as f:
+        f.write(json.dumps(record) + "\n")
+
+
+def input_hash(name, cache_dir):
+    from stable_worldmodel.data.utils import get_cache_dir
+
+    path = Path(get_cache_dir(cache_dir, "datasets")) / name
+    return {str(path): digest(path)}

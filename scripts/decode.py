@@ -28,7 +28,7 @@ from insight.checkpoints import filename
 from insight.data.build import build
 from insight.metrics import data
 from insight.metrics.latents import PRECISION
-from insight.provenance import digest, resolved_config, revision
+from insight.provenance import dataset_hashes, digest, resolved_config, revision
 
 CHANNELS = ["action(red)", "random(green)", "fixed(blue)"]
 SHOWN = 4  # windows the PNG shows
@@ -126,6 +126,11 @@ def decode_run(cfg, name):
             "weights_sha256": digest(run_dir(cfg, name) / weights),
             "decoder_sha256": digest(run_dir(cfg, name) / "decoder" / weights),
             "config": resolved_config(cfg),
+            "train_config": digest(run_dir(cfg, name) / "config.yaml"),
+            "model_config": digest(run_dir(cfg, name) / "config.json"),
+            "decoder_config": digest(run_dir(cfg, name) / "decoder" / "config.json"),
+            "inputs": dataset_hashes(train.data, cfg.paths.data, train.data.measure.files or []),
+            "split_seed": train.seed,
         },
         "windows": n_windows,
         "mse": {
