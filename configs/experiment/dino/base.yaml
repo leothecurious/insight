@@ -1,0 +1,13 @@
+# @package _global_
+# Motion-JEPA's Dino training recipe, with recorded sequences replacing freshly sampled sequences.
+defaults:
+  - override /data: dino
+
+img_size: 112
+trainer:
+  max_epochs: 3
+  gradient_clip_val: null
+checkpoint:
+  epochs: []
+  steps: [19530, 39060]
+pairs: null
