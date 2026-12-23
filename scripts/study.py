@@ -63,6 +63,7 @@ def normalized(config, data):
     data.pop("summary", None)
     data.pop("results", None)
     if config == "train":
+        data.pop("measure", None)
         data.get("data", {}).get("dataset", {}).pop("cache_dir", None)
     return data
 
@@ -174,7 +175,7 @@ def finish(tag, run_dir, weights, train, measure):
     if recipe.get("resume"):
         raise SystemExit("study runs cannot use resume=true")
     evidence = run_dir / "study_train.json"
-    pending = run_dir.with_name(f"{tag}.study_pending.json")
+    pending = run_dir / "study_launch.json"
     finished = (run_dir / "train.ok").exists()
     has_weights = (run_dir / weights).exists()
     if finished and not has_weights:
@@ -187,17 +188,30 @@ def finish(tag, run_dir, weights, train, measure):
     if finished:
         if not evidence.exists() and pending.exists():
             try:
-                pending_recipe = json.loads(pending.read_text())
+                launch = json.loads(pending.read_text())
+                saved = normalized(
+                    "train",
+                    OmegaConf.to_container(OmegaConf.load(run_dir / "config.yaml"), resolve=True),
+                )
             except (OSError, ValueError) as exc:
                 raise SystemExit(f"{tag}: invalid recovery evidence {pending}") from exc
-            if pending_recipe != recipe:
+            marker = "<derived from dataset at training>"
+            if recipe["model"]["action_encoder"].get("input_dim") == marker:
+                saved["model"]["action_encoder"]["input_dim"] = marker
+                if recipe["model"].get("predictor", {}).get("action_dim") == marker:
+                    saved["model"]["predictor"]["action_dim"] = marker
+            if launch["recipe"] != recipe or saved != recipe:
                 raise SystemExit(f"{tag}: recovery recipe differs from {pending}")
+            weights_digest = digest(run_dir / weights)
+            (run_dir / "weights.sha256").write_text(f"{weights_digest}  {run_dir / weights}\n")
+            (run_dir / "revision").write_text(launch["revision"])
             evidence.write_text(
                 json.dumps(
                     {
                         "recipe": recipe,
                         "weights_sha256": digest(run_dir / weights),
                         "config_sha256": digest(run_dir / "config.yaml"),
+                        "model_config_sha256": digest(run_dir / "config.json"),
                     }
                 )
             )
@@ -212,6 +226,7 @@ def finish(tag, run_dir, weights, train, measure):
             "recipe": recipe,
             "weights_sha256": digest(run_dir / weights),
             "config_sha256": digest(run_dir / "config.yaml"),
+            "model_config_sha256": digest(run_dir / "config.json"),
         }:
             raise SystemExit(f"{tag}: training recipe or weights differ from {evidence}")
     if not finished:
@@ -222,8 +237,11 @@ def finish(tag, run_dir, weights, train, measure):
             run_dir.rename(aside)
         # Read before training: a failure after it would leave a finished run without train.ok.
         revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True)
-        pending.write_text(json.dumps(recipe))
-        call("train.py", train)
+        os.environ["INSIGHT_STUDY_LAUNCH"] = json.dumps({"recipe": recipe, "revision": revision})
+        try:
+            call("train.py", train)
+        finally:
+            del os.environ["INSIGHT_STUDY_LAUNCH"]
         weights_digest = digest(run_dir / weights)
         (run_dir / "weights.sha256").write_text(f"{weights_digest}  {run_dir / weights}\n")
         (run_dir / "revision").write_text(revision)
@@ -233,6 +251,7 @@ def finish(tag, run_dir, weights, train, measure):
                     "recipe": recipe,
                     "weights_sha256": weights_digest,
                     "config_sha256": digest(run_dir / "config.yaml"),
+                    "model_config_sha256": digest(run_dir / "config.json"),
                 }
             )
         )
@@ -274,8 +293,8 @@ def finish(tag, run_dir, weights, train, measure):
             if latents.exists():
                 raise SystemExit(f"{tag}: move existing {latents} before measurement")
             result.touch(exist_ok=False)
-            call("measure.py", [*args, f"results={result.name}"])
             try:
+                call("measure.py", [*args, f"results={result.name}"])
                 record = json.loads(result.read_text())
                 if (
                     record["weights"] != weights
@@ -286,10 +305,11 @@ def finish(tag, run_dir, weights, train, measure):
                     raise ValueError("missing weights or metrics")
             except (OSError, ValueError, KeyError, TypeError) as exc:
                 raise SystemExit(f"invalid measurement {result}: {exc}") from exc
+            finally:
+                latents.unlink(missing_ok=True)
             result.with_suffix(".ok").write_text(
                 json.dumps({**identity, "result_sha256": digest(result)})
             )
-            latents.unlink(missing_ok=True)
 
 
 def sweep(study_name, study, cells, seeds, extra):
