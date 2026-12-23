@@ -11,9 +11,8 @@ It builds on [stable-envs](https://github.com/galilai-group/stable-envs) (batche
 Install [uv](https://docs.astral.sh/uv/), clone the repository and select its development branch:
 
 ```bash
-git clone https://github.com/leothecurious/insight
+git clone --branch dev https://github.com/leothecurious/insight
 cd insight
-git switch dev
 uv sync
 ```
 
@@ -23,8 +22,18 @@ Generate small independent MovingDot datasets, train a tiny model and measure it
 uv run scripts/collect.py name=dot1m_train sequences=8 chunk=8 steps=4 seed=10 first_episode=80 paths.data="$PWD/sample"
 uv run scripts/collect.py name=dot1m_val sequences=8 chunk=8 steps=4 seed=11 first_episode=88 paths.data="$PWD/sample"
 uv run scripts/collect.py name=dot1m_probe sequences=8 chunk=8 steps=4 seed=12 first_episode=96 paths.data="$PWD/sample"
-uv run scripts/train.py run=tiny_0 seed=0 +experiment=sobal_dot/base paths.data="$PWD/sample" paths.runs="$PWD/sample" trainer.accelerator=cpu trainer.precision=32-true loader.batch_size=4 num_workers=0 loader.persistent_workers=false loader.prefetch_factor=null loader.pin_memory=false monitor.enabled=false model.predictor.depth=1 model.predictor.heads=2 model.predictor.mlp_dim=64 +trainer.limit_train_batches=2 +trainer.limit_val_batches=1 +trainer.enable_progress_bar=false
-uv run scripts/measure.py run=tiny_0 weights=tiny_epoch_1.pt +experiment=sobal_dot/measure_val paths.data="$PWD/sample" paths.runs="$PWD/sample" device=cpu wandb=false probe_jobs=1 windows.n_train=8 windows.n_val=8 windows.batch_size=4 windows.frames=5 windows.min_frames=5 'metrics=[{name:rollout_probe},{name:shuffled_rollout_probe},{name:action_probe}]'
+uv run scripts/train.py run=tiny_0 seed=0 +experiment=sobal_dot/base \
+  paths.data="$PWD/sample" paths.runs="$PWD/sample" \
+  trainer.accelerator=cpu trainer.precision=32-true loader.batch_size=4 \
+  num_workers=0 loader.persistent_workers=false loader.prefetch_factor=null \
+  loader.pin_memory=false monitor.enabled=false model.predictor.depth=1 \
+  model.predictor.heads=2 model.predictor.mlp_dim=64 \
+  +trainer.limit_train_batches=2 +trainer.limit_val_batches=1 \
+  +trainer.enable_progress_bar=false
+uv run scripts/measure.py run=tiny_0 weights=tiny_epoch_1.pt \
+  +experiment=sobal_dot/measure_val paths.data="$PWD/sample" paths.runs="$PWD/sample" \
+  device=cpu wandb=false probe_jobs=1 windows.n_train=8 windows.n_val=8 \
+  windows.batch_size=4 windows.frames=5 windows.min_frames=5 \ 'metrics=[{name:rollout_probe},{name:shuffled_rollout_probe},{name:action_probe}]'
 ```
 
 Expect datasets in `sample/datasets/`, a checkpoint and saved config in `sample/checkpoints/tiny_0/`, and `measure_results.jsonl` in that run directory. Larger training recipes normally require a CUDA GPU.

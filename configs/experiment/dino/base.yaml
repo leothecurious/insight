@@ -11,3 +11,4 @@ checkpoint:
   epochs: []
   steps: [19530, 39060]
 pairs: null
+measure: {val: dino/measure_development}
