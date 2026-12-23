@@ -59,6 +59,36 @@ def cache_identity(cfg, train, run_dir):
     }
 
 
+def needs_live_setup(cfg):
+    """Only known probe-only settings can bypass model and dataset construction."""
+    probe_only = {
+        "run",
+        "weights",
+        "latents_path",
+        "wandb",
+        "summary",
+        "results",
+        "paths",
+        "seed",
+        "probe_jobs",
+        "device",
+        "embedding",
+        "windows",
+        "metrics",
+        "tag_size",
+        "data",
+        "launcher",
+        "local",
+        "pred_copy",
+        "pairs",
+        "colour",
+        "reversals",
+    }
+    return any(cfg.get(name) for name in ("pred_copy", "pairs", "colour", "reversals")) or any(
+        name not in probe_only and cfg[name] is not None for name in cfg
+    )
+
+
 def get_latents(cfg, train, model, path, train_set, val_set, identity):
     if cfg.latents_path:
         lat = Latents.load(cfg.latents_path)
@@ -174,9 +204,7 @@ def run(cfg):
     train.data.dataset.cache_dir = cfg.paths.data
 
     identity = cache_identity(cfg, train, run_dir)
-    live = bool(
-        cfg.get("pred_copy") or cfg.get("pairs") or cfg.get("colour") or cfg.get("reversals")
-    )
+    live = needs_live_setup(cfg)
     model = None
     if not cfg.latents_path or live:
         if cfg.weights == "random":
