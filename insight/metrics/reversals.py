@@ -495,10 +495,8 @@ def measure(
     return out, records
 
 
-def _press_effects(roller, part, readout, condition, capped):
-    """Height read after the second press minus after waiting, at the step of the press: ``(n, world, stratum)`` per
-    fork, predicted for ``original`` and ``fresh``, from the simulator's frames for ``real``. ``capped`` is the physics
-    of the section: the simulator the ``real`` frames come from has the ceiling of the case or none."""
+def original_press_embeddings(roller, part, condition):
+    """Embeddings after press and wait from the original context: ``(n, world, stratum, 2, D)``."""
     n, w, s = part["height"].shape[:3]
     top = part["step"].max()
     jump = part["base"].copy()
@@ -510,31 +508,57 @@ def _press_effects(roller, part, readout, condition, capped):
     at = _flat_worlds(part["step"], w) - 1
     rows = np.arange(n * w)[:, None]
     column = np.arange(s)[None]
+    emb = np.stack([emb[rows, 2 * column + branch, at] for branch in (0, 1)], axis=-2)
+    return emb.reshape(n, w, s, 2, -1)
 
-    def height(z):
-        flat = z.reshape(-1, z.shape[-1]).astype(np.float64)
-        return readout["dino_y"].predict(flat).reshape(z.shape[:-1])
 
-    effects = {
-        "original": (
-            height(emb[rows, 2 * column, at]) - height(emb[rows, 2 * column + 1, at])
-        ).reshape(n, w, s)
-    }
+def fresh_press_embeddings(roller, part, condition):
+    """Embeddings after press and wait from the fresh context: ``(n, world, stratum, 2, D)``."""
+    n, w, s = part["height"].shape[:3]
+    donor = _flat_worlds(part["donor"], w)
+    at = _flat_worlds(part["step"], w) - 1
+    rows = np.arange(n * w)[:, None]
     own = _flat_worlds(part["fresh_actions"], w).reshape(-1, 2)
     shown = np.stack([donor[rows, at + k] for k in range(2)], -1).reshape(-1, 2)
     ctx = display(part["fresh"].reshape(n * w * s, 3, -1), own, shown, condition)
     once = np.tile(np.array([[[1], [0]]], np.uint8), (len(own), 1, 1))
-    z = height(roller.rollout(ctx, own, once)[:, :, 3])
-    effects["fresh"] = (z[:, 0] - z[:, 1]).reshape(n, w, s)
+    return roller.rollout(ctx, own, once)[:, :, 3].copy().reshape(n, w, s, 2, -1)
+
+
+def real_press_embeddings(roller, part, condition, capped):
+    """Embeddings of simulator frames after press and wait: ``(n, world, stratum, 2, D)``."""
+    n, w, s = part["height"].shape[:3]
+    donor = _flat_worlds(part["donor"], w)
+    at = _flat_worlds(part["step"], w) - 1
+    rows = np.arange(n * w)[:, None]
     before = torch.as_tensor(part["fresh"][..., -1, :]).reshape(-1, 14).repeat_interleave(2, 0)
-    act = torch.from_numpy(once).reshape(-1, 1)
+    act = torch.tensor([1, 0], dtype=torch.uint8).repeat(n * w * s).reshape(-1, 1)
     frames = torch.cat(
         [before[:, None], bank_lib.simulate(bank_lib.environment(capped), before, act)], 1
     )
     frames = display(frames, act, np.repeat(donor[rows, at + 2], 2)[:, None], condition)
-    z = height(roller.encode(frames[:, 1])).reshape(-1, 2)
-    effects["real"] = (z[:, 0] - z[:, 1]).reshape(n, w, s)
-    return effects
+    return roller.encode(frames[:, 1]).reshape(n, w, s, 2, -1)
+
+
+def _press_effects(roller, part, readout, condition, capped):
+    """Height read after pressing minus after waiting: ``(n, world, stratum)`` per fork."""
+
+    def effect(z, separate=False):
+        def height(x):
+            flat = x.reshape(-1, x.shape[-1]).astype(np.float64)
+            return readout["dino_y"].predict(flat).reshape(x.shape[:-1])
+
+        if separate:
+            # Separate native rollout branches retain the readout's numerical reproducibility.
+            return height(z[..., 0, :]) - height(z[..., 1, :])
+        heights = height(z)
+        return heights[..., 0] - heights[..., 1]
+
+    return {
+        "original": effect(original_press_embeddings(roller, part, condition), separate=True),
+        "fresh": effect(fresh_press_embeddings(roller, part, condition)),
+        "real": effect(real_press_embeddings(roller, part, condition, capped)),
+    }
 
 
 def _decision_risks(roller, part, readout, condition):
