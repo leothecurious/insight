@@ -111,20 +111,12 @@ def measure_decoded_feedback(
     part = bank_lib.section(bank, "decision_capped")
     press = bank_lib.section(bank, "press_capped")
     split_id = bank_lib.SPLITS.index(split)
-    families_all = np.unique(
-        part["family"][
-            (part["split"] == split_id) & (part["kind"] == bank_lib.KINDS.index("crossed"))
-        ]
-    )
-    press_families_all = np.unique(press["family"][press["split"] == split_id])
-    selected = families_all if families is None else families_all[:families]
-    selected_press = press_families_all if families is None else press_families_all[:families]
-    keep = (
-        (part["split"] == split_id)
-        & (part["kind"] == bank_lib.KINDS.index("crossed"))
-        & np.isin(part["family"], selected)
-    )
-    pkeep = (press["split"] == split_id) & np.isin(press["family"], selected_press)
+    keep = (part["split"] == split_id) & (part["kind"] == bank_lib.KINDS.index("crossed"))
+    pkeep = press["split"] == split_id
+    selected = np.unique(part["family"][keep])[:families]
+    selected_press = np.unique(press["family"][pkeep])[:families]
+    keep &= np.isin(part["family"], selected)
+    pkeep &= np.isin(press["family"], selected_press)
     if not keep.any():
         raise ValueError("no capped decision families match the requested split")
     if not pkeep.any():
@@ -135,10 +127,7 @@ def measure_decoded_feedback(
     decoder = decoder.to(device).eval().requires_grad_(False)
     model = model.to(device).eval().requires_grad_(False)
     root = Path(output)
-    try:
-        root.mkdir(parents=True, exist_ok=False)
-    except FileExistsError as exc:
-        raise FileExistsError(f"decoded feedback output already exists: {root}") from exc
+    root.mkdir(parents=True, exist_ok=False)
     records = []
 
     def save_case(kind, index, context, own, candidates, labels, steps, evidence):
@@ -150,11 +139,7 @@ def measure_decoded_feedback(
         if kind == "decision":
             selected_step = int(np.asarray(steps)) - 1
             native_selected = _decode(decoder, native[:, :, 3 + selected_step], device)
-            evidence = {
-                **evidence,
-                "native_selected": native_selected,
-                "feedback_selected": feedback_images[:, :, selected_step],
-            }
+            feedback_selected = feedback_images[:, :, selected_step]
         else:
             selected_steps = np.asarray(steps).astype(int) - 1
             native_grid = native.reshape(context.shape[0], 3, 2, native.shape[2], -1)
@@ -166,13 +151,9 @@ def measure_decoded_feedback(
             feedback_grid = feedback_images.reshape(
                 context.shape[0], 3, 2, feedback_images.shape[2], *feedback_images.shape[3:]
             )
-            evidence = {
-                **evidence,
-                "native_selected": native_selected,
-                "feedback_selected": np.stack(
-                    [feedback_grid[:, j, :, selected_steps[j]] for j in range(3)], axis=1
-                ),
-            }
+            feedback_selected = np.stack(
+                [feedback_grid[:, j, :, selected_steps[j]] for j in range(3)], axis=1
+            )
         stem = f"{kind}_{int(index):06d}"
         np.savez_compressed(
             root / f"{stem}.npz",
@@ -182,6 +163,8 @@ def measure_decoded_feedback(
             first_step_equal=np.bool_(np.isclose(first_step_error, 0.0, atol=1e-5)),
             **labels,
             **evidence,
+            native_selected=native_selected,
+            feedback_selected=feedback_selected,
         )
         records.append(
             {

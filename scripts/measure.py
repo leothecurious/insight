@@ -129,7 +129,7 @@ def measure_decoded_feedback(cfg, train, model, ds, weights_path):
         return None
     if cfg.weights == "random":
         raise ValueError("decoded_feedback requires a trained LeWM checkpoint")
-    target = str(train.model.get("_target_", train.model.get("_target", "")))
+    target = str(train.model.get("_target_", ""))
     if target != "stable_worldmodel.wm.lewm.LeWM":
         raise ValueError("decoded_feedback requires the pinned LeWM model")
     environment = str(train.data.frames.get("env", ""))
