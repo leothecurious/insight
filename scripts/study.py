@@ -34,6 +34,7 @@ import sys
 import time
 from pathlib import Path
 
+import stable_pretraining  # noqa: F401  # registers the config resolvers used by train.py
 import stable_worldmodel as swm
 import wandb
 from hydra import compose, initialize_config_dir
