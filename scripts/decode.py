@@ -123,8 +123,8 @@ def decode_run(cfg, name):
         "weights": weights,
         "provenance": {
             "source": revision(),
-            "weights_sha256": digest(directory / weights),
-            "decoder_sha256": digest(directory / "decoder" / weights),
+            "weights_sha256": digest(run_dir(cfg, name) / weights),
+            "decoder_sha256": digest(run_dir(cfg, name) / "decoder" / weights),
             "config": OmegaConf.to_container(cfg, resolve=True),
         },
         "windows": n_windows,

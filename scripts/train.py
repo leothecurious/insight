@@ -23,7 +23,7 @@ from insight.callbacks import PairCosines
 from insight.checkpoints import filename as checkpoint_filename
 from insight.data.build import build
 from insight.metrics import pairs
-from insight.provenance import revision
+from insight.provenance import digest, revision
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -181,7 +181,18 @@ def run(cfg):
     if not resume:
         OmegaConf.save(cfg, config_path, resolve=True)
         with (run_dir / "provenance.json").open("x") as f:
-            json.dump({"source": revision(), "seed": cfg.seed}, f)
+            names = [cfg.data.dataset.name]
+            if "val" in cfg.data.split:
+                names.append(cfg.data.split.val.get("name", names[0]))
+            root = Path(swm.data.utils.get_cache_dir(cfg.paths.data, "datasets"))
+            json.dump(
+                {
+                    "source": revision(),
+                    "seed": cfg.seed,
+                    "inputs": {name: digest(root / name) for name in dict.fromkeys(names)},
+                },
+                f,
+            )
     if cfg.wandb.enabled:
         wandb_logger.log_hyperparams(OmegaConf.to_container(cfg, resolve=True))
 

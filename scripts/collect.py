@@ -31,7 +31,7 @@ def run(cfg):
         cfg.device,
     )
     with path.with_suffix(".provenance.json").open("x") as f:
-        json.dump({"source": revision(), "config": OmegaConf.to_container(cfg, resolve=True)}, f)
+        json.dump({"source": revision(), "config": OmegaConf.to_container(cfg, resolve=False)}, f)
     print(f"wrote {cfg.sequences} sequences to {path}")
 
 

@@ -57,7 +57,6 @@ def cache_identity(cfg, train, run_dir):
         "windows": OmegaConf.to_container(cfg.windows, resolve=True),
         "embedding": cfg.embedding,
         "source_sha256": source_digest(),
-        "device": cfg.device,
         "versions": {
             name: version(name)
             for name in ("torch", "numpy", "stable-worldmodel", "stable-pretraining", "stable-envs")
@@ -105,6 +104,7 @@ def get_latents(cfg, train, model, path, train_set, val_set, identity):
         provenance={
             "identity": identity,
             "source": revision(),
+            "device": cfg.device,
             "windows": [d.windows for d in loader.dataset.datasets],
         },
     )

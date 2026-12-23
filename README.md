@@ -81,7 +81,7 @@ MIT, except `insight/envs/dino.py` and `insight/losses/pldm.py`, which adapt the
 
 Measurement caches retain the extraction settings, input content hashes and sampled window starts.
 Pass `latents_path=<file>` to reuse one with the same weights, data, extraction settings, software
-versions and extraction source code. Reuse verifies the source files by reading them but does not build
+versions and extraction source code. Verification assumes the cache itself has not been tampered with. Reuse verifies the source files by reading them but does not build
 the dataset or model when the live diagnostics (`pred_copy`, `pairs`, `colour`, `reversals`) are all
 null. Only load trusted cache files: PyTorch deserialization can execute code. Older caches lack the
 identity needed for verification; leave `latents_path` unset to extract a new one. Existing caches are
