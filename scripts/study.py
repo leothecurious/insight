@@ -51,6 +51,8 @@ def resolved(config, overrides):
 
     with initialize_config_dir(str(ROOT / "configs"), version_base=None):
         cfg = compose(config, overrides)
+    if config == "train" and OmegaConf.is_missing(cfg.model.action_encoder, "input_dim"):
+        cfg.model.action_encoder.input_dim = "<derived from dataset at training>"
     return normalized(config, OmegaConf.to_container(cfg, resolve=True))
 
 
