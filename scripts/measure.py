@@ -11,6 +11,7 @@ import hashlib
 import itertools
 import json
 import time
+from importlib.metadata import version
 from pathlib import Path
 
 import hydra
@@ -23,16 +24,55 @@ from insight.data import reversals as bank
 from insight.data.build import build
 from insight.metrics import data, pairs, predictor, reversals, stimuli, suite
 from insight.metrics.latents import Latents, extract
+from insight.provenance import digest, revision, source_digest
 
 
-def get_latents(cfg, train, model, path, train_set, val_set):
+def cache_identity(cfg, train, run_dir):
+    """Identify extraction inputs; probe choices do not change the extracted tensors."""
+    data_cfg = OmegaConf.to_container(train.data, resolve=True)
+    measure = OmegaConf.merge(train.data.measure, OmegaConf.select(cfg, "data.measure") or {})
+    data_cfg["measure"] = OmegaConf.to_container(measure, resolve=True)
+    data_cfg["dataset"].pop("cache_dir", None)
+    names = [data_cfg["dataset"]["name"]]
+    if "val" in data_cfg["split"]:
+        names.append(data_cfg["split"]["val"].get("name", names[0]))
+    names.extend(data_cfg["measure"].get("files") or [])
+    root = Path(swm.data.utils.get_cache_dir(cfg.paths.data, "datasets"))
+    inputs = {name: digest(root / name) for name in dict.fromkeys(names)}
+    weights = (
+        {"random_model": OmegaConf.to_container(train.model, resolve=True), "seed": cfg.seed}
+        if cfg.weights == "random"
+        else {
+            "sha256": digest(run_dir / cfg.weights),
+            "model_config": digest(run_dir / "config.json"),
+        }
+    )
+    return {
+        "version": 1,
+        "weights": weights,
+        "data": data_cfg,
+        "inputs": inputs,
+        "split_seed": train.seed,
+        "seed": cfg.seed,
+        "windows": OmegaConf.to_container(cfg.windows, resolve=True),
+        "embedding": cfg.embedding,
+        "source_sha256": source_digest(),
+        "device": cfg.device,
+        "versions": {
+            name: version(name)
+            for name in ("torch", "numpy", "stable-worldmodel", "stable-pretraining", "stable-envs")
+        },
+    }
+
+
+def get_latents(cfg, train, model, path, train_set, val_set, identity):
     if cfg.latents_path:
         lat = Latents.load(cfg.latents_path)
-        targets = OmegaConf.select(cfg, "data.measure.targets")
-        if targets is not None and lat.target_names != [t.name for t in targets]:
-            raise ValueError(f"{cfg.latents_path} target names do not match measure override")
-        if lat.embedding != cfg.embedding:
-            raise ValueError(f"{cfg.latents_path} stores {lat.embedding}, expected {cfg.embedding}")
+        if not lat.provenance or lat.provenance.get("identity") != identity:
+            raise ValueError(
+                f"{cfg.latents_path} is legacy or does not match the extraction inputs; "
+                "remove latents_path to extract a new verified cache"
+            )
         return lat
 
     measure = OmegaConf.merge(train.data.measure, OmegaConf.select(cfg, "data.measure") or {})
@@ -62,8 +102,14 @@ def get_latents(cfg, train, model, path, train_set, val_set):
         target_angle=[bool(t.get("angle", False)) for t in targets],
         target_group=[t.get("group", "state") for t in targets],
         embedding=cfg.embedding,
+        provenance={
+            "identity": identity,
+            "source": revision(),
+            "windows": [d.windows for d in loader.dataset.datasets],
+        },
     )
-    lat.save(path)
+    with path.open("xb") as f:
+        lat.save(f)
     return lat
 
 
@@ -132,28 +178,40 @@ def run(cfg):
     train = OmegaConf.load(run_dir / "config.yaml")
     train.data.dataset.cache_dir = cfg.paths.data
 
-    if cfg.weights == "random":
-        torch.manual_seed(cfg.seed)
-        model = hydra.utils.instantiate(train.model)
-    else:
-        model = swm.wm.utils.load_pretrained(f"{cfg.run}/{cfg.weights}", cache_dir=cfg.paths.runs)
-    model = model.to(cfg.device).eval().requires_grad_(False)
+    identity = cache_identity(cfg, train, run_dir)
+    live = bool(
+        cfg.get("pred_copy") or cfg.get("pairs") or cfg.get("colour") or cfg.get("reversals")
+    )
+    model = None
+    if not cfg.latents_path or live:
+        if cfg.weights == "random":
+            torch.manual_seed(cfg.seed)
+            model = hydra.utils.instantiate(train.model)
+        else:
+            model = swm.wm.utils.load_pretrained(
+                f"{cfg.run}/{cfg.weights}", cache_dir=cfg.paths.runs
+            )
+        model = model.to(cfg.device).eval().requires_grad_(False)
     torch.manual_seed(cfg.seed)
     stem = Path(cfg.weights).stem
     if cfg.embedding != "projector":
         stem = f"{stem}_{cfg.embedding}"
     latents_path = run_dir / f"{stem}_latents.pt"
+    if not cfg.latents_path and latents_path.exists():
+        paths = (run_dir / f"{stem}_latents_{i}.pt" for i in itertools.count(1))
+        latents_path = next(p for p in paths if not p.exists())
 
     start = time.perf_counter()
-    # a measure config may score other files than the run was trained to be measured on (validation)
-    files = OmegaConf.select(cfg, "data.measure.files") or train.data.measure.get("files")
-    train_set, val_set = build(train.data, train.seed, files)
-    lat = get_latents(cfg, train, model, latents_path, train_set, val_set)
+    train_set = val_set = None
+    if not cfg.latents_path or live:
+        files = OmegaConf.select(cfg, "data.measure.files") or train.data.measure.get("files")
+        train_set, val_set = build(train.data, train.seed, files)
+    lat = get_latents(cfg, train, model, latents_path, train_set, val_set, identity)
     with parallel_config(n_jobs=cfg.probe_jobs):
         metrics = suite.run(lat, OmegaConf.to_container(cfg.metrics, resolve=True))
         if cfg.get("pred_copy"):
             metrics["pred_copy"] = predictor.measure(model, lat, **cfg.pred_copy)
-        dataset = data.side(train_set)[0]
+        dataset = data.side(train_set)[0] if live else None
         if cfg.get("pairs"):
             metrics["pairs"] = measure_pairs(cfg, train, model, dataset)
         if cfg.get("colour"):
@@ -177,6 +235,7 @@ def run(cfg):
         "measure_seconds": round(seconds, 1),
         "config": OmegaConf.to_container(cfg, resolve=True),
         "metrics": metrics,
+        "provenance": {"extraction": lat.provenance, "scoring": revision()},
     }
     if cfg.wandb and train.wandb.enabled:
         import wandb

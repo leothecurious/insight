@@ -78,3 +78,11 @@ tests/       regression tests for silent failures
 ## License
 
 MIT, except `insight/envs/dino.py` and `insight/losses/pldm.py`, which adapt the MotionJEPA Dino game and PLDM loss ([mkarmann/motion-jepa](https://github.com/mkarmann/motion-jepa), CC BY-NC 4.0) and are non-commercial.
+
+Measurement caches retain the extraction settings, input content hashes and sampled window starts.
+Pass `latents_path=<file>` to reuse one with the same weights, data, extraction settings, software
+versions and extraction source code. Reuse verifies the source files by reading them but does not build
+the dataset or model when the live diagnostics (`pred_copy`, `pairs`, `colour`, `reversals`) are all
+null. Only load trusted cache files: PyTorch deserialization can execute code. Older caches lack the
+identity needed for verification; leave `latents_path` unset to extract a new one. Existing caches are
+never overwritten; subsequent extractions use numbered names recorded in `measure_results.jsonl`.
