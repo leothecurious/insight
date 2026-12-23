@@ -33,7 +33,8 @@ uv run scripts/train.py run=tiny_0 seed=0 +experiment=sobal_dot/base \
 uv run scripts/measure.py run=tiny_0 weights=tiny_epoch_1.pt \
   +experiment=sobal_dot/measure_val paths.data="$PWD/sample" paths.runs="$PWD/sample" \
   device=cpu wandb=false probe_jobs=1 windows.n_train=8 windows.n_val=8 \
-  windows.batch_size=4 windows.frames=5 windows.min_frames=5 \ 'metrics=[{name:rollout_probe},{name:shuffled_rollout_probe},{name:action_probe}]'
+  windows.batch_size=4 windows.frames=5 windows.min_frames=5 \
+  'metrics=[{name:rollout_probe},{name:shuffled_rollout_probe},{name:action_probe}]'
 ```
 
 Expect datasets in `sample/datasets/`, a checkpoint and saved config in `sample/checkpoints/tiny_0/`, and `measure_results.jsonl` in that run directory. Larger training recipes normally require a CUDA GPU.
