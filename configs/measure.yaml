@@ -64,6 +64,15 @@ reversals: null
 #  local_min: 0.5 # share of the true press effect that real frames must show at every bar height; stored, gates nothing
 #  budget: 2000 # labelled examples of each of the two heart classifiers
 
+# Optional capped Dino image-feedback evidence export. It writes one compressed
+# artifact per selected family and does not alter the regular reversal scores.
+decoded_feedback: null
+# bank: dino_bank
+# split: development
+# families: null
+# batch_size: 8
+# output: null
+
 tag_size: 5 # corner tag of the pair metric and the colour probe; a run trained with a tag uses its own size
 
 # Decode the stamped colour from the latents.

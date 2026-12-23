@@ -192,6 +192,60 @@ def measure_lamp(cfg, train, model, lat, ds, records_stem, weights_path, held_id
     return {"records": str(output), "spread": result["spread"]}
 
 
+def measure_decoded_feedback(cfg, train, model, ds, weights_path):
+    """Export aligned native and decoded-image feedback artifacts for capped Dino."""
+    if not cfg.get("decoded_feedback"):
+        return None
+    if cfg.weights == "random":
+        raise ValueError("decoded_feedback requires a trained LeWM checkpoint")
+    target = str(train.model.get("_target_", ""))
+    if target != "stable_worldmodel.wm.lewm.LeWM":
+        raise ValueError("decoded_feedback requires the pinned LeWM model")
+    environment = str(train.data.frames.get("env", ""))
+    if environment.lower() != "dino":
+        raise ValueError("decoded_feedback requires the Dino environment")
+    if train.data.dataset.get("frameskip", 1) != 1:
+        raise ValueError("decoded_feedback requires frameskip=1")
+    if train.wm.get("history_size") != 3 or train.model.predictor.get("num_frames") != 3:
+        raise ValueError("decoded_feedback requires three-frame LeWM history")
+    if (train.data.frames.kwargs or {}).get("lamp") not in (None, "off"):
+        raise ValueError("decoded_feedback only supports lamp-off training frames")
+    from insight.metrics.decoded_feedback import measure_decoded_feedback as export_feedback
+
+    decoder_path = weights_path.parent / "decoder" / weights_path.name
+    decoder = swm.wm.utils.load_pretrained(
+        f"{cfg.run}/decoder/{cfg.weights}", cache_dir=cfg.paths.runs
+    )
+    bank_path = (
+        Path(swm.data.utils.get_cache_dir(cfg.paths.data, sub_folder="datasets"))
+        / f"{cfg.decoded_feedback.bank}.npz"
+    )
+    bank_data = bank.load(bank_path)
+    if reversals.check_frames(train.data.frames, ["off"], bank_data) != "capped":
+        raise ValueError("decoded_feedback requires capped Dino training frames")
+    files = OmegaConf.select(cfg, "data.measure.files") or train.data.measure.get("files")
+    out = Path(cfg.decoded_feedback.output or weights_path.parent / "decoded_feedback")
+    return export_feedback(
+        model,
+        decoder,
+        bank_data,
+        ds.gpu_transform,
+        ds.transform,
+        OmegaConf.to_container(train.data.ids),
+        split=cfg.decoded_feedback.split,
+        families=cfg.decoded_feedback.families,
+        device=cfg.device,
+        batch_size=cfg.decoded_feedback.batch_size,
+        output=out,
+        provenance={
+            "model_sha256": hashlib.sha256(weights_path.read_bytes()).hexdigest(),
+            "decoder_sha256": hashlib.sha256(decoder_path.read_bytes()).hexdigest(),
+            "bank_sha256": hashlib.sha256(bank_path.read_bytes()).hexdigest(),
+            "measure_files": [str(Path(f)) for f in files] if files else None,
+        },
+    )
+
+
 @hydra.main(version_base=None, config_path="../configs", config_name="measure")
 def run(cfg):
     if cfg.get("pred_copy") and cfg.embedding != "projector":
@@ -249,6 +303,13 @@ def run(cfg):
                 run_dir / f"{stem}_reversals",
                 run_dir / cfg.weights,
             )
+        decoded = measure_decoded_feedback(cfg, train, model, dataset, run_dir / cfg.weights)
+        if decoded is not None:
+            metrics["decoded_feedback"] = {
+                "manifest": decoded["manifest"],
+                "records": len(decoded["records"]),
+                "bank_digest": decoded["bank_digest"],
+            }
     seconds = time.perf_counter() - start
 
     print(json.dumps(metrics, indent=1))

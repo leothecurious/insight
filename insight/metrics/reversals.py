@@ -110,7 +110,8 @@ class Roller:
         lamp = condition.partition("+")[0]
         frame = self.transform.transforms[0]
         spec = copy.deepcopy(frame.spec)
-        spec.setdefault("kwargs", {})["lamp"] = None if lamp == "off" else lamp
+        spec["kwargs"] = spec.get("kwargs") or {}
+        spec["kwargs"]["lamp"] = None if lamp == "off" else lamp
         transform = spt.data.GPUCompose(
             [Frames(spec, self.ids), *self.transform.transforms[1:]], compile=False
         )
