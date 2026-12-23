@@ -2,7 +2,8 @@ import numpy as np
 import torch
 from stable_worldmodel.wm.lewm import LeWM
 
-from insight.metrics.reversals import Roller, decoded_feedback_rollout
+from insight.metrics.decoded_feedback import decoded_feedback_rollout
+from insight.metrics.reversals import Roller
 
 
 class _PixelEncoder(torch.nn.Module):

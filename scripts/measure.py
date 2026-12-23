@@ -141,7 +141,7 @@ def measure_decoded_feedback(cfg, train, model, ds, weights_path):
         raise ValueError("decoded_feedback requires three-frame LeWM history")
     if (train.data.frames.kwargs or {}).get("lamp") not in (None, "off"):
         raise ValueError("decoded_feedback only supports lamp-off training frames")
-    from insight.metrics.reversals import measure_decoded_feedback as export_feedback
+    from insight.metrics.decoded_feedback import measure_decoded_feedback as export_feedback
 
     decoder_path = weights_path.parent / "decoder" / weights_path.name
     decoder = swm.wm.utils.load_pretrained(
