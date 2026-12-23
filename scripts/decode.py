@@ -28,6 +28,7 @@ from insight.checkpoints import filename
 from insight.data.build import build
 from insight.metrics import data
 from insight.metrics.latents import PRECISION
+from insight.provenance import digest, revision
 
 CHANNELS = ["action(red)", "random(green)", "fixed(blue)"]
 SHOWN = 4  # windows the PNG shows
@@ -120,6 +121,12 @@ def decode_run(cfg, name):
     record = {
         "run": name,
         "weights": weights,
+        "provenance": {
+            "source": revision(),
+            "weights_sha256": digest(directory / weights),
+            "decoder_sha256": digest(directory / "decoder" / weights),
+            "config": OmegaConf.to_container(cfg, resolve=True),
+        },
         "windows": n_windows,
         "mse": {
             ref: dict(zip(CHANNELS, (s / denominator).tolist(), strict=True))

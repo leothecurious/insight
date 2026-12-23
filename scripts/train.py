@@ -5,6 +5,7 @@ objective and its training-only modules from the ``loss`` group.
 """
 
 import hashlib
+import json
 from pathlib import Path
 
 import hydra
@@ -22,6 +23,7 @@ from insight.callbacks import PairCosines
 from insight.checkpoints import filename as checkpoint_filename
 from insight.data.build import build
 from insight.metrics import pairs
+from insight.provenance import revision
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -178,6 +180,8 @@ def run(cfg):
 
     if not resume:
         OmegaConf.save(cfg, config_path, resolve=True)
+        with (run_dir / "provenance.json").open("x") as f:
+            json.dump({"source": revision(), "seed": cfg.seed}, f)
     if cfg.wandb.enabled:
         wandb_logger.log_hyperparams(OmegaConf.to_container(cfg, resolve=True))
 

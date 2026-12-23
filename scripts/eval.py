@@ -21,6 +21,7 @@ from torchvision.transforms import v2 as transforms
 from insight.data.build import scalers
 from insight.data.frames import Frames
 from insight.planning.task import ENV_ID
+from insight.provenance import digest, revision
 
 
 def evaluate(cfg):
@@ -129,6 +130,10 @@ def evaluate(cfg):
     ]
     result = {
         "weights": cfg.weights,
+        "provenance": {
+            "source": revision(),
+            "weights_sha256": None if cfg.weights == "random" else digest(run_dir / cfg.weights),
+        },
         "seed": cfg.seed,
         "num_eval": num_eval,
         "success_rate": metrics["success_rate"],
