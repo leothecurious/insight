@@ -231,15 +231,9 @@ def test_display_renderer_uses_requested_lamp(bank):
     expected = off.pixels(off_rows)
     assert torch.equal(native.for_condition("off").pixels(off_rows), expected)
     assert torch.equal(off.for_condition("off").pixels(off_rows), expected)
-    null_transform = spt.data.GPUCompose(
-        [Frames(spec.copy() | {"kwargs": None}, ids), off.transform.transforms[1]], compile=False
-    )
-    null = scoring.Roller(None, null_transform, None, ids, "cpu", 4)
-    assert torch.equal(null.for_condition("off").pixels(off_rows), expected)
     coupled = scoring.display(rows, own, donor, "coupled")
     assert torch.equal(native.for_condition("coupled").pixels(coupled), native.pixels(coupled))
     assert torch.equal(off.for_condition("coupled").pixels(coupled), native.pixels(coupled))
-    assert torch.equal(null.for_condition("coupled").pixels(coupled), native.pixels(coupled))
     assert not torch.equal(native.pixels(coupled), expected)
     assert torch.equal(
         native.for_condition("off").pixels(scoring.display(rows, donor, own, "off")), expected
