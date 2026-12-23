@@ -46,3 +46,23 @@ def revision():
         return {"revision": git("rev-parse", "HEAD"), "dirty": bool(git("status", "--porcelain"))}
     except (OSError, subprocess.CalledProcessError):
         return {"revision": None, "dirty": None}
+
+
+def dataset_hashes(data, cache_dir, files=()):
+    """Hash the training, split and extra datasets used to construct a data pipeline."""
+    from stable_worldmodel.data.utils import get_cache_dir
+
+    dataset = data["dataset"]
+    names = [(dataset["name"], cache_dir)]
+    if "val" in data["split"]:
+        val = data["split"]["val"]
+        names.append((val.get("name", dataset["name"]), val.get("cache_dir", cache_dir)))
+    names.extend((name, cache_dir) for name in files)
+    paths = [Path(get_cache_dir(root, "datasets")) / name for name, root in names]
+    return {str(path): digest(path) for path in dict.fromkeys(paths)}
+
+
+def resolved_config(cfg):
+    from omegaconf import OmegaConf
+
+    return OmegaConf.to_container(cfg, resolve=True)

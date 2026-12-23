@@ -24,7 +24,7 @@ from insight.data import reversals as bank
 from insight.data.build import build
 from insight.metrics import data, pairs, predictor, reversals, stimuli, suite
 from insight.metrics.latents import Latents, extract
-from insight.provenance import digest, revision, source_digest
+from insight.provenance import dataset_hashes, digest, revision, source_digest
 
 
 def cache_identity(cfg, train, run_dir):
@@ -33,12 +33,7 @@ def cache_identity(cfg, train, run_dir):
     measure = OmegaConf.merge(train.data.measure, OmegaConf.select(cfg, "data.measure") or {})
     data_cfg["measure"] = OmegaConf.to_container(measure, resolve=True)
     data_cfg["dataset"].pop("cache_dir", None)
-    names = [data_cfg["dataset"]["name"]]
-    if "val" in data_cfg["split"]:
-        names.append(data_cfg["split"]["val"].get("name", names[0]))
-    names.extend(data_cfg["measure"].get("files") or [])
-    root = Path(swm.data.utils.get_cache_dir(cfg.paths.data, "datasets"))
-    inputs = {name: digest(root / name) for name in dict.fromkeys(names)}
+    inputs = dataset_hashes(data_cfg, cfg.paths.data, data_cfg["measure"].get("files") or [])
     weights = (
         {"random_model": OmegaConf.to_container(train.model, resolve=True), "seed": cfg.seed}
         if cfg.weights == "random"
