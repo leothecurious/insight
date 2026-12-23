@@ -159,6 +159,24 @@ def call(script, args):
     subprocess.run([sys.executable, str(ROOT / "scripts" / script), *args], check=True, cwd=ROOT)
 
 
+def training_proof(run_dir, recipe, weights_digest):
+    return {
+        "recipe": recipe,
+        "weights_sha256": weights_digest,
+        "config_sha256": digest(run_dir / "config.yaml"),
+        "model_config_sha256": digest(run_dir / "config.json"),
+    }
+
+
+def valid_measurement(record, weights, settings):
+    return (
+        record["weights"] == weights
+        and isinstance(record["metrics"], dict)
+        and bool(record["metrics"])
+        and normalized("measure", record["config"]) == settings
+    )
+
+
 def run(study, name, seed, trial, extra):
     tag, run_dir, weights, train, measure = plan(study, name, seed, trial, extra)
     lock = run_dir.with_name(f"{tag}.lock")
@@ -188,7 +206,9 @@ def finish(tag, run_dir, weights, train, measure):
             " or move the directory away"
         )
     if finished:
-        if not evidence.exists() and pending.exists():
+        weights_digest = digest(run_dir / weights)
+        recovering = not evidence.exists() and pending.exists()
+        if recovering:
             try:
                 launch = json.loads(pending.read_text())
                 saved = normalized(
@@ -200,7 +220,6 @@ def finish(tag, run_dir, weights, train, measure):
             expected = resolved("train", train, saved["model"]["action_encoder"]["input_dim"])
             if launch["recipe"] != recipe or saved != expected:
                 raise SystemExit(f"{tag}: recovery recipe differs from {pending}")
-            weights_digest = digest(run_dir / weights)
             checksum = run_dir / "weights.sha256"
             revision = run_dir / "revision"
             if checksum.exists():
@@ -213,29 +232,18 @@ def finish(tag, run_dir, weights, train, measure):
                     raise SystemExit(f"{tag}: existing revision differs from launch")
             else:
                 revision.write_text(launch["revision"])
-            evidence.write_text(
-                json.dumps(
-                    {
-                        "recipe": recipe,
-                        "weights_sha256": digest(run_dir / weights),
-                        "config_sha256": digest(run_dir / "config.yaml"),
-                        "model_config_sha256": digest(run_dir / "config.json"),
-                    }
-                )
-            )
+        else:
+            try:
+                recorded = json.loads(evidence.read_text())
+            except (OSError, ValueError) as exc:
+                raise SystemExit(
+                    f"{tag}: missing or invalid {evidence}; inspect and move the run aside"
+                ) from exc
+        proof = training_proof(run_dir, recipe, weights_digest)
+        if recovering:
+            evidence.write_text(json.dumps(proof))
             pending.unlink()
-        try:
-            recorded = json.loads(evidence.read_text())
-        except (OSError, ValueError) as exc:
-            raise SystemExit(
-                f"{tag}: missing or invalid {evidence}; inspect and move the run aside"
-            ) from exc
-        if recorded != {
-            "recipe": recipe,
-            "weights_sha256": digest(run_dir / weights),
-            "config_sha256": digest(run_dir / "config.yaml"),
-            "model_config_sha256": digest(run_dir / "config.json"),
-        }:
+        elif recorded != proof:
             raise SystemExit(f"{tag}: training recipe or weights differ from {evidence}")
     if not finished:
         if run_dir.exists():
@@ -253,16 +261,7 @@ def finish(tag, run_dir, weights, train, measure):
         weights_digest = digest(run_dir / weights)
         (run_dir / "weights.sha256").write_text(f"{weights_digest}  {run_dir / weights}\n")
         (run_dir / "revision").write_text(revision)
-        evidence.write_text(
-            json.dumps(
-                {
-                    "recipe": recipe,
-                    "weights_sha256": weights_digest,
-                    "config_sha256": digest(run_dir / "config.yaml"),
-                    "model_config_sha256": digest(run_dir / "config.json"),
-                }
-            )
-        )
+        evidence.write_text(json.dumps(training_proof(run_dir, recipe, weights_digest)))
         (run_dir / "train.ok").touch()
         pending.unlink()
         # The full-state checkpoints only serve resuming a training by hand.
@@ -270,7 +269,7 @@ def finish(tag, run_dir, weights, train, measure):
             shutil.rmtree(checkpoints)
     for split, args in measure.items():
         settings = resolved("measure", args)
-        identity = {"settings": settings, "weights_sha256": digest(run_dir / weights)}
+        identity = {"settings": settings, "weights_sha256": weights_digest}
         candidates = [
             run_dir / f"measure_{split}.jsonl",
             *sorted(run_dir.glob(f"measure_{split}_*.jsonl")),
@@ -279,12 +278,8 @@ def finish(tag, run_dir, weights, train, measure):
             try:
                 proof = json.loads(result.with_suffix(".ok").read_text())
                 record = json.loads(result.read_text())
-                if (
-                    proof == {**identity, "result_sha256": digest(result)}
-                    and record["weights"] == weights
-                    and isinstance(record["metrics"], dict)
-                    and record["metrics"]
-                    and normalized("measure", record["config"]) == settings
+                if proof == {**identity, "result_sha256": digest(result)} and valid_measurement(
+                    record, weights, settings
                 ):
                     break
             except (OSError, ValueError, KeyError, TypeError):
@@ -304,12 +299,7 @@ def finish(tag, run_dir, weights, train, measure):
             try:
                 call("measure.py", [*args, f"results={result.name}"])
                 record = json.loads(result.read_text())
-                if (
-                    record["weights"] != weights
-                    or not isinstance(record["metrics"], dict)
-                    or not record["metrics"]
-                    or normalized("measure", record["config"]) != settings
-                ):
+                if not valid_measurement(record, weights, settings):
                     raise ValueError("missing weights or metrics")
             except (OSError, ValueError, KeyError, TypeError) as exc:
                 raise SystemExit(f"invalid measurement {result}: {exc}") from exc
