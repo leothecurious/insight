@@ -47,6 +47,8 @@ cells:
   # gmsl_dot_fixed15 at beta 45.6 without the latent prediction term.
   pmsl_dot_fixed15:
     experiment: sobal_dot/lewm_grounded
+    comparator: gmsl_dot_fixed15
+    intent: Remove latent prediction and increase the observation loss weight.
     overrides: ${conditions.fixed15}
     recipe: ['loss.forward.reset_schedule=[[0,1],[0.4,2],[0.5,4],[0.6,8],[0.7,16]]', loss.forward.sigreg_weight=0.03, optimizer.lr=2e-4, loss.forward.beta=45.6, loss.forward.latent_weight=0]
   mse_dot_fixed15:

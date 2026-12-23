@@ -4,11 +4,11 @@
     uv run scripts/study.py sweep <study> [--cells 'msl_*,mse_*'] [--seeds 0,1] [overrides...]
 
 ``run`` trains one run, records the final weights' sha256 and the code revision, then measures the weights
-on each split the experiment's ``measure`` config names. A finished training (``train.ok``) is skipped and
-so is each measured split, so repeating a command finishes what is missing. A directory without
+on each split the experiment's ``measure`` config names. Matching training and measurements are skipped;
+unverifiable old results are preserved. A directory without
 ``train.ok`` is an interrupted run: it is moved to ``<runs>/interrupted/`` and the run restarts, unless it
-holds the final weights (a failure between training and ``train.ok``), which are left for you to inspect and
-which the next launch refuses until you add ``train.ok`` by hand. Full-state checkpoints are deleted after
+holds the final weights (a failure between training and ``train.ok``), which are left for you to inspect.
+Runs without study evidence must be moved aside before repeating them. Full-state checkpoints are deleted after
 training, so a study run cannot be resumed with ``resume=true``. A run that another invocation is training or
 measuring is skipped. Trailing Hydra overrides go to train.py (``++trainer.max_steps=30`` for a smoke run);
 ``paths.*`` overrides go to measure.py too, which reads everything else from the run's saved config. Runs
@@ -26,6 +26,7 @@ import argparse
 import fcntl
 import fnmatch
 import hashlib
+import json
 import os
 import shutil
 import subprocess
@@ -41,6 +42,62 @@ from omegaconf import OmegaConf
 from insight.checkpoints import filename
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def resolved(config, overrides):
+    with initialize_config_dir(str(ROOT / "configs"), version_base=None):
+        cfg = compose(config, overrides)
+    return normalized(config, OmegaConf.to_container(cfg, resolve=True))
+
+
+def normalized(config, data):
+    # Paths and logging do not define the experiment; dataset paths are interpolated separately.
+    data.pop("paths", None)
+    data.pop("wandb", None)
+    data.pop("summary", None)
+    data.pop("results", None)
+    if config == "train":
+        data.get("data", {}).get("dataset", {}).pop("cache_dir", None)
+    return data
+
+
+def digest(path):
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def differences(left, right, prefix=""):
+    if isinstance(left, dict) and isinstance(right, dict):
+        for key in sorted(left.keys() | right.keys()):
+            path = f"{prefix}.{key}" if prefix else key
+            if key not in left or key not in right:
+                yield path, left.get(key, "<missing>"), right.get(key, "<missing>")
+            else:
+                yield from differences(left[key], right[key], path)
+    elif left != right:
+        yield prefix, left, right
+
+
+def preview(study, name, seed, trial, extra):
+    cell = study.cells[name]
+    comparator = cell.get("comparator")
+    print(f"{name}: {cell.get('intent', '<no intent specified>')}")
+    if not comparator:
+        print("No comparator specified")
+        return
+    if comparator not in study.cells:
+        raise SystemExit(f"unknown comparator: {comparator}")
+    current = resolved("train", plan(study, name, seed, trial, extra)[3])
+    baseline = resolved("train", plan(study, comparator, seed, trial, extra)[3])
+    for key in ("run", "series"):
+        current.pop(key, None)
+        baseline.pop(key, None)
+    print(f"Compared with {comparator}:")
+    for key, before, after in differences(baseline, current):
+        print(f"  {key}: {before!r} -> {after!r}")
 
 
 def plan(study, name, seed, trial, extra):
@@ -107,6 +164,11 @@ def run(study, name, seed, trial, extra):
 
 
 def finish(tag, run_dir, weights, train, measure):
+    recipe = resolved("train", train)
+    if recipe.get("resume"):
+        raise SystemExit("study runs cannot use resume=true")
+    evidence = run_dir / "study_train.json"
+    pending = run_dir.with_name(f"{tag}.study_pending.json")
     finished = (run_dir / "train.ok").exists()
     has_weights = (run_dir / weights).exists()
     if finished and not has_weights:
@@ -116,6 +178,36 @@ def finish(tag, run_dir, weights, train, measure):
             f"skipped {tag}: {run_dir} has {weights} but no train.ok; inspect it, then add train.ok"
             " or move the directory away"
         )
+    if finished:
+        if not evidence.exists() and pending.exists():
+            try:
+                pending_recipe = json.loads(pending.read_text())
+            except (OSError, ValueError) as exc:
+                raise SystemExit(f"{tag}: invalid recovery evidence {pending}") from exc
+            if pending_recipe != recipe:
+                raise SystemExit(f"{tag}: recovery recipe differs from {pending}")
+            evidence.write_text(
+                json.dumps(
+                    {
+                        "recipe": recipe,
+                        "weights_sha256": digest(run_dir / weights),
+                        "config_sha256": digest(run_dir / "config.yaml"),
+                    }
+                )
+            )
+            pending.unlink()
+        try:
+            recorded = json.loads(evidence.read_text())
+        except (OSError, ValueError) as exc:
+            raise SystemExit(
+                f"{tag}: missing or invalid {evidence}; inspect and move the run aside"
+            ) from exc
+        if recorded != {
+            "recipe": recipe,
+            "weights_sha256": digest(run_dir / weights),
+            "config_sha256": digest(run_dir / "config.yaml"),
+        }:
+            raise SystemExit(f"{tag}: training recipe or weights differ from {evidence}")
     if not finished:
         if run_dir.exists():
             # train.py refuses an existing directory.
@@ -124,21 +216,71 @@ def finish(tag, run_dir, weights, train, measure):
             run_dir.rename(aside)
         # Read before training: a failure after it would leave a finished run without train.ok.
         revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True)
+        pending.write_text(json.dumps(recipe))
         call("train.py", train)
-        digest = hashlib.sha256((run_dir / weights).read_bytes()).hexdigest()
-        (run_dir / "weights.sha256").write_text(f"{digest}  {run_dir / weights}\n")
+        weights_digest = digest(run_dir / weights)
+        (run_dir / "weights.sha256").write_text(f"{weights_digest}  {run_dir / weights}\n")
         (run_dir / "revision").write_text(revision)
+        evidence.write_text(
+            json.dumps(
+                {
+                    "recipe": recipe,
+                    "weights_sha256": weights_digest,
+                    "config_sha256": digest(run_dir / "config.yaml"),
+                }
+            )
+        )
         (run_dir / "train.ok").touch()
+        pending.unlink()
         # The full-state checkpoints only serve resuming a training by hand.
         for checkpoints in run_dir.glob("spt/runs/*/*/*/checkpoints"):
             shutil.rmtree(checkpoints)
     for split, args in measure.items():
-        result = f"measure_{split}.jsonl"
-        if (run_dir / result).exists():
-            continue
-        call("measure.py", [*args, f"results={result}"])
-        for latents in run_dir.glob(f"{Path(weights).stem}*_latents.pt"):
-            latents.unlink()
+        settings = resolved("measure", args)
+        identity = {"settings": settings, "weights_sha256": digest(run_dir / weights)}
+        candidates = sorted(run_dir.glob(f"measure_{split}_*.jsonl"))
+        for result in candidates:
+            try:
+                proof = json.loads(result.with_suffix(".ok").read_text())
+                record = json.loads(result.read_text())
+                if (
+                    proof == {**identity, "result_sha256": digest(result)}
+                    and record["weights"] == weights
+                    and isinstance(record["metrics"], dict)
+                    and record["metrics"]
+                    and normalized("measure", record["config"]) == settings
+                ):
+                    break
+            except (OSError, ValueError, KeyError, TypeError):
+                pass
+        else:
+            i = 0
+            while (result := run_dir / f"measure_{split}_{i}.jsonl").exists() or result.with_suffix(
+                ".ok"
+            ).exists():
+                i += 1
+            embedding = settings["embedding"]
+            stem = Path(weights).stem + (f"_{embedding}" if embedding != "projector" else "")
+            latents = run_dir / f"{stem}_latents.pt"
+            if latents.exists():
+                raise SystemExit(f"{tag}: move existing {latents} before measurement")
+            result.touch(exist_ok=False)
+            call("measure.py", [*args, f"results={result.name}"])
+            try:
+                record = json.loads(result.read_text())
+                if (
+                    record["weights"] != weights
+                    or not isinstance(record["metrics"], dict)
+                    or not record["metrics"]
+                    or normalized("measure", record["config"]) != settings
+                ):
+                    raise ValueError("missing weights or metrics")
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                raise SystemExit(f"invalid measurement {result}: {exc}") from exc
+            result.with_suffix(".ok").write_text(
+                json.dumps({**identity, "result_sha256": digest(result)})
+            )
+            latents.unlink(missing_ok=True)
 
 
 def sweep(study_name, study, cells, seeds, extra):
@@ -184,6 +326,9 @@ def main():
     p = commands.add_parser("run")
     p.add_argument("study")
     p.add_argument("--trial", action="store_true")
+    p.add_argument(
+        "--dry-run", action="store_true", help="show resolved differences from comparator"
+    )
     p = commands.add_parser("sweep")
     p.add_argument("study")
     p.add_argument("--cells", default="*", type=lambda s: s.split(","))
@@ -204,7 +349,10 @@ def main():
         raise SystemExit(
             f"give cell=<cell> or run=<cell>_<seed>, a cell of {args.study}: {ids.get('cell')}"
         )
-    run(study, ids["cell"], int(ids.get("seed", 0)), args.trial, extra)
+    if args.dry_run:
+        preview(study, ids["cell"], int(ids.get("seed", 0)), args.trial, extra)
+    else:
+        run(study, ids["cell"], int(ids.get("seed", 0)), args.trial, extra)
 
 
 if __name__ == "__main__":
