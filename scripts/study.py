@@ -1,14 +1,16 @@
 """Run a study: every cell of ``configs/study/<study>.yaml`` as train.py and measure.py runs.
 
     uv run scripts/study.py run <study> cell=<cell> seed=<n> [overrides...]  # or run=<cell>_<seed>
+    uv run scripts/study.py run <study> cell=<cell> --dry-run  # compare resolved recipes
     uv run scripts/study.py sweep <study> [--cells 'msl_*,mse_*'] [--seeds 0,1] [overrides...]
 
 ``run`` trains one run, records the final weights' sha256 and the code revision, then measures the weights
 on each split the experiment's ``measure`` config names. Matching training and measurements are skipped;
 unverifiable old results are preserved. A directory without
 ``train.ok`` is an interrupted run: it is moved to ``<runs>/interrupted/`` and the run restarts, unless it
-holds the final weights (a failure between training and ``train.ok``), which are left for you to inspect.
-Runs without study evidence must be moved aside before repeating them. Full-state checkpoints are deleted after
+holds the final weights (a failure between training and ``train.ok``), which are left for you to inspect;
+add ``train.ok`` by hand only after checking them. Runs without study evidence must be moved aside before
+repeating them. Full-state checkpoints are deleted after
 training, so a study run cannot be resumed with ``resume=true``. A run that another invocation is training or
 measuring is skipped. Trailing Hydra overrides go to train.py (``++trainer.max_steps=30`` for a smoke run);
 ``paths.*`` overrides go to measure.py too, which reads everything else from the run's saved config. Runs
@@ -34,7 +36,6 @@ import sys
 import time
 from pathlib import Path
 
-import stable_pretraining  # noqa: F401  # registers the config resolvers used by train.py
 import stable_worldmodel as swm
 import wandb
 from hydra import compose, initialize_config_dir
@@ -46,6 +47,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def resolved(config, overrides):
+    import stable_pretraining  # noqa: F401  # registers the resolvers used by train.py
+
     with initialize_config_dir(str(ROOT / "configs"), version_base=None):
         cfg = compose(config, overrides)
     return normalized(config, OmegaConf.to_container(cfg, resolve=True))
@@ -239,7 +242,10 @@ def finish(tag, run_dir, weights, train, measure):
     for split, args in measure.items():
         settings = resolved("measure", args)
         identity = {"settings": settings, "weights_sha256": digest(run_dir / weights)}
-        candidates = sorted(run_dir.glob(f"measure_{split}_*.jsonl"))
+        candidates = [
+            run_dir / f"measure_{split}.jsonl",
+            *sorted(run_dir.glob(f"measure_{split}_*.jsonl")),
+        ]
         for result in candidates:
             try:
                 proof = json.loads(result.with_suffix(".ok").read_text())
@@ -255,10 +261,10 @@ def finish(tag, run_dir, weights, train, measure):
             except (OSError, ValueError, KeyError, TypeError):
                 pass
         else:
+            result = run_dir / f"measure_{split}.jsonl"
             i = 0
-            while (result := run_dir / f"measure_{split}_{i}.jsonl").exists() or result.with_suffix(
-                ".ok"
-            ).exists():
+            while result.exists() or result.with_suffix(".ok").exists():
+                result = run_dir / f"measure_{split}_{i}.jsonl"
                 i += 1
             embedding = settings["embedding"]
             stem = Path(weights).stem + (f"_{embedding}" if embedding != "projector" else "")
