@@ -125,8 +125,11 @@ def test_a_model_that_predicts_the_simulator_scores_perfectly(bank):
     for fork in ("original", "fresh", "real"):
         np.testing.assert_allclose(effects[fork], true, atol=1e-5)
     # A common offset in the paired embeddings could preserve all height effects.
-    for _, z in scoring.press_embeddings(Oracle(), press, "off", True):
+    for extract in (scoring.original_press_embeddings, scoring.fresh_press_embeddings):
+        z = extract(Oracle(), press, "off")
         np.testing.assert_allclose(z[..., d.DINO_Y], press["height"], atol=1e-5)
+    z = scoring.real_press_embeddings(Oracle(), press, "off", True)
+    np.testing.assert_allclose(z[..., d.DINO_Y], press["height"], atol=1e-5)
     part = reversals.section(bank, "decision_capped")
     risks, heights, _ = scoring._decision_risks(Oracle(), part, readout, "off")
     decided = part["kind"] != reversals.KINDS.index("no_effect")
