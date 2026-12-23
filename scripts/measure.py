@@ -69,32 +69,10 @@ def cache_identity(cfg, train, run_dir):
 
 
 def needs_live_setup(cfg):
-    """Only known probe-only settings can bypass model and dataset construction."""
-    probe_only = {
-        "run",
-        "weights",
-        "latents_path",
-        "wandb",
-        "summary",
-        "results",
-        "paths",
-        "seed",
-        "probe_jobs",
-        "device",
-        "embedding",
-        "windows",
-        "metrics",
-        "tag_size",
-        "data",
-        "launcher",
-        "local",
-        "pred_copy",
-        "pairs",
-        "colour",
-        "reversals",
-    }
-    return any(cfg.get(name) for name in ("pred_copy", "pairs", "colour", "reversals")) or any(
-        name not in probe_only and cfg[name] is not None for name in cfg
+    """Add diagnostics here when they require a live model or dataset."""
+    return any(
+        cfg.get(name)
+        for name in ("pred_copy", "pairs", "colour", "reversals", "decoded_feedback", "lamp")
     )
 
 
@@ -192,9 +170,7 @@ def measure_reversals(cfg, train, model, lat, ds, records_stem, weights_path):
         OmegaConf.to_container(train.data.ids),
         OmegaConf.to_container(train.data.frames, resolve=True),
         checkpoint=f"{cfg.run}/{cfg.weights}",
-        checkpoint_hash=None
-        if cfg.weights == "random"
-        else hashlib.sha256(weights_path.read_bytes()).hexdigest(),
+        checkpoint_hash=None if cfg.weights == "random" else digest(weights_path),
         device=cfg.device,
         seed=cfg.seed,
         **params,
