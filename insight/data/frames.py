@@ -17,6 +17,14 @@ from torch import nn
 from insight import envs  # noqa: F401  registers the toy environments
 
 
+def frame_columns(spec, ids, overlays):
+    """Dataset columns needed to draw frames, including overlay identifiers when used."""
+    columns = {leaf["column"] for leaf in spec["leaves"].values()}
+    if overlays:
+        columns.update(ids.values())
+    return sorted(columns)
+
+
 class Frames(nn.Module):
     """Write ``(B, T, D)`` state columns into States and set ``batch["pixels"]`` to ``(B, T, 3, H, W)`` floats in [0, 1].
 
