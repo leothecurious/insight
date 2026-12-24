@@ -342,3 +342,10 @@ def test_cached_latents_reject_unverified_identity(tmp_path):
     cfg = OmegaConf.create({"latents_path": str(path), "embedding": "projector"})
     with pytest.raises(ValueError, match="legacy or does not match"):
         get_latents(cfg, None, None, None, None, None, {"version": 1})
+    lat.provenance = {"identity": {"version": 1, "seed": 7}}
+    lat.save(path)
+    assert torch.equal(
+        get_latents(cfg, None, None, None, None, None, {"version": 1, "seed": 7}).z, z
+    )
+    with pytest.raises(ValueError, match="legacy or does not match"):
+        get_latents(cfg, None, None, None, None, None, {"version": 1, "seed": 8})
