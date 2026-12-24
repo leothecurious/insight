@@ -4,6 +4,16 @@ import torch
 import torch.nn.functional as F
 
 
+def observed_predictions(model, batch, history_size, num_preds):
+    """Encode the window and predict targets from the observed context."""
+    batch["action"] = torch.nan_to_num(batch["action"], 0.0)
+    output = model.encode(batch)
+    emb, act_emb = output["emb"], output["act_emb"]
+    pred_emb = model.predict(emb[:, :history_size], act_emb[:, :history_size])
+    output["pred_loss"] = (pred_emb - emb[:, num_preds:]).pow(2).mean()
+    return output, emb, pred_emb
+
+
 def grad_shares(terms, emb):
     """Each of two losses' share of their summed gradient norms at ``emb``, and the cosine of the
     two gradients.

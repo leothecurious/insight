@@ -10,7 +10,6 @@ from pathlib import Path
 import hydra
 import lightning as pl
 import stable_pretraining as spt
-import stable_worldmodel as swm
 import torch
 from lightning.pytorch.callbacks import Callback
 from lightning.pytorch.loggers import WandbLogger
@@ -20,6 +19,7 @@ from stable_worldmodel.wm.utils import save_pretrained
 
 from insight.callbacks import PairCosines
 from insight.checkpoints import filename as checkpoint_filename
+from insight.checkpoints import run_dir as checkpoint_dir
 from insight.data.build import build
 from insight.metrics import pairs
 
@@ -72,7 +72,7 @@ def _resume_config(cfg):
 
 @hydra.main(version_base=None, config_path="../configs", config_name="train")
 def run(cfg):
-    run_dir = Path(swm.data.utils.get_cache_dir(cfg.paths.runs, "checkpoints"), cfg.run).resolve()
+    run_dir = checkpoint_dir(cfg.paths.runs, cfg.run)
     config_path = run_dir / "config.yaml"
     resume = cfg.resume
     ckpt_path = None

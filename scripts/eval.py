@@ -8,7 +8,6 @@ run's ``config.yaml`` gives the dataset, the frames, the action statistics and t
 import dataclasses
 import json
 import time
-from pathlib import Path
 
 import hydra
 import numpy as np
@@ -18,16 +17,16 @@ import torch
 from omegaconf import OmegaConf
 from torchvision.transforms import v2 as transforms
 
+from insight.checkpoints import load_config
+from insight.checkpoints import run_dir as checkpoint_dir
 from insight.data.build import scalers
 from insight.data.frames import Frames
 from insight.planning.task import ENV_ID
 
 
 def evaluate(cfg):
-    run_dir = Path(swm.data.utils.get_cache_dir(cfg.paths.runs, sub_folder="checkpoints"), cfg.run)
-    run_dir = run_dir.resolve()
-    train = OmegaConf.load(run_dir / "config.yaml")
-    train.data.dataset.cache_dir = cfg.paths.data
+    run_dir = checkpoint_dir(cfg.paths.runs, cfg.run)
+    train = load_config(cfg.paths.runs, cfg.run, cfg.paths.data)
     # Eval plans uint8 frames normalised with the ImageNet statistics. A run whose pixels are
     # normalised with fitted statistics, or drawn as float frames, cannot be served by that path.
     if "zscore_rows" in train.data or train.data.frames.get("float"):
