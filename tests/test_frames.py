@@ -1,21 +1,24 @@
 import numpy as np
 import torch
+from omegaconf import OmegaConf
 from torch.utils.data import DataLoader
 from toy import DEVICE, agent_position, build_toy_dot, build_toy_tworoom, draw, rgb
 
-from insight.metrics.data import Windows, side, window_rows
+from insight.metrics.data import Windows, side, window_targets
 
 
 def test_window_rows_align_with_loaded_frames_and_padding(tmp_path):
     ds, _ = side(build_toy_tworoom(tmp_path))
     windows = [(1, 3, 3), (2, 8, 2)]
     loaded = Windows(ds, windows, 4, ["pos_agent"])
-    rows = window_rows(ds, windows, 4)
+    targets = window_targets(
+        ds, windows, 4, OmegaConf.create([{"name": "x", "column": "pos_agent"}])
+    )
     for i, (ep, start, n) in enumerate(windows):
         steps = start + 2 * np.minimum(np.arange(4), n - 1)
         expected = agent_position(ep, steps)
         np.testing.assert_array_equal(loaded[i]["pos_agent"], expected)
-        np.testing.assert_array_equal(ds.get_col_data("pos_agent")[rows[i]], expected)
+        np.testing.assert_array_equal(targets[i, :, 0], expected[:, 0])
         np.testing.assert_array_equal(loaded[i]["valid"], np.arange(4) < n)
 
 
