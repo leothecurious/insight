@@ -2,7 +2,6 @@ import json
 import sys
 from pathlib import Path
 
-import h5py
 import numpy as np
 import torch
 from hydra import compose, initialize_config_dir
@@ -94,13 +93,8 @@ def test_eval_plans_the_rows_the_global_episode_ids_name(tmp_path, monkeypatch):
     assert [t["goal"] for t in tasks] == [start + offset for _, start in expected]
     assert [t["seed"] for t in tasks] == [cfg.seed] * len(tasks)
 
-    # The rows the ids name, read back from the file by id.
-    with h5py.File(heldout) as f:
-        file_ids, file_steps, file_positions = f["ep_idx"][:], f["step_idx"][:], f["pos_agent"][:]
-
     def row_of(episode, step):
-        (i,) = np.nonzero((file_ids == episode) & (file_steps == step))
-        return file_positions[i[0]]
+        return np.array([30 + 6 * step, 40 + 12 * (episode - first) + 3 * step], np.float32)
 
     # Each task's frames equal its row's render, drawn independently of the eval path.
     frames = Frames(

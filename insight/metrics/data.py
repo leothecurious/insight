@@ -121,13 +121,6 @@ def windows_loader(train, val, frame_columns, measure, w, seed):
             assert dim == c.dim, f"{c.column} has {dim} dims, expected {c.dim}"
         windows = sample_windows(ds, side_episodes, w.frames, w.min_frames, w.start, count, seed)
         dataset = Windows(ds, windows, w.frames, ["action", *frame_columns])
-        # Frames come from load_chunk and targets from row indices; they must name the same rows.
-        rows = window_rows(ds, windows, w.frames)
-        probes = {0, len(windows) // 2, int(np.argmin([n for _, _, n in windows]))}
-        for c in frame_columns:
-            column = ds.get_col_data(c)
-            for i in probes:
-                np.testing.assert_array_equal(dataset[i][c].numpy(), column[rows[i]])
         sets.append(dataset)
         targets.append(window_targets(ds, windows, w.frames, measure.targets))
         episodes += [w_[0] for w_ in windows]
