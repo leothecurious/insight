@@ -1,0 +1,36 @@
+# Data and experiments
+
+Datasets and checkpoints live under `$STABLEWM_HOME` (swm defaults to `~/.stable_worldmodel/`). Set machine-specific paths in `configs/local/local.yaml`, copied from `configs/local/local.yaml.template`. The LeWM releases (PushT, TwoRoom) are on [Hugging Face](https://huggingface.co/collections/quentinll/lewm); extract with `tar --zstd -xvf archive.tar.zst`.
+
+Record MovingDot with `uv run scripts/collect.py name=dot1m_train sequences=1000000 seed=10`, and independent files `dot1m_val` (seed 11, `first_episode=1000000`, 10,000 sequences), `dot1m_probe` (seed 12, `first_episode=1010000`, 300,000), and `dot1m_test` (seed 13, `first_episode=1310000`, 10,000). For 3-dots use `data=threedots` and names `threedots1m_train`, `threedots1m_val`, `threedots1m_probe`, and `threedots1m_test` with the same counts, seeds and episode ranges. Record Dino with `data=dino policy=bernoulli`; its frame spec's `decoy`, `ceiling`, `lamp` and `cloud_scale` kwargs default to off. Recorded non-default frame kwargs must match.
+
+## Train, evaluate and measure
+
+```bash
+uv run scripts/train.py data=tworoom run=lewm_tworoom_0 seed=0
+uv run scripts/eval.py run=lewm_tworoom_0 weights=lewm_tworoom_epoch_100.pt protocol=lewm_tworoom
+uv run scripts/measure.py run=lewm_tworoom_0 weights=lewm_tworoom_epoch_100.pt
+```
+
+Repeat training with the same settings and `resume=true` to resume its full training checkpoint. The TwoRoom evaluation preset uses one context frame and preserves the checkpoint's training history; set `num_eval=200` for our reproduction. Evaluation writes `eval_results.jsonl`; `dataset=<file>` selects a held-out split. Pair arms by each task's episode, start and goal.
+
+Measurement writes `measure_results.jsonl`. When `data.measure.files` is configured, it fits probes on the first file and scores the second; an explicit measurement override takes precedence over the saved training configuration. Some defaults select a held-out test file, so choose the files for the intended split explicitly. Without measure files it uses the saved training and validation split; for matched training runs pass the same `+data.split.seed=0` and use the same dataset and measurement windows. `weights=random` measures an untrained model or evaluates a random-action policy. `embedding=backbone_cls pred_copy=null` reads pre-projector CLS features; for example, use `'metrics=[{name:rank_spectrum,validation_only:true,max_frames:4000}]'` to measure rank on up to 4,000 held-out frames. `latents_path` reuses encodings from the same checkpoint and sampled windows.
+
+## Dino presets
+
+`+experiment=dino/pldm` composes the Dino training recipe and optimized PLDM loss; `+experiment=pldm/dino_optimized` selects only the loss and requires the caller to choose data and training settings. The training recipe follows Motion-JEPA's default Dino settings: 112 px, history 3, batch 128, AdamW and warmup-cosine schedule. Three epochs of 3,333,120 recorded sequences produce 78,120 optimizer steps; unlike the release's fresh sequences, each recorded sequence is seen three times. Checkpoints are kept at steps 19,530 and 39,060 and at the end. The dataset's recorded non-default environment kwargs must match the frame spec. Historical files without recorded kwargs are compatible with constructor defaults. If the training file is absent, record four-frame clips with `uv run scripts/collect.py data=dino policy=bernoulli name=dino_train sequences=3333120 chunk=1280 steps=3 seed=10`; record independent validation and probe files with matching frame kwargs.
+
+For development measurement use `+experiment=dino/measure_development`: it fits on `dino_probe.h5`, scores on independent `dino_val.h5`, and selects the bank's `development` split. Supply independently recorded files with the expected names (or override `data.measure.files`) and a compatible bank built with `scripts/bank.py`. Its frame settings must match the trained model and bank. The Dino data default points to a test file, so use this separate measurement preset for development.
+
+For the paired lamp diagnostic, measure both frozen models with the same native fit and held windows, `windows.start=any_start`, and the development bank:
+
+```bash
+uv run scripts/measure.py run=<run> weights=<checkpoint.pt> +experiment=dino/measure_development \
+  '+data.measure.files=[<fit.h5>,<held.h5>]' windows.start=any_start \
+  '+lamp={bank:dino_bank,batch_size:32}' reversals=null
+uv run scripts/compare_lamp.py <coupled.json> <replay.json> <summary.json>
+```
+
+The preset selects 5,000 fit and 1,000 held windows. The diagnostic needs fresh checkpoint-native latents, so leave `latents_path` unset. Its output beside each checkpoint contains resolved configurations and case records. Inspect incomplete or unresolved cases before interpreting the template-weighted comparison.
+
+For capped Dino image-feedback evidence, pass `'decoded_feedback={bank:dino_bank,split:development,families:null,batch_size:8,output:null}'` to `scripts/measure.py`. This requires a trained LeWM checkpoint with three-frame history, frameskip 1 and lamp-off capped Dino frames, plus its decoder at `<run>/decoder/<checkpoint.pt>`. It writes per-family artifacts and a manifest alongside the checkpoint by default; it does not change reversal scores.

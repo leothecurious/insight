@@ -1,0 +1,10 @@
+# @package _global_
+# Fit on the probe file and score on independent validation data and development bank families.
+defaults:
+  - /experiment/dino_reversals/measure
+
+data:
+  measure:
+    files: [dino_probe.h5, dino_val.h5]
+reversals:
+  split: development

@@ -1,0 +1,5 @@
+# @package _global_
+# The Dino training recipe with Motion-JEPA's optimized PLDM loss.
+defaults:
+  - /experiment/dino/base
+  - /experiment/pldm/dino_optimized
