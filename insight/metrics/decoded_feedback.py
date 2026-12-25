@@ -11,10 +11,13 @@ from insight.envs import dino as d
 from insight.metrics.reversals import Roller
 
 
-def _decode(decoder, latent, device):
+def _decode(decoder, latent, device, batch_size):
     latent = torch.as_tensor(latent, device=device)
-    images = decoder(latent.reshape(-1, latent.shape[-1])).float().cpu().numpy()
-    return images.reshape(*latent.shape[:-1], *images.shape[1:])
+    images = []
+    for part in latent.split(batch_size):
+        decoded = decoder(part.reshape(-1, part.shape[-1])).float().cpu().numpy()
+        images.append(decoded.reshape(*part.shape[:-1], *decoded.shape[1:]))
+    return np.concatenate(images, axis=0)
 
 
 def _render(roller, rows):
@@ -32,10 +35,15 @@ def _decoded_feedback_rollout_chunk(model, decoder, roller, context, own, candid
     :meth:`Roller.rollout`. The decoder output is re-encoded before the next
     action, so the returned tensors have the same ``(B, S, 3 + T, D)`` layout.
     """
-    native = roller.rollout(context, own, candidates)
     _, s, t = candidates.shape
     current = roller.pixels(context)[:, None].expand(-1, s, -1, -1, -1, -1).clone()
     own_actions = roller.actions(own)[:, None].expand(-1, s, -1, -1)
+    flat_pixels = current.reshape(context.shape[0] * s, 1, *current.shape[2:])
+    flat_history = own_actions.reshape(context.shape[0] * s, 1, *own_actions.shape[2:])
+    flat_candidates = roller.actions(candidates).reshape(context.shape[0] * s, 1, t, -1)
+    native = model.rollout(
+        {"pixels": flat_pixels, "action_history": flat_history}, flat_candidates
+    )["predicted_emb"].reshape(context.shape[0], s, 3 + t, -1).float().cpu().numpy()
     feedback = [np.repeat(roller.encode(context)[:, None], s, axis=1)]
     decoded_images = []
     for step in range(t):
@@ -134,11 +142,11 @@ def measure_decoded_feedback(
         native, feedback, feedback_images = decoded_feedback_rollout(
             model, decoder, condition_roller, context, own, candidates
         )
-        native_first = _decode(decoder, native[:, :, 3], device)
+        native_first = _decode(decoder, native[:, :, 3], device, batch_size)
         first_step_error = float(np.max(np.abs(native_first - feedback_images[:, :, 0])))
         if kind == "decision":
             selected_step = int(np.asarray(steps)) - 1
-            native_selected = _decode(decoder, native[:, :, 3 + selected_step], device)
+            native_selected = _decode(decoder, native[:, :, 3 + selected_step], device, batch_size)
             feedback_selected = feedback_images[:, :, selected_step]
         else:
             selected_steps = np.asarray(steps).astype(int) - 1
@@ -147,6 +155,7 @@ def measure_decoded_feedback(
                 decoder,
                 np.stack([native_grid[:, j, :, 3 + selected_steps[j]] for j in range(3)], axis=1),
                 device,
+                batch_size,
             )
             feedback_grid = feedback_images.reshape(
                 context.shape[0], 3, 2, feedback_images.shape[2], *feedback_images.shape[3:]
@@ -246,7 +255,7 @@ def measure_decoded_feedback(
         fresh_native, fresh_feedback, fresh_images = decoded_feedback_rollout(
             model, decoder, condition_roller, fresh_context, fresh_own, fresh_candidates
         )
-        fresh_native_images = _decode(decoder, fresh_native[:, :, 3], device).reshape(
+        fresh_native_images = _decode(decoder, fresh_native[:, :, 3], device, batch_size).reshape(
             *fresh.shape[:2], 2, *fresh_images.shape[3:]
         )
         fresh_feedback_images = fresh_images.reshape(*fresh.shape[:2], 2, *fresh_images.shape[3:])
