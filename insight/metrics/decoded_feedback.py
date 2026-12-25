@@ -38,13 +38,11 @@ def _decoded_feedback_rollout_chunk(model, decoder, roller, context, own, candid
     _, s, t = candidates.shape
     current = roller.pixels(context)[:, None].expand(-1, s, -1, -1, -1, -1).clone()
     own_actions = roller.actions(own)[:, None].expand(-1, s, -1, -1)
-    flat_pixels = current.reshape(context.shape[0] * s, 1, *current.shape[2:])
-    flat_history = own_actions.reshape(context.shape[0] * s, 1, *own_actions.shape[2:])
-    flat_candidates = roller.actions(candidates).reshape(context.shape[0] * s, 1, t, -1)
-    native = model.rollout(
-        {"pixels": flat_pixels, "action_history": flat_history}, flat_candidates
-    )["predicted_emb"].reshape(context.shape[0], s, 3 + t, -1).float().cpu().numpy()
-    feedback = [np.repeat(roller.encode(context)[:, None], s, axis=1)]
+    native_info = {
+        "pixels": current.reshape(context.shape[0] * s, 1, *current.shape[2:]),
+    }
+    native = []
+    feedback = []
     decoded_images = []
     for step in range(t):
         # LeWM encodes only sample zero before expanding its initial embedding.  Flattening
@@ -54,19 +52,30 @@ def _decoded_feedback_rollout_chunk(model, decoder, roller, context, own, candid
         flat_action = roller.actions(candidates[:, :, step : step + 1]).reshape(
             candidates.shape[0] * s, 1, 1, -1
         )
+        native_info["action_history"] = flat_history
+        native_prediction = model.rollout(native_info, flat_action)["predicted_emb"]
         predicted = model.rollout(
             {"pixels": flat_pixels, "action_history": flat_history}, flat_action
-        )
-        latent = predicted["predicted_emb"][:, 0, -1].reshape(context.shape[0], s, -1)
+        )["predicted_emb"]
+        if step == 0:
+            native.append(native_prediction[:, 0, :3].reshape(context.shape[0], s, 3, -1))
+            feedback.append(predicted[:, 0, :3].reshape(context.shape[0], s, 3, -1))
+        native.append(native_prediction[:, 0, -1:].reshape(context.shape[0], s, 1, -1))
+        native_info["emb"] = native_prediction[:, :, -3:]
+        latent = predicted[:, 0, -1].reshape(context.shape[0], s, -1)
         image = decoder(latent.reshape(-1, latent.shape[-1])).float()
         image = image.reshape(latent.shape[0], latent.shape[1], *image.shape[1:])
         decoded_images.append(image.cpu().numpy()[:, :, None])
-        feedback.append(latent.cpu().numpy()[:, :, None])
+        feedback.append(latent[:, :, None])
         current = torch.cat([current[:, :, 1:], image[:, :, None]], dim=2)
         own_actions = torch.cat(
             [own_actions[:, :, 1:], roller.actions(candidates[:, :, step : step + 1])], dim=2
         )
-    return native, np.concatenate(feedback, axis=2), np.concatenate(decoded_images, axis=2)
+    return (
+        torch.cat(native, dim=2).float().cpu().numpy(),
+        torch.cat(feedback, dim=2).float().cpu().numpy(),
+        np.concatenate(decoded_images, axis=2),
+    )
 
 
 def decoded_feedback_rollout(model, decoder, roller, context, own, candidates):
