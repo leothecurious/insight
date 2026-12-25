@@ -11,6 +11,7 @@ import hashlib
 import itertools
 import json
 import time
+from importlib.metadata import distribution
 from pathlib import Path
 
 import hydra
@@ -28,6 +29,60 @@ from insight.data.frames import frame_columns
 from insight.envs import dino
 from insight.metrics import data, lamp, pairs, predictor, reversals, stimuli, suite
 from insight.metrics.latents import Latents, extract
+from insight.provenance import append_record, dataset_hashes, digest, revision, source_digest
+
+
+def measure_config(cfg, train):
+    measure = OmegaConf.merge(train.data.measure, OmegaConf.select(cfg, "data.measure") or {})
+    measure.files = measure.get("files") or train.data.measure.get("files") or None
+    return measure
+
+
+def cache_identity(cfg, train, run_dir):
+    """Identify extraction inputs; probe choices do not change the extracted tensors."""
+    data_cfg = OmegaConf.to_container(train.data, resolve=True)
+    data_cfg["measure"] = OmegaConf.to_container(measure_config(cfg, train), resolve=True)
+    data_cfg["dataset"].pop("cache_dir", None)
+    inputs = dataset_hashes(data_cfg, cfg.paths.data, data_cfg["measure"].get("files") or [])
+    texture = (data_cfg["frames"].get("nuisance") or {}).get("wood")
+    texture_hash = digest(Path(texture["texture"]).expanduser()) if texture else None
+    if texture and texture.get("sha256") and texture_hash != texture["sha256"]:
+        raise ValueError("wood texture does not match configured sha256")
+    weights = (
+        {"random_model": OmegaConf.to_container(train.model, resolve=True), "seed": cfg.seed}
+        if cfg.weights == "random"
+        else {
+            "sha256": digest(run_dir / cfg.weights),
+            "model_config": digest(run_dir / "config.json"),
+        }
+    )
+    versions = {}
+    for name in ("torch", "numpy", "stable-worldmodel", "stable-pretraining", "stable-envs"):
+        package = distribution(name)
+        versions[name] = (package.version, package.read_text("direct_url.json"))
+    return {
+        "version": 1,
+        "weights": weights,
+        "data": data_cfg,
+        "inputs": inputs,
+        "split_seed": train.seed,
+        "seed": cfg.seed,
+        "windows": OmegaConf.to_container(cfg.windows, resolve=True),
+        "embedding": cfg.embedding,
+        "source_sha256": source_digest(),
+        "lock_sha256": digest(Path(__file__).resolve().parents[1] / "uv.lock"),
+        "texture_sha256": texture_hash,
+        "device": cfg.device,
+        "versions": versions,
+    }
+
+
+def needs_live_setup(cfg):
+    """Add diagnostics here when they require a live model or dataset."""
+    return any(
+        cfg.get(name)
+        for name in ("pred_copy", "pairs", "colour", "reversals", "decoded_feedback", "lamp")
+    )
 
 
 def held_identity(val_set, windows, seed):
@@ -40,27 +95,27 @@ def held_identity(val_set, windows, seed):
     state = np.asarray(ds.get_col_data("state"))[rows].copy()
     state[..., dino.LAMP] = 0
     actions = np.asarray(ds.get_col_data("action"))[rows]
-    digest = hashlib.sha256(str(sampled).encode())
+    h = hashlib.sha256(str(sampled).encode())
     for value in (rows, state, actions):
         array = np.ascontiguousarray(value)
-        digest.update(f"{array.dtype}|{array.shape}".encode())
-        digest.update(array.tobytes())
-    return digest.hexdigest()
+        h.update(f"{array.dtype}|{array.shape}".encode())
+        h.update(array.tobytes())
+    return h.hexdigest()
 
 
-def get_latents(cfg, train, model, path, train_set, val_set):
+def get_latents(cfg, train, model, path, train_set, val_set, identity):
     if cfg.latents_path:
         if cfg.get("lamp"):
             raise ValueError("lamp diagnostic requires fresh native latents")
         lat = Latents.load(cfg.latents_path)
-        targets = OmegaConf.select(cfg, "data.measure.targets")
-        if targets is not None and lat.target_names != [t.name for t in targets]:
-            raise ValueError(f"{cfg.latents_path} target names do not match measure override")
-        if lat.embedding != cfg.embedding:
-            raise ValueError(f"{cfg.latents_path} stores {lat.embedding}, expected {cfg.embedding}")
+        if not lat.provenance or lat.provenance.get("identity") != identity:
+            raise ValueError(
+                f"{cfg.latents_path} is legacy or does not match the extraction inputs; "
+                "remove latents_path to extract a new verified cache"
+            )
         return lat
 
-    measure = OmegaConf.merge(train.data.measure, OmegaConf.select(cfg, "data.measure") or {})
+    measure = measure_config(cfg, train)
     columns = frame_columns(train.data.frames, train.data.ids, train.data.frames.get("nuisance"))
     loader, target, episode, is_train = data.windows_loader(
         train_set, val_set, columns, measure, cfg.windows, cfg.seed
@@ -75,6 +130,8 @@ def get_latents(cfg, train, model, path, train_set, val_set):
         embedding=cfg.embedding,
         shuffled=cfg.windows.shuffled,
     )
+    windows = [d.windows for d in loader.dataset.datasets]
+    windows_sha256 = hashlib.sha256(json.dumps(windows).encode()).hexdigest()
     lat = Latents(
         **out,
         target=torch.from_numpy(target),
@@ -84,8 +141,16 @@ def get_latents(cfg, train, model, path, train_set, val_set):
         target_angle=[bool(t.get("angle", False)) for t in targets],
         target_group=[t.get("group", "state") for t in targets],
         embedding=cfg.embedding,
+        provenance={
+            "identity": identity,
+            "source": revision(),
+            "device": cfg.device,
+            "windows": windows,
+            "windows_sha256": windows_sha256,
+        },
     )
-    lat.save(path)
+    with path.open("xb") as f:
+        lat.save(f)
     return lat
 
 
@@ -114,7 +179,7 @@ def measure_colour(cfg, train, model, ds):
     )
 
 
-def measure_reversals(cfg, train, model, lat, ds, records_stem, weights_path):
+def measure_reversals(cfg, train, model, lat, ds, records_stem, checkpoint_hash):
     """Score the model on the Dino bank, with the readouts fitted on the latents, and write a record per family to a new
     numbered file, so that the results of an earlier call keep theirs."""
     path = Path(
@@ -131,9 +196,7 @@ def measure_reversals(cfg, train, model, lat, ds, records_stem, weights_path):
         OmegaConf.to_container(train.data.ids),
         OmegaConf.to_container(train.data.frames, resolve=True),
         checkpoint=f"{cfg.run}/{cfg.weights}",
-        checkpoint_hash=None
-        if cfg.weights == "random"
-        else hashlib.sha256(weights_path.read_bytes()).hexdigest(),
+        checkpoint_hash=checkpoint_hash,
         device=cfg.device,
         seed=cfg.seed,
         **params,
@@ -145,7 +208,7 @@ def measure_reversals(cfg, train, model, lat, ds, records_stem, weights_path):
     return {**scores, "records": str(records_path)}
 
 
-def measure_lamp(cfg, train, model, lat, ds, records_stem, weights_path, held_identity):
+def measure_lamp(cfg, train, model, lat, ds, records_stem, checkpoint_hash, held_identity):
     if cfg.weights == "random":
         raise ValueError("lamp diagnostic requires a frozen checkpoint")
     path = Path(swm.data.utils.get_cache_dir(cfg.paths.data, "datasets"), f"{cfg.lamp.bank}.npz")
@@ -183,7 +246,7 @@ def measure_lamp(cfg, train, model, lat, ds, records_stem, weights_path, held_id
     }
     result["held_identity"] = held_identity
     result["checkpoint"] = f"{cfg.run}/{cfg.weights}"
-    result["checkpoint_sha256"] = hashlib.sha256(weights_path.read_bytes()).hexdigest()
+    result["checkpoint_sha256"] = checkpoint_hash
     result["train_config"] = OmegaConf.to_container(train, resolve=True)
     result["measure_config"] = OmegaConf.to_container(cfg, resolve=True)
     paths = (Path(f"{records_stem}_{i}.json") for i in itertools.count())
@@ -192,7 +255,7 @@ def measure_lamp(cfg, train, model, lat, ds, records_stem, weights_path, held_id
     return {"records": str(output), "spread": result["spread"]}
 
 
-def measure_decoded_feedback(cfg, train, model, ds, weights_path):
+def measure_decoded_feedback(cfg, train, model, ds, weights_path, checkpoint_hash):
     """Export aligned native and decoded-image feedback artifacts for capped Dino."""
     if not cfg.get("decoded_feedback"):
         return None
@@ -223,7 +286,7 @@ def measure_decoded_feedback(cfg, train, model, ds, weights_path):
     bank_data = bank.load(bank_path)
     if reversals.check_frames(train.data.frames, ["off"], bank_data) != "capped":
         raise ValueError("decoded_feedback requires capped Dino training frames")
-    files = OmegaConf.select(cfg, "data.measure.files") or train.data.measure.get("files")
+    files = measure_config(cfg, train).files
     out = Path(cfg.decoded_feedback.output or weights_path.parent / "decoded_feedback")
     return export_feedback(
         model,
@@ -238,9 +301,9 @@ def measure_decoded_feedback(cfg, train, model, ds, weights_path):
         batch_size=cfg.decoded_feedback.batch_size,
         output=out,
         provenance={
-            "model_sha256": hashlib.sha256(weights_path.read_bytes()).hexdigest(),
-            "decoder_sha256": hashlib.sha256(decoder_path.read_bytes()).hexdigest(),
-            "bank_sha256": hashlib.sha256(bank_path.read_bytes()).hexdigest(),
+            "model_sha256": checkpoint_hash,
+            "decoder_sha256": digest(decoder_path),
+            "bank_sha256": digest(bank_path),
             "measure_files": [str(Path(f)) for f in files] if files else None,
         },
     )
@@ -253,29 +316,39 @@ def run(cfg):
     run_dir = checkpoint_dir(cfg.paths.runs, cfg.run)
     train = load_config(cfg.paths.runs, cfg.run, cfg.paths.data)
 
-    if cfg.weights == "random":
-        torch.manual_seed(cfg.seed)
-        model = hydra.utils.instantiate(train.model)
-    else:
-        model = swm.wm.utils.load_pretrained(f"{cfg.run}/{cfg.weights}", cache_dir=cfg.paths.runs)
-    model = model.to(cfg.device).eval().requires_grad_(False)
+    identity = cache_identity(cfg, train, run_dir)
+    checkpoint_hash = identity["weights"].get("sha256")
+    live = needs_live_setup(cfg)
+    model = None
+    if not cfg.latents_path or live:
+        if cfg.weights == "random":
+            torch.manual_seed(cfg.seed)
+            model = hydra.utils.instantiate(train.model)
+        else:
+            model = swm.wm.utils.load_pretrained(
+                f"{cfg.run}/{cfg.weights}", cache_dir=cfg.paths.runs
+            )
+        model = model.to(cfg.device).eval().requires_grad_(False)
     torch.manual_seed(cfg.seed)
     stem = Path(cfg.weights).stem
     if cfg.embedding != "projector":
         stem = f"{stem}_{cfg.embedding}"
     latents_path = run_dir / f"{stem}_latents.pt"
+    if not cfg.latents_path and latents_path.exists():
+        paths = (run_dir / f"{stem}_latents_{i}.pt" for i in itertools.count(1))
+        latents_path = next(p for p in paths if not p.exists())
 
     start = time.perf_counter()
-    # a measure config may score other files than the run was trained to be measured on (validation)
-    files = OmegaConf.select(cfg, "data.measure.files") or train.data.measure.get("files")
-    train_set, val_set = build(train.data, train.seed, files)
-    lat = get_latents(cfg, train, model, latents_path, train_set, val_set)
+    train_set = val_set = None
+    if not cfg.latents_path or live:
+        train_set, val_set = build(train.data, train.seed, measure_config(cfg, train).files)
+    lat = get_latents(cfg, train, model, latents_path, train_set, val_set, identity)
     held = held_identity(val_set, cfg.windows, cfg.seed) if cfg.get("lamp") else None
     with parallel_config(n_jobs=cfg.probe_jobs):
         metrics = suite.run(lat, OmegaConf.to_container(cfg.metrics, resolve=True))
         if cfg.get("pred_copy"):
             metrics["pred_copy"] = predictor.measure(model, lat, **cfg.pred_copy)
-        dataset = data.side(train_set)[0]
+        dataset = data.side(train_set)[0] if live else None
         if cfg.get("pairs"):
             metrics["pairs"] = measure_pairs(cfg, train, model, dataset)
         if cfg.get("colour"):
@@ -288,7 +361,7 @@ def run(cfg):
                 lat,
                 dataset,
                 run_dir / f"{stem}_lamp",
-                run_dir / cfg.weights,
+                checkpoint_hash,
                 held,
             )
         if cfg.get("reversals"):
@@ -299,9 +372,11 @@ def run(cfg):
                 lat,
                 dataset,
                 run_dir / f"{stem}_reversals",
-                run_dir / cfg.weights,
+                checkpoint_hash,
             )
-        decoded = measure_decoded_feedback(cfg, train, model, dataset, run_dir / cfg.weights)
+        decoded = measure_decoded_feedback(
+            cfg, train, model, dataset, run_dir / cfg.weights, checkpoint_hash
+        )
         if decoded is not None:
             metrics["decoded_feedback"] = {
                 "manifest": decoded["manifest"],
@@ -317,6 +392,15 @@ def run(cfg):
         "measure_seconds": round(seconds, 1),
         "config": OmegaConf.to_container(cfg, resolve=True),
         "metrics": metrics,
+        "provenance": {
+            "extraction": {
+                "identity": lat.provenance["identity"],
+                "source": lat.provenance["source"],
+                "window_counts": [len(w) for w in lat.provenance["windows"]],
+                "windows_sha256": lat.provenance["windows_sha256"],
+            },
+            "scoring": revision(),
+        },
     }
     if cfg.wandb and train.wandb.enabled:
         import wandb
@@ -334,8 +418,7 @@ def run(cfg):
             api_run.summary.update({f"measure/{stem}": metrics})
 
     # Written last, so a record in the file means the W&B summary was sent too.
-    with (run_dir / cfg.results).open("a") as f:
-        f.write(json.dumps(record) + "\n")
+    append_record(run_dir / cfg.results, record)
 
 
 if __name__ == "__main__":

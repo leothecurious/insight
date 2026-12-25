@@ -4,7 +4,6 @@ Follows stable-worldmodel ``scripts/train/lewm.py``. The model comes from the ``
 objective and its training-only modules from the ``loss`` group.
 """
 
-import hashlib
 from pathlib import Path
 
 import hydra
@@ -22,6 +21,7 @@ from insight.checkpoints import filename as checkpoint_filename
 from insight.checkpoints import run_dir as checkpoint_dir
 from insight.data.build import build
 from insight.metrics import pairs
+from insight.provenance import append_record, dataset_hashes, digest, revision
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -178,6 +178,15 @@ def run(cfg):
 
     if not resume:
         OmegaConf.save(cfg, config_path, resolve=True)
+    append_record(
+        run_dir / "provenance.jsonl",
+        {
+            "source": revision(),
+            "seed": cfg.seed,
+            "resume": resume,
+            "inputs": dataset_hashes(cfg.data, cfg.paths.data),
+        },
+    )
     if cfg.wandb.enabled:
         wandb_logger.log_hyperparams(OmegaConf.to_container(cfg, resolve=True))
 
@@ -239,9 +248,7 @@ def run(cfg):
         weights = run_dir / checkpoint_filename(
             cfg.series, cfg.trainer.max_epochs, cfg.trainer.max_epochs
         )
-        wandb_logger.experiment.summary["checkpoint/sha256"] = hashlib.sha256(
-            weights.read_bytes()
-        ).hexdigest()
+        wandb_logger.experiment.summary["checkpoint/sha256"] = digest(weights)
 
 
 if __name__ == "__main__":

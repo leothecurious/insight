@@ -6,7 +6,6 @@ run's ``config.yaml`` gives the dataset, the frames, the action statistics and t
 """
 
 import dataclasses
-import json
 import time
 
 import hydra
@@ -22,6 +21,7 @@ from insight.checkpoints import run_dir as checkpoint_dir
 from insight.data.build import scalers
 from insight.data.frames import Frames
 from insight.planning.task import ENV_ID
+from insight.provenance import append_record, dataset_hashes, digest, input_hash, revision
 
 
 def evaluate(cfg):
@@ -128,6 +128,17 @@ def evaluate(cfg):
     ]
     result = {
         "weights": cfg.weights,
+        "provenance": {
+            "source": revision(),
+            "train_config": digest(run_dir / "config.yaml"),
+            "inputs": input_hash(cfg.dataset or train.data.dataset.name, cfg.paths.data)
+            if cfg.weights == "random"
+            else dataset_hashes(
+                train.data, cfg.paths.data, [cfg.dataset or train.data.dataset.name]
+            ),
+            "model_config": None if cfg.weights == "random" else digest(run_dir / "config.json"),
+            "weights_sha256": None if cfg.weights == "random" else digest(run_dir / cfg.weights),
+        },
         "seed": cfg.seed,
         "num_eval": num_eval,
         "success_rate": metrics["success_rate"],
@@ -137,8 +148,7 @@ def evaluate(cfg):
         "plan": dataclasses.asdict(plan),
         "config": OmegaConf.to_container(cfg, resolve=True),
     }
-    with (run_dir / "eval_results.jsonl").open("a") as f:
-        f.write(json.dumps(result) + "\n")
+    append_record(run_dir / "eval_results.jsonl", result)
 
 
 @hydra.main(version_base=None, config_path="../configs", config_name="eval")

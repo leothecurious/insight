@@ -29,6 +29,7 @@ from insight.data.build import build
 from insight.data.frames import frame_columns
 from insight.metrics import data
 from insight.metrics.latents import PRECISION
+from insight.provenance import dataset_hashes, digest, resolved_config, revision
 
 CHANNELS = ["action(red)", "random(green)", "fixed(blue)"]
 SHOWN = 4  # windows the PNG shows
@@ -51,6 +52,7 @@ def decode_run(cfg, name):
 
     Returns the record and the shown windows.
     """
+    directory = run_dir(cfg, name)
     train = load_config(cfg.paths.runs, name, cfg.paths.data)
     weights = cfg.weights or filename(
         train.series, train.trainer.max_epochs, train.trainer.max_epochs
@@ -115,6 +117,17 @@ def decode_run(cfg, name):
     record = {
         "run": name,
         "weights": weights,
+        "provenance": {
+            "source": revision(),
+            "weights_sha256": digest(directory / weights),
+            "decoder_sha256": digest(directory / "decoder" / weights),
+            "config": resolved_config(cfg),
+            "train_config": digest(directory / "config.yaml"),
+            "model_config": digest(directory / "config.json"),
+            "decoder_config": digest(directory / "decoder" / "config.json"),
+            "inputs": dataset_hashes(train.data, cfg.paths.data, train.data.measure.files or []),
+            "split_seed": train.seed,
+        },
         "windows": n_windows,
         "mse": {
             ref: dict(zip(CHANNELS, (s / denominator).tolist(), strict=True))

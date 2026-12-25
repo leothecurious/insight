@@ -37,6 +37,7 @@ class Latents:
     embedding: str = "projector"
     shuffled_z: torch.Tensor | None = None
     history: int = 1
+    provenance: dict | None = None
 
     def save(self, path):
         torch.save(vars(self), path)
