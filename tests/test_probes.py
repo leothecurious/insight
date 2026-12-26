@@ -355,7 +355,7 @@ def test_shuffle_stays_within_split_and_pairs_random_draws():
         def forward(self, emb, act_emb):
             return emb + act_emb + torch.randn_like(emb)
 
-    starts = torch.tensor([0.0, 1.0, 2.0, 10.0, 11.0, 12.0, 13.0])
+    starts = torch.tensor([0.0, 1.0, 2.0, 3.0, 10.0, 11.0, 12.0])
     rows = [
         {
             "pixels": x.expand(3, 1, 1, 1).clone(),
@@ -371,15 +371,15 @@ def test_shuffle_stays_within_split_and_pairs_random_draws():
         loader,
         Passthrough(),
         rollout=True,
-        split=[True, True, True, False, False, False, False],
+        split=[True, True, True, True, False, False, False],
     )
     difference = result["shuffled_z"] - result["predicted_z"]
     torch.testing.assert_close(
         difference, difference[:, :1].expand_as(difference), atol=1e-6, rtol=0
     )
     assert (difference[:, 0] != 0).all()
-    assert (difference[:3, 0].abs() < 3).all()
-    assert (difference[3:, 0].abs() < 4).all()
+    assert (difference[:4, 0].abs() < 4).all()
+    assert (difference[4:, 0].abs() < 3).all()
     with pytest.raises(ValueError, match="at least two"):
         extract(
             model,
