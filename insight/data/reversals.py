@@ -322,7 +322,7 @@ def _same(cactus, rng, wins):
 def _decisions(seed, capped, horizon, per_template, stress):
     """The arrays of a decision section and its counts."""
     env, ceiling = environment(capped), CEILING if capped else 1.0
-    heights = same_frame_heights(env, ceiling)[::8] if capped else None
+    heights = same_frame_heights(env, [ceiling])[0][::8] if capped else None
     rng = np.random.default_rng([seed, int(capped)])
     cactus = Cactus(horizon)
     presses = [
@@ -491,16 +491,18 @@ def starts_last(env, start):
     return context(env, row, torch.tensor([start[2]]))[0, -1, [d.DINO_Y, d.DINO_VY]]
 
 
-def same_frame_heights(env, ceiling, points=400):
-    """Ceiling heights that draw the same frame as ``ceiling``."""
-    rows = torch.zeros(points, len(d.FIELDS))
-    rows[:, d.CEILING] = torch.cat(
-        [torch.linspace(LOWEST, 1 - 1e-4, points - 1), torch.tensor([ceiling])]
-    )
+def same_frame_heights(env, ceilings, points=399):
+    """For each of ``ceilings``, the heights of a grid that draw the same frame, then the ceiling itself."""
+    grid, own = torch.linspace(LOWEST, 1 - 1e-4, points), torch.tensor(ceilings)
+    rows = torch.zeros(points + len(own), len(d.FIELDS))
+    rows[:, d.CEILING] = torch.cat([grid, own])
     frames = torch.cat(
         [env.render(part[:, env._drawn], size=SIZE).flatten(1) for part in rows.split(64)]
     )
-    return rows[(frames == frames[-1]).all(1), d.CEILING]
+    return [
+        torch.cat([grid[(frames[:points] == frame).all(1)], height[None]])
+        for frame, height in zip(frames[points:], own, strict=True)
+    ]
 
 
 def _prefixes(last, size):
@@ -537,7 +539,7 @@ def _presses(seed, capped, horizon, per_press, timings):
         for state in contexts
         for c in caps
     }
-    rows_of = {c: same_frame_heights(env, c) for c in caps} if capped else {}
+    rows_of = dict(zip(caps, same_frame_heights(env, caps), strict=True)) if capped else {}
     top = {state: max(s[3] for s in starts) for state, starts in contexts.items()}
     steady_cache = {}
 
@@ -548,12 +550,11 @@ def _presses(seed, capped, horizon, per_press, timings):
         key = (state, c, prefix, step)
         if key not in steady_cache:
             heights = rows_of[c][rows_of[c] > top[state]]
-            both = plans([prefix, tuple(sorted((*prefix, step)))], horizon)
-            seen = []
-            for h in heights[:: max(1, len(heights) // 12)]:
-                y = _far(env, lasts[state], both, float(h))[:, step - 1, d.DINO_Y]
-                seen.append(y[1] - y[0])
-            steady_cache[key] = bool((torch.stack(seen) - seen[0]).abs().max() < 1e-6)
+            heights = heights[:: max(1, len(heights) // 12)]
+            both = plans([prefix, tuple(sorted((*prefix, step)))], step).repeat(len(heights), 1)
+            y = _far(env, lasts[state], both, heights.repeat_interleave(2))[:, -1, d.DINO_Y]
+            seen = y[1::2] - y[::2]
+            steady_cache[key] = bool((seen - seen[0]).abs().max() < 1e-6)
         return steady_cache[key]
 
     def acts(worlds, prefix, step):
