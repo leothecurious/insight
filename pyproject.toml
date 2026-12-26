@@ -39,6 +39,7 @@ stable-envs = { git = "https://github.com/galilai-group/stable-envs", rev = "e27
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
 
 [tool.ruff]
 line-length = 100
