@@ -255,7 +255,7 @@ def measure_lamp(cfg, train, model, lat, ds, records_stem, checkpoint_hash, held
     return {"records": str(output), "spread": result["spread"]}
 
 
-def measure_decoded_feedback(cfg, train, model, ds, weights_path, checkpoint_hash):
+def measure_decoded_feedback(cfg, train, model, ds, weights_path, checkpoint_hash, output):
     """Export aligned native and decoded-image feedback artifacts for capped Dino."""
     if not cfg.get("decoded_feedback"):
         return None
@@ -287,7 +287,6 @@ def measure_decoded_feedback(cfg, train, model, ds, weights_path, checkpoint_has
     if reversals.check_frames(train.data.frames, ["off"], bank_data) != "capped":
         raise ValueError("decoded_feedback requires capped Dino training frames")
     files = measure_config(cfg, train).files
-    out = Path(cfg.decoded_feedback.output or weights_path.parent / "decoded_feedback")
     return export_feedback(
         model,
         decoder,
@@ -299,7 +298,7 @@ def measure_decoded_feedback(cfg, train, model, ds, weights_path, checkpoint_has
         families=cfg.decoded_feedback.families,
         device=cfg.device,
         batch_size=cfg.decoded_feedback.batch_size,
-        output=out,
+        output=output,
         provenance={
             "model_sha256": checkpoint_hash,
             "decoder_sha256": digest(decoder_path),
@@ -314,6 +313,19 @@ def run(cfg):
     if cfg.get("pred_copy") and cfg.embedding != "projector":
         raise ValueError("pred_copy requires embedding=projector")
     run_dir = checkpoint_dir(cfg.paths.runs, cfg.run)
+    decoded_output = None
+    if cfg.get("decoded_feedback"):
+        if cfg.decoded_feedback.output:
+            decoded_output = Path(cfg.decoded_feedback.output)
+            if decoded_output.exists():
+                raise FileExistsError(decoded_output)
+        else:
+            decoded_output = (run_dir / cfg.weights).parent / "decoded_feedback"
+            if decoded_output.exists():
+                paths = (
+                    decoded_output.with_name(f"decoded_feedback_{i}") for i in itertools.count(1)
+                )
+                decoded_output = next(p for p in paths if not p.exists())
     train = load_config(cfg.paths.runs, cfg.run, cfg.paths.data)
 
     identity = cache_identity(cfg, train, run_dir)
@@ -375,7 +387,7 @@ def run(cfg):
                 checkpoint_hash,
             )
         decoded = measure_decoded_feedback(
-            cfg, train, model, dataset, run_dir / cfg.weights, checkpoint_hash
+            cfg, train, model, dataset, run_dir / cfg.weights, checkpoint_hash, decoded_output
         )
         if decoded is not None:
             metrics["decoded_feedback"] = {
