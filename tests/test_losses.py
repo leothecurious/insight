@@ -286,7 +286,8 @@ def test_grounded_scores_each_prediction_and_trains_only_reset_frames():
         history_size=1,
         num_preds=T - 1,
         sigreg_weight=0.0,
-        beta=1.0,
+        beta=2.0,
+        latent_weight=0.4,
         reset_schedule=[[0, 2]],
     )
     emb = torch.cat([first, rest], 1)
@@ -297,6 +298,8 @@ def test_grounded_scores_each_prediction_and_trains_only_reset_frames():
         (module.decoder(pred.flatten(0, 1)) - batch["pixels"][:, 1:].flatten(0, 1)).pow(2).mean()
     )
     torch.testing.assert_close(output["pixel_loss"], expected, rtol=1e-5, atol=1e-7)
+    expected_latent = (pred - emb[:, 1:]).pow(2).mean()
+    torch.testing.assert_close(output["loss"], 0.4 * expected_latent + 2.0 * expected)
     grad_first, grad_rest = torch.autograd.grad(output["pixel_loss"], [first, rest])
     assert grad_first.abs().sum() > 0
     # With four predictions k = 2 restarts at frames 0 and 2 only; frame 4 ends the window and never
@@ -319,16 +322,8 @@ def test_future_pixels_scores_each_prediction_against_the_frame_num_preds_later(
     module, batch = sequence_module(first, rest, torch.randn(B, frames, D))
     batch["pixels"] = torch.randn(B, frames, 3, 2, 2)
     module.decoder = torch.nn.Sequential(torch.nn.Linear(D, 12), torch.nn.Unflatten(1, (3, 2, 2)))
-    output = lewm_future_pixels(
-        module,
-        batch,
-        "fit",
-        history_size=history,
-        num_preds=num_preds,
-        sigreg_weight=0.0,
-        beta=1.0,
-        latent_weight=0.0,
-    )
+    options = {"history_size": history, "num_preds": num_preds, "sigreg_weight": 0.0, "beta": 2.0}
+    output = lewm_future_pixels(module, batch, "fit", latent_weight=0.0, **options)
     emb = torch.cat([first, rest], 1)
     pred = module.model.predict(emb[:, :history], batch["action"][:, :history])
     expected = torch.stack(
@@ -338,12 +333,16 @@ def test_future_pixels_scores_each_prediction_against_the_frame_num_preds_later(
         ]
     ).mean()
     torch.testing.assert_close(output["pixel_loss"], expected, rtol=1e-5, atol=1e-7)
-    torch.testing.assert_close(output["loss"], expected, rtol=1e-5, atol=1e-7)
+    torch.testing.assert_close(output["loss"], 2.0 * expected, rtol=1e-5, atol=1e-7)
 
     grad_first, grad_rest = torch.autograd.grad(output["loss"], [first, rest])
     assert grad_first.abs().sum() > 0
     assert (grad_rest[:, : history - 1].flatten(2).abs().sum(-1) > 0).all()
     assert grad_rest[:, history - 1 :].abs().sum() == 0
+
+    hybrid = lewm_future_pixels(module, batch, "fit", latent_weight=0.4, **options)
+    expected_latent = (pred - emb[:, num_preds:]).pow(2).mean()
+    torch.testing.assert_close(hybrid["loss"], 0.4 * expected_latent + 2.0 * expected)
 
 
 def test_observed_lewm_predicts_each_frame_from_the_one_before_only():
@@ -473,7 +472,9 @@ def test_inverse_dynamics_scores_action_t_on_the_pair_t_t_plus_one_and_trains_ev
     """The head must read frames t and t + 1 and be scored against action t, with the window's last action
     unused, and the term must reach the embedding of every frame, both as the start and as the end of a
     pair. A pairing off by one or a detached end would train and log without error."""
-    module, batch, _, forward = loss_module("+experiment=inverse_dynamics/lewm_idm")
+    module, batch, cfg, forward = loss_module(
+        "+experiment=inverse_dynamics/lewm_idm", "loss.forward.inverse_weight=0.4"
+    )
     action = batch["action"].clone()
     output = forward(module, batch, "fit")
 
@@ -485,6 +486,12 @@ def test_inverse_dynamics_scores_action_t_on_the_pair_t_t_plus_one_and_trains_ev
         ]
     ).mean()
     torch.testing.assert_close(output["inverse_loss"], expected)
+    torch.testing.assert_close(
+        output["loss"],
+        output["pred_loss"]
+        + cfg.loss.forward.sigreg_weight * output["sigreg_loss"]
+        + 0.4 * expected,
+    )
     grad = torch.autograd.grad(output["inverse_loss"], emb)[0]
     assert (grad.abs().sum((0, 2)) > 0).all()
 
