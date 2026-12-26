@@ -8,6 +8,7 @@ import insight.envs  # noqa: F401
 @pytest.mark.parametrize(
     ("name", "kwargs"),
     [
+        ("MovingDot", {}),
         ("ThreeDots", {}),
         ("Dino", {"decoy": True, "ceiling": (0.75, 0.95), "lamp": "coupled", "cloud_scale": 1.5}),
     ],
