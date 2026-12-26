@@ -146,17 +146,15 @@ def measure_decoded_feedback(
     decoder = decoder.to(device).eval().requires_grad_(False)
     model = model.to(device).eval().requires_grad_(False)
     root = Path(output)
-    if unique_output:
-        base = root
-        for i in itertools.count():
-            root = base if i == 0 else base.with_name(f"{base.name}_{i}")
-            try:
-                root.mkdir(parents=True, exist_ok=False)
-                break
-            except FileExistsError:
-                continue
-    else:
-        root.mkdir(parents=True, exist_ok=False)
+    base = root
+    for i in itertools.count():
+        root = base if i == 0 else base.with_name(f"{base.name}_{i}")
+        try:
+            root.mkdir(parents=True, exist_ok=False)
+            break
+        except FileExistsError:
+            if not unique_output:
+                raise
     records = []
 
     def save_case(kind, index, context, own, candidates, labels, steps, evidence):
