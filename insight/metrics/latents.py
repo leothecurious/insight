@@ -86,11 +86,30 @@ def extract(
             raise ValueError("shuffled rollout requires sequential, complete windows")
         split = torch.as_tensor(split, dtype=torch.bool)
         donors = torch.empty(len(split), dtype=torch.long)
+        if loader.batch_size is None:
+            raise ValueError("shuffled rollout requires a fixed batch size")
         for side in (False, True):
             indices = torch.where(split == side)[0]
             if len(indices) < 2:
                 raise ValueError("shuffled rollout requires at least two windows per split")
-            donors[indices] = indices.roll(1)
+            groups = [
+                indices[indices // loader.batch_size == batch]
+                for batch in torch.unique(indices // loader.batch_size)
+            ]
+            singles = []
+            for group in groups:
+                if len(group) > 1:
+                    donors[group] = group.roll(1)
+                else:
+                    singles.append(group.item())
+            if len(singles) > 1:
+                singles = torch.tensor(singles)
+                donors[singles] = singles.roll(1)
+            elif singles:
+                i = singles[0]
+                j = next(group[0].item() for group in groups if len(group) > 1)
+                donors[i] = donors[j]
+                donors[j] = i
         offset = 0
     out = {"z": [], "action": [], "valid": []}
     if rollout:
@@ -103,21 +122,13 @@ def extract(
         pixels = transform(batch)["pixels"]
         if donors is not None:
             count = len(pixels)
-            current_split = split[offset : offset + count]
-            partner = torch.arange(count)
-            singletons = []
-            for side in (False, True):
-                indices = torch.where(current_split == side)[0]
-                if len(indices) > 1:
-                    partner[indices] = indices.roll(1)
-                elif len(indices) == 1:
-                    singletons.append(indices.item())
-            donor_pixels = pixels[partner.to(device), :history]
-            donor_past = batch["action"][partner.to(device), : history - 1]
-            for i in singletons:
-                donor = torch.utils.data.default_collate(
-                    [loader.dataset[donors[offset + i].item()]]
-                )
+            selected = donors[offset : offset + count]
+            local = (selected >= offset) & (selected < offset + count)
+            partner = torch.where(local, selected - offset, 0).to(device)
+            donor_pixels = pixels[partner, :history]
+            donor_past = batch["action"][partner, : history - 1]
+            for i in torch.where(~local)[0].tolist():
+                donor = torch.utils.data.default_collate([loader.dataset[selected[i].item()]])
                 donor = {k: v[:, :history].to(device, non_blocking=True) for k, v in donor.items()}
                 with torch.random.fork_rng([device] if device.type == "cuda" else []):
                     donor_pixels[i] = transform(donor)["pixels"][0]

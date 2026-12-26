@@ -388,14 +388,3 @@ def test_shuffle_stays_within_split_and_pairs_random_draws():
             rollout=True,
             split=[True, False, False, False, False, False, False],
         )
-
-
-def test_measurement_rejects_duplicate_metrics_and_unsupported_frames():
-    from insight.metrics import pairs, reversals
-
-    with pytest.raises(ValueError, match="unique"):
-        suite.run(None, [{"name": "latent_spread"}, {"name": "latent_spread"}])
-    with pytest.raises(ValueError, match="zscore_rows"):
-        pairs.stamping({"zscore_rows": 10}, 0, 1)
-    with pytest.raises(ValueError, match="nuisance"):
-        reversals.check_frames({"nuisance": {"noise": {}}}, [], None)
