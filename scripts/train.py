@@ -210,7 +210,8 @@ def run(cfg):
             OmegaConf.to_container(cfg.data, resolve=True), cfg.seed, cfg.pairs.tag_size
         )
         device = "cuda" if cfg.trainer.accelerator == "gpu" else "cpu"
-        sample = pairs.sample_frames(frames, train_set.dataset, cfg.pairs.n, cfg.seed, device)
+        dataset = train_set.dataset if isinstance(train_set, spt.data.Subset) else train_set
+        sample = pairs.sample_frames(frames, dataset, cfg.pairs.n, cfg.seed, device)
         callbacks.append(PairCosines(sample, tag, cfg.pairs.every_n_steps, cfg.seed))
     if cfg.monitor.enabled:
         # RankMe reads this queue; declared here only to turn off its per-step fill logging.
