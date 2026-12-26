@@ -328,6 +328,7 @@ def run(cfg):
 
     export_only = bool(
         cfg.get("decoded_feedback")
+        and OmegaConf.select(cfg, "data.measure.files") is None
         and not any(
             (
                 cfg.metrics,
