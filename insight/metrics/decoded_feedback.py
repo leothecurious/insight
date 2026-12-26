@@ -1,5 +1,6 @@
 """Export aligned native and decoded-image feedback for capped Dino cases."""
 
+import itertools
 import json
 from pathlib import Path
 
@@ -108,6 +109,7 @@ def measure_decoded_feedback(
     device="cuda",
     batch_size=32,
     output=None,
+    unique_output=False,
     provenance=None,
 ):
     """Save aligned native and image-feedback embeddings for capped lamp-off Dino cases.
@@ -144,7 +146,17 @@ def measure_decoded_feedback(
     decoder = decoder.to(device).eval().requires_grad_(False)
     model = model.to(device).eval().requires_grad_(False)
     root = Path(output)
-    root.mkdir(parents=True, exist_ok=False)
+    if unique_output:
+        base = root
+        for i in itertools.count():
+            root = base if i == 0 else base.with_name(f"{base.name}_{i}")
+            try:
+                root.mkdir(parents=True, exist_ok=False)
+                break
+            except FileExistsError:
+                continue
+    else:
+        root.mkdir(parents=True, exist_ok=False)
     records = []
 
     def save_case(kind, index, context, own, candidates, labels, steps, evidence):

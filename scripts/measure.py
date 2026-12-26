@@ -299,6 +299,7 @@ def measure_decoded_feedback(cfg, train, model, ds, weights_path, checkpoint_has
         device=cfg.device,
         batch_size=cfg.decoded_feedback.batch_size,
         output=output,
+        unique_output=not bool(cfg.decoded_feedback.output),
         provenance={
             "model_sha256": checkpoint_hash,
             "decoder_sha256": digest(decoder_path),
@@ -321,11 +322,6 @@ def run(cfg):
                 raise FileExistsError(decoded_output)
         else:
             decoded_output = (run_dir / cfg.weights).parent / "decoded_feedback"
-            if decoded_output.exists():
-                paths = (
-                    decoded_output.with_name(f"decoded_feedback_{i}") for i in itertools.count(1)
-                )
-                decoded_output = next(p for p in paths if not p.exists())
     train = load_config(cfg.paths.runs, cfg.run, cfg.paths.data)
 
     identity = cache_identity(cfg, train, run_dir)
