@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import numpy as np
 import pytest
 import stable_envs as snv
@@ -211,7 +213,7 @@ def test_display_renderer_uses_requested_lamp(bank):
 
     from insight.data.frames import Frames
 
-    cfg = OmegaConf.load("configs/data/dino.yaml")
+    cfg = OmegaConf.load(Path(__file__).parents[1] / "configs/data/dino.yaml")
     cfg.frames.size = reversals.SIZE
     ids = OmegaConf.to_container(cfg.ids)
     spec = OmegaConf.to_container(cfg.frames, resolve=True)
