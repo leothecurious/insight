@@ -56,7 +56,7 @@ def measure(model, lat, bank, transform, normalize, ids, frames, device, batch_s
     roller = reversals.Roller(model, transform, normalize, ids, device, batch_size).for_condition(
         "coupled"
     )
-    predicted = reversals.fresh_press_embeddings(roller, part, "coupled", preserve_first_lamp=True)
+    predicted = reversals.fresh_press_embeddings(roller, part, "coupled")
     n, w, s = part["height"].shape[:3]
     successors = reversals.real_press_rows(part, capped=True)
     states = successors[..., None, :].expand(-1, -1, -1, -1, 2, -1).clone()

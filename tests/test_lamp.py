@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 
 from insight.metrics.lamp import scalars
 
@@ -14,7 +15,17 @@ def test_zero_prediction_is_retained_and_equal_references_are_unresolved():
     assert result["cosine"]["lamp_wait"] is None
 
 
-def test_fresh_lamp_preserves_preceding_command_at_shifted_windows():
+@pytest.mark.parametrize(
+    ("condition", "expected"),
+    [
+        ("off", [[0, 0, 0]] * 4),
+        ("coupled", [[0, 1, 0], [1, 0, 0], [0, 0, 0], [1, 0, 1]]),
+        ("replay", [[0, 1, 1], [1, 1, 0], [1, 0, 1], [0, 1, 0]]),
+        ("coupled+tint", [[0, 1, 0], [1, 0, 0], [0, 0, 0], [1, 0, 1]]),
+        ("replay+clouds", [[0, 1, 1], [1, 1, 0], [1, 0, 1], [0, 1, 0]]),
+    ],
+)
+def test_fresh_lamp_preserves_preceding_command_at_shifted_windows(condition, expected):
     from insight.envs import dino
     from insight.metrics.reversals import fresh_press_embeddings
 
@@ -27,7 +38,7 @@ def test_fresh_lamp_preserves_preceding_command_at_shifted_windows():
     part = {
         "height": np.zeros((1, 1, 4, 2)),
         "step": np.array([[1, 2, 3, 4]]),
-        "donor": np.zeros((1, 8), dtype=np.uint8),
+        "donor": np.array([[1, 1, 0, 1, 0, 0, 0, 0]], dtype=np.uint8),
         "ctx_actions": np.array([[1, 0]], dtype=np.uint8),
         "base": np.array(
             [[[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [1, 0, 0, 0]]], dtype=np.uint8
@@ -35,8 +46,6 @@ def test_fresh_lamp_preserves_preceding_command_at_shifted_windows():
         "fresh": np.zeros((1, 1, 4, 3, 14), dtype=np.float32),
         "fresh_actions": np.array([[[1, 0], [0, 0], [0, 0], [0, 1]]], dtype=np.uint8),
     }
-    fresh_press_embeddings(roller, part, "coupled", preserve_first_lamp=True)
-    np.testing.assert_array_equal(
-        roller.ctx[:, :, dino.LAMP], [[0, 1, 0], [1, 0, 0], [0, 0, 0], [1, 0, 1]]
-    )
+    fresh_press_embeddings(roller, part, condition)
+    np.testing.assert_array_equal(roller.ctx[:, :, dino.LAMP], expected)
     np.testing.assert_array_equal(roller.candidates[:, :, 0], [[1, 0]] * 4)
