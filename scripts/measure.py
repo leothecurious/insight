@@ -38,16 +38,20 @@ def measure_config(cfg, train):
     return measure
 
 
+def texture_digest(data_cfg):
+    texture = (data_cfg["frames"].get("nuisance") or {}).get("wood")
+    value = digest(Path(texture["texture"]).expanduser()) if texture else None
+    if texture and texture.get("sha256") and value != texture["sha256"]:
+        raise ValueError("wood texture does not match configured sha256")
+    return value
+
+
 def cache_identity(cfg, train, run_dir):
     """Identify extraction inputs; probe choices do not change the extracted tensors."""
     data_cfg = OmegaConf.to_container(train.data, resolve=True)
     data_cfg["measure"] = OmegaConf.to_container(measure_config(cfg, train), resolve=True)
     data_cfg["dataset"].pop("cache_dir", None)
     inputs = dataset_hashes(data_cfg, cfg.paths.data, data_cfg["measure"].get("files") or [])
-    texture = (data_cfg["frames"].get("nuisance") or {}).get("wood")
-    texture_hash = digest(Path(texture["texture"]).expanduser()) if texture else None
-    if texture and texture.get("sha256") and texture_hash != texture["sha256"]:
-        raise ValueError("wood texture does not match configured sha256")
     weights = (
         {"random_model": OmegaConf.to_container(train.model, resolve=True), "seed": cfg.seed}
         if cfg.weights == "random"
@@ -71,7 +75,7 @@ def cache_identity(cfg, train, run_dir):
         "embedding": cfg.embedding,
         "source_sha256": source_digest(),
         "lock_sha256": digest(Path(__file__).resolve().parents[1] / "uv.lock"),
-        "texture_sha256": texture_hash,
+        "texture_sha256": texture_digest(data_cfg),
         "device": cfg.device,
         "versions": versions,
     }
@@ -322,7 +326,7 @@ def run(cfg):
         raise FileExistsError(cfg.decoded_feedback.output)
     train = load_config(cfg.paths.runs, cfg.run, cfg.paths.data)
 
-    extract_needed = not (
+    export_only = bool(
         cfg.get("decoded_feedback")
         and not any(
             (
@@ -335,23 +339,19 @@ def run(cfg):
             )
         )
     )
-    if not extract_needed and cfg.latents_path:
+    if export_only and cfg.latents_path:
         raise ValueError("latents_path requires a latent-based measurement")
-    if not extract_needed and cfg.weights == "random":
+    if export_only and cfg.weights == "random":
         raise ValueError("decoded_feedback requires a trained LeWM checkpoint")
-    identity = cache_identity(cfg, train, run_dir) if extract_needed else None
-    files = measure_config(cfg, train).files if extract_needed else None
+    identity = cache_identity(cfg, train, run_dir) if not export_only else None
+    files = measure_config(cfg, train).files if not export_only else None
     inputs = None
-    if not extract_needed:
+    if export_only:
         data_cfg = OmegaConf.to_container(train.data, resolve=True)
-        texture = (data_cfg["frames"].get("nuisance") or {}).get("wood")
-        texture_hash = digest(Path(texture["texture"]).expanduser()) if texture else None
-        if texture and texture.get("sha256") and texture_hash != texture["sha256"]:
-            raise ValueError("wood texture does not match configured sha256")
         inputs = {
             "datasets": dataset_hashes(data_cfg, cfg.paths.data),
             "config_sha256": digest(run_dir / "config.yaml"),
-            "texture_sha256": texture_hash,
+            "texture_sha256": texture_digest(data_cfg),
         }
     checkpoint_hash = (
         identity["weights"].get("sha256") if identity else digest(run_dir / cfg.weights)
@@ -372,7 +372,7 @@ def run(cfg):
     if cfg.embedding != "projector":
         stem = f"{stem}_{cfg.embedding}"
     latents_path = run_dir / f"{stem}_latents.pt"
-    if extract_needed and not cfg.latents_path and latents_path.exists():
+    if not export_only and not cfg.latents_path and latents_path.exists():
         paths = (run_dir / f"{stem}_latents_{i}.pt" for i in itertools.count(1))
         latents_path = next(p for p in paths if not p.exists())
 
@@ -382,7 +382,7 @@ def run(cfg):
         train_set, val_set = build(train.data, train.seed, files)
     lat = (
         get_latents(cfg, train, model, latents_path, train_set, val_set, identity)
-        if extract_needed
+        if not export_only
         else None
     )
     held = held_identity(val_set, cfg.windows, cfg.seed) if cfg.get("lamp") else None
