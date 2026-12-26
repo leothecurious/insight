@@ -63,12 +63,6 @@ def dataset_hashes(data, cache_dir, files=()):
     return {str(path): digest(path) for path in dict.fromkeys(paths)}
 
 
-def resolved_config(cfg):
-    from omegaconf import OmegaConf
-
-    return OmegaConf.to_container(cfg, resolve=True)
-
-
 def append_record(path, record):
     import json
 
