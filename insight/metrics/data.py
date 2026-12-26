@@ -120,6 +120,9 @@ def windows_loader(train, val, frame_columns, measure, w, seed):
             dim = ds.get_dim(c.column)
             assert dim == c.dim, f"{c.column} has {dim} dims, expected {c.dim}"
         windows = sample_windows(ds, side_episodes, w.frames, w.min_frames, w.start, count, seed)
+        if w.rollout and w.shuffled and len(windows) < 2:
+            label = "train" if on_train_side else "validation"
+            raise ValueError(f"shuffled rollout requires at least two {label} windows for donors")
         dataset = Windows(ds, windows, w.frames, ["action", *frame_columns])
         sets.append(dataset)
         targets.append(window_targets(ds, windows, w.frames, measure.targets))
@@ -143,7 +146,9 @@ def window_batches(counts, batch_size):
     offset = 0
     for count in counts:
         if count < 2 or batch_size < 2 or (batch_size == 2 and count % 2):
-            raise ValueError("shuffled rollout needs at least two windows per batch and split")
+            raise ValueError(
+                "shuffled rollout needs at least two windows per batch and split; use batch_size >= 3"
+            )
         sizes = [batch_size] * (count // batch_size)
         remainder = count % batch_size
         if remainder == 1:
