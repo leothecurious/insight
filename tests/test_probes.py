@@ -377,6 +377,9 @@ def test_shuffle_stays_within_split_and_pairs_random_draws():
     torch.testing.assert_close(
         difference, difference[:, :1].expand_as(difference), atol=1e-6, rtol=0
     )
+    donor = starts + difference[:, 0, 0]
+    torch.testing.assert_close(donor[:4].sort().values, starts[:4])
+    torch.testing.assert_close(donor[4:].sort().values, starts[4:])
     assert (difference[:, 0] != 0).all()
     assert (difference[:4, 0].abs() < 4).all()
     assert (difference[4:, 0].abs() < 3).all()
