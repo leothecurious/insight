@@ -48,6 +48,8 @@ def stamping(data, seed, tag_size, leaves=None):
 
     The tag has the config's own tag size when it has one, else ``tag_size``, and the run's ``seed``.
     """
+    if "zscore_rows" in data:
+        raise ValueError("pair and colour stamping does not support zscore_rows")
     spec = dict(data["frames"])
     run_tag = spec.pop("nuisance", {}).get("tag", {})
     spec["leaves"] = {**spec["leaves"], **(leaves or {})}

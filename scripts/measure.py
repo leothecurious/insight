@@ -129,6 +129,7 @@ def get_latents(cfg, train, model, path, train_set, val_set, identity):
         cfg.windows.rollout,
         embedding=cfg.embedding,
         shuffled=cfg.windows.shuffled,
+        split=is_train,
     )
     windows = [d.windows for d in loader.dataset.datasets]
     windows_sha256 = hashlib.sha256(json.dumps(windows).encode()).hexdigest()

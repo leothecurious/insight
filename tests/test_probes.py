@@ -74,11 +74,17 @@ def test_first_frame_rollout_joint_position_rmse():
     valid = torch.ones(5, 3, dtype=torch.bool)
     valid[4, 2] = False
     batch = {"pixels": pixels, "action": action, "valid": valid}
-    extracted = extract(translation_model(), [batch], Passthrough(), rollout=True)
+    loader = torch.utils.data.DataLoader(
+        [{k: v[i] for k, v in batch.items()} for i in range(5)], batch_size=3
+    )
+    split = [True, True, True, False, False]
+    extracted = extract(translation_model(), loader, Passthrough(), rollout=True, split=split)
     future_changed = {**batch, "pixels": batch["pixels"].clone()}
     future_changed["pixels"][:, 1:] = -7.0
     torch.testing.assert_close(
-        extract(translation_model(), [future_changed], Passthrough(), rollout=True)["predicted_z"],
+        extract(translation_model(), [future_changed], Passthrough(), rollout=True, shuffled=False)[
+            "predicted_z"
+        ],
         extracted["predicted_z"],
     )
     expected = start[:, None].repeat(1, 3, 1)
@@ -87,7 +93,7 @@ def test_first_frame_rollout_joint_position_rmse():
     torch.testing.assert_close(extracted["predicted_z"], expected)
     # A shuffle that does nothing would read as a rollout that ignores its first frame.
     torch.testing.assert_close(
-        extracted["shuffled_z"], expected + (start.roll(1, 0) - start)[:, None]
+        extracted["shuffled_z"], expected + (start[[2, 0, 1, 4, 3]] - start)[:, None]
     )
     assert torch.all(extracted["z"][:, 1:] == 99.0)
 
@@ -137,7 +143,7 @@ def test_rollout_readouts_score_each_step_against_the_state_after_the_last_conte
         "valid": torch.ones(n, steps, dtype=torch.bool),
     }
     model = LeWM(PixelEncoder(), TranslateHistory(), torch.nn.Identity())
-    extracted = extract(model, [batch], Passthrough(), rollout=True)
+    extracted = extract(model, [batch], Passthrough(), rollout=True, shuffled=False)
     expected = positions.clone()
     for t in range(history, steps):
         expected[:, t] = expected[:, t - 1] + action[:, t - 1]
@@ -340,3 +346,56 @@ def test_cached_latents_reject_unverified_identity(tmp_path):
     )
     with pytest.raises(ValueError, match="legacy or does not match"):
         get_latents(cfg, None, None, None, None, None, {"version": 1, "seed": 8})
+
+
+def test_shuffle_stays_within_split_and_pairs_random_draws():
+    """Mixed batches and a final singleton must not leak contexts or sampling noise."""
+
+    class RandomTranslate(Translate):
+        def forward(self, emb, act_emb):
+            return emb + act_emb + torch.randn_like(emb)
+
+    starts = torch.tensor([0.0, 1.0, 2.0, 10.0, 11.0, 12.0, 13.0])
+    rows = [
+        {
+            "pixels": x.expand(3, 1, 1, 1).clone(),
+            "action": torch.zeros(3, 1),
+            "valid": torch.ones(3, dtype=torch.bool),
+        }
+        for x in starts
+    ]
+    loader = torch.utils.data.DataLoader(rows, batch_size=3)
+    model = LeWM(PixelEncoder(), RandomTranslate(), torch.nn.Identity())
+    result = extract(
+        model,
+        loader,
+        Passthrough(),
+        rollout=True,
+        split=[True, True, True, False, False, False, False],
+    )
+    difference = result["shuffled_z"] - result["predicted_z"]
+    torch.testing.assert_close(
+        difference, difference[:, :1].expand_as(difference), atol=1e-6, rtol=0
+    )
+    assert (difference[:, 0] != 0).all()
+    assert (difference[:3, 0].abs() < 3).all()
+    assert (difference[3:, 0].abs() < 4).all()
+    with pytest.raises(ValueError, match="at least two"):
+        extract(
+            model,
+            loader,
+            Passthrough(),
+            rollout=True,
+            split=[True, False, False, False, False, False, False],
+        )
+
+
+def test_measurement_rejects_duplicate_metrics_and_unsupported_frames():
+    from insight.metrics import pairs, reversals
+
+    with pytest.raises(ValueError, match="unique"):
+        suite.run(None, [{"name": "latent_spread"}, {"name": "latent_spread"}])
+    with pytest.raises(ValueError, match="zscore_rows"):
+        pairs.stamping({"zscore_rows": 10}, 0, 1)
+    with pytest.raises(ValueError, match="nuisance"):
+        reversals.check_frames({"nuisance": {"noise": {}}}, [], None)

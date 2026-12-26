@@ -167,6 +167,8 @@ def check_frames(frames, lamps, bank):
     """The section suffix for a model with this frame spec. Refuses frames at another size than the bank's, where its
     histories may not determine the outcomes, a decoy, and a primary case whose ceiling
     is outside the trained range."""
+    if frames.get("nuisance"):
+        raise ValueError("bank measurements do not support nuisance overlays")
     kwargs, size = frames.get("kwargs") or {}, bank_lib.meta(bank)["spec"]["size"]
     if frames["size"] != size:
         raise ValueError(

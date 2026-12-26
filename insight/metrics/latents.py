@@ -57,6 +57,7 @@ def extract(
     *,
     embedding="projector",
     shuffled=True,
+    split=None,
 ):
     """Draw and encode every frame of each window. Returns z, action and valid.
 
@@ -66,7 +67,7 @@ def extract(
     ``history`` frames and the actions after them, as LeWM's rollout takes them: ``history - 1``
     executed action blocks, then the candidates from the block that leaves the last context frame.
     ``predicted_z`` holds the projected embeddings. ``shuffled_z`` holds the same rollout started from
-    the context frames and executed actions of the previous window of the batch, followed by this
+    the context frames and executed actions of another window on the same split, followed by this
     window's candidates. With ``rollout`` the result also holds ``history``, which the readouts use
     to start at the last context frame.
     """
@@ -77,6 +78,20 @@ def extract(
         raise ValueError(f"unknown embedding layer: {embedding}")
     if rollout and embedding != "projector":
         raise ValueError("rollout extraction requires embedding=projector")
+    donors = None
+    if rollout and shuffled:
+        if split is None or len(split) != len(loader.dataset):
+            raise ValueError("shuffled rollout requires a split for every window")
+        if not isinstance(loader.sampler, torch.utils.data.SequentialSampler) or loader.drop_last:
+            raise ValueError("shuffled rollout requires sequential, complete windows")
+        split = torch.as_tensor(split, dtype=torch.bool)
+        donors = torch.empty(len(split), dtype=torch.long)
+        for side in (False, True):
+            indices = torch.where(split == side)[0]
+            if len(indices) < 2:
+                raise ValueError("shuffled rollout requires at least two windows per split")
+            donors[indices] = indices.roll(1)
+        offset = 0
     out = {"z": [], "action": [], "valid": []}
     if rollout:
         history = model.predictor.num_frames
@@ -86,6 +101,28 @@ def extract(
     for batch in loader:
         batch = {k: v.to(device, non_blocking=True) for k, v in batch.items()}
         pixels = transform(batch)["pixels"]
+        if donors is not None:
+            count = len(pixels)
+            current_split = split[offset : offset + count]
+            partner = torch.arange(count)
+            singletons = []
+            for side in (False, True):
+                indices = torch.where(current_split == side)[0]
+                if len(indices) > 1:
+                    partner[indices] = indices.roll(1)
+                elif len(indices) == 1:
+                    singletons.append(indices.item())
+            donor_pixels = pixels[partner.to(device), :history]
+            donor_past = batch["action"][partner.to(device), : history - 1]
+            for i in singletons:
+                donor = torch.utils.data.default_collate(
+                    [loader.dataset[donors[offset + i].item()]]
+                )
+                donor = {k: v[:, :history].to(device, non_blocking=True) for k, v in donor.items()}
+                with torch.random.fork_rng([device] if device.type == "cuda" else []):
+                    donor_pixels[i] = transform(donor)["pixels"][0]
+                donor_past[i] = donor["action"][0, : history - 1]
+            offset += count
         with torch.autocast(device.type, dtype=dtype, enabled=dtype is not None):
             if embedding == "backbone_cls":
                 z = _encode_backbone_cls(model, pixels)
@@ -102,7 +139,10 @@ def extract(
                 if shuffled:
                     with torch.random.fork_rng([device] if device.type == "cuda" else []):
                         shuffled_result = model.rollout(
-                            {"pixels": context.roll(1, 0), "action_history": past.roll(1, 0)},
+                            {
+                                "pixels": donor_pixels[:, None, :history],
+                                "action_history": donor_past[:, None],
+                            },
                             candidates,
                         )
                 predicted = model.rollout({"pixels": context, "action_history": past}, candidates)
