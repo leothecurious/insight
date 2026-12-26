@@ -118,13 +118,7 @@ def get_latents(cfg, train, model, path, train_set, val_set, identity):
     measure = measure_config(cfg, train)
     columns = frame_columns(train.data.frames, train.data.ids, train.data.frames.get("nuisance"))
     loader, target, episode, is_train = data.windows_loader(
-        train_set,
-        val_set,
-        columns,
-        measure,
-        cfg.windows,
-        cfg.seed,
-        shuffled=cfg.windows.rollout and cfg.windows.shuffled,
+        train_set, val_set, columns, measure, cfg.windows, cfg.seed
     )
     targets = measure.targets
     out = extract(

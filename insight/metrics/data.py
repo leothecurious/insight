@@ -106,7 +106,7 @@ def window_targets(ds, windows, num_frames, specs):
     return column_targets(ds, specs)[window_rows(ds, windows, num_frames)]
 
 
-def windows_loader(train, val, frame_columns, measure, w, seed, *, shuffled=False):
+def windows_loader(train, val, frame_columns, measure, w, seed):
     """Loader over windows of the training and validation sides, plus targets and split.
 
     ``train`` and ``val`` come from ``insight.data.build.build``; ``frame_columns`` are the columns
@@ -126,22 +126,14 @@ def windows_loader(train, val, frame_columns, measure, w, seed, *, shuffled=Fals
         episodes += [w_[0] for w_ in windows]
         is_train += [on_train_side] * len(windows)
     dataset = torch.utils.data.ConcatDataset(sets)
-    if shuffled:
-        batches = window_batches([len(x) for x in sets], w.batch_size)
-        loader = torch.utils.data.DataLoader(
-            dataset,
-            batch_sampler=batches,
-            num_workers=w.num_workers,
-            pin_memory=torch.cuda.is_available(),
-        )
-    else:
-        loader = torch.utils.data.DataLoader(
-            dataset,
-            batch_size=w.batch_size,
-            num_workers=w.num_workers,
-            shuffle=False,
-            pin_memory=torch.cuda.is_available(),
-        )
+    options = (
+        {"batch_sampler": window_batches([len(x) for x in sets], w.batch_size)}
+        if w.rollout and w.shuffled
+        else {"batch_size": w.batch_size, "shuffle": False}
+    )
+    loader = torch.utils.data.DataLoader(
+        dataset, num_workers=w.num_workers, pin_memory=torch.cuda.is_available(), **options
+    )
     return loader, np.concatenate(targets), np.array(episodes), np.array(is_train)
 
 
@@ -160,6 +152,6 @@ def window_batches(counts, batch_size):
         elif remainder:
             sizes.append(remainder)
         for size in sizes:
-            batches.append(list(range(offset, offset + size)))
+            batches.append(range(offset, offset + size))
             offset += size
     return batches

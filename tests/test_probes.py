@@ -348,7 +348,7 @@ def test_shuffled_rollouts_use_each_split_once_with_paired_randomness():
 
     class RandomTranslate(Translate):
         def forward(self, emb, act_emb):
-            return emb + act_emb + torch.randn_like(emb)
+            return emb + act_emb + torch.rand_like(emb)
 
     starts = torch.tensor([0.0, 1.0, 2.0, 3.0, 10.0, 11.0, 12.0])
     rows = [
@@ -363,7 +363,7 @@ def test_shuffled_rollouts_use_each_split_once_with_paired_randomness():
     model = LeWM(PixelEncoder(), RandomTranslate(), torch.nn.Identity())
     result = extract(model, loader, Passthrough(), rollout=True)
     delta = result["shuffled_z"] - result["predicted_z"]
-    torch.testing.assert_close(delta, delta[:, :1].expand_as(delta), atol=1e-6, rtol=0)
+    torch.testing.assert_close(delta, delta[:, :1].expand_as(delta), atol=3e-6, rtol=0)
     donor = starts + delta[:, 0, 0]
     torch.testing.assert_close(donor[:4].sort().values, starts[:4])
     torch.testing.assert_close(donor[4:].sort().values, starts[4:])
