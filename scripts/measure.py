@@ -314,9 +314,12 @@ def run(cfg):
     if cfg.get("pred_copy") and cfg.embedding != "projector":
         raise ValueError("pred_copy requires embedding=projector")
     run_dir = checkpoint_dir(cfg.paths.runs, cfg.run)
-    if cfg.get("decoded_feedback") and cfg.decoded_feedback.output:
-        if Path(cfg.decoded_feedback.output).exists():
-            raise FileExistsError(cfg.decoded_feedback.output)
+    if (
+        cfg.get("decoded_feedback")
+        and cfg.decoded_feedback.output
+        and Path(cfg.decoded_feedback.output).exists()
+    ):
+        raise FileExistsError(cfg.decoded_feedback.output)
     train = load_config(cfg.paths.runs, cfg.run, cfg.paths.data)
 
     identity = cache_identity(cfg, train, run_dir)
