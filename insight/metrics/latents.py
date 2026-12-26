@@ -57,7 +57,6 @@ def extract(
     *,
     embedding="projector",
     shuffled=True,
-    split=None,
 ):
     """Draw and encode every frame of each window. Returns z, action and valid.
 
@@ -67,7 +66,7 @@ def extract(
     ``history`` frames and the actions after them, as LeWM's rollout takes them: ``history - 1``
     executed action blocks, then the candidates from the block that leaves the last context frame.
     ``predicted_z`` holds the projected embeddings. ``shuffled_z`` holds the same rollout started from
-    the context frames and executed actions of another window on the same split, followed by this
+    the context frames and executed actions of the previous window of the batch, followed by this
     window's candidates. With ``rollout`` the result also holds ``history``, which the readouts use
     to start at the last context frame.
     """
@@ -78,39 +77,6 @@ def extract(
         raise ValueError(f"unknown embedding layer: {embedding}")
     if rollout and embedding != "projector":
         raise ValueError("rollout extraction requires embedding=projector")
-    donors = None
-    if rollout and shuffled:
-        if split is None or len(split) != len(loader.dataset):
-            raise ValueError("shuffled rollout requires a split for every window")
-        if not isinstance(loader.sampler, torch.utils.data.SequentialSampler) or loader.drop_last:
-            raise ValueError("shuffled rollout requires sequential, complete windows")
-        split = torch.as_tensor(split, dtype=torch.bool)
-        donors = torch.empty(len(split), dtype=torch.long)
-        if loader.batch_size is None:
-            raise ValueError("shuffled rollout requires a fixed batch size")
-        for side in (False, True):
-            indices = torch.where(split == side)[0]
-            if len(indices) < 2:
-                raise ValueError("shuffled rollout requires at least two windows per split")
-            groups = [
-                indices[indices // loader.batch_size == batch]
-                for batch in torch.unique(indices // loader.batch_size)
-            ]
-            singles = []
-            for group in groups:
-                if len(group) > 1:
-                    donors[group] = group.roll(1)
-                else:
-                    singles.append(group.item())
-            if len(singles) > 1:
-                singles = torch.tensor(singles)
-                donors[singles] = singles.roll(1)
-            elif singles:
-                i = singles[0]
-                j = next(group[0].item() for group in groups if len(group) > 1)
-                donors[i] = donors[j]
-                donors[j] = i
-        offset = 0
     out = {"z": [], "action": [], "valid": []}
     if rollout:
         history = model.predictor.num_frames
@@ -120,20 +86,6 @@ def extract(
     for batch in loader:
         batch = {k: v.to(device, non_blocking=True) for k, v in batch.items()}
         pixels = transform(batch)["pixels"]
-        if donors is not None:
-            count = len(pixels)
-            selected = donors[offset : offset + count]
-            local = (selected >= offset) & (selected < offset + count)
-            partner = torch.where(local, selected - offset, 0).to(device)
-            donor_pixels = pixels[partner, :history]
-            donor_past = batch["action"][partner, : history - 1]
-            for i in torch.where(~local)[0].tolist():
-                donor = torch.utils.data.default_collate([loader.dataset[selected[i].item()]])
-                donor = {k: v[:, :history].to(device, non_blocking=True) for k, v in donor.items()}
-                with torch.random.fork_rng([device] if device.type == "cuda" else []):
-                    donor_pixels[i] = transform(donor)["pixels"][0]
-                donor_past[i] = donor["action"][0, : history - 1]
-            offset += count
         with torch.autocast(device.type, dtype=dtype, enabled=dtype is not None):
             if embedding == "backbone_cls":
                 z = _encode_backbone_cls(model, pixels)
@@ -150,10 +102,7 @@ def extract(
                 if shuffled:
                     with torch.random.fork_rng([device] if device.type == "cuda" else []):
                         shuffled_result = model.rollout(
-                            {
-                                "pixels": donor_pixels[:, None, :history],
-                                "action_history": donor_past[:, None],
-                            },
+                            {"pixels": context.roll(1, 0), "action_history": past.roll(1, 0)},
                             candidates,
                         )
                 predicted = model.rollout({"pixels": context, "action_history": past}, candidates)

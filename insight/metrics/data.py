@@ -106,7 +106,7 @@ def window_targets(ds, windows, num_frames, specs):
     return column_targets(ds, specs)[window_rows(ds, windows, num_frames)]
 
 
-def windows_loader(train, val, frame_columns, measure, w, seed):
+def windows_loader(train, val, frame_columns, measure, w, seed, *, shuffled=False):
     """Loader over windows of the training and validation sides, plus targets and split.
 
     ``train`` and ``val`` come from ``insight.data.build.build``; ``frame_columns`` are the columns
@@ -125,11 +125,41 @@ def windows_loader(train, val, frame_columns, measure, w, seed):
         targets.append(window_targets(ds, windows, w.frames, measure.targets))
         episodes += [w_[0] for w_ in windows]
         is_train += [on_train_side] * len(windows)
-    loader = torch.utils.data.DataLoader(
-        torch.utils.data.ConcatDataset(sets),
-        batch_size=w.batch_size,
-        num_workers=w.num_workers,
-        shuffle=False,
-        pin_memory=torch.cuda.is_available(),
-    )
+    dataset = torch.utils.data.ConcatDataset(sets)
+    if shuffled:
+        batches = window_batches([len(x) for x in sets], w.batch_size)
+        loader = torch.utils.data.DataLoader(
+            dataset,
+            batch_sampler=batches,
+            num_workers=w.num_workers,
+            pin_memory=torch.cuda.is_available(),
+        )
+    else:
+        loader = torch.utils.data.DataLoader(
+            dataset,
+            batch_size=w.batch_size,
+            num_workers=w.num_workers,
+            shuffle=False,
+            pin_memory=torch.cuda.is_available(),
+        )
     return loader, np.concatenate(targets), np.array(episodes), np.array(is_train)
+
+
+def window_batches(counts, batch_size):
+    """Keep each shuffled rollout batch within one split, with at least two windows."""
+    batches = []
+    offset = 0
+    for count in counts:
+        if count < 2 or batch_size < 2 or (batch_size == 2 and count % 2):
+            raise ValueError("shuffled rollout needs at least two windows per batch and split")
+        sizes = [batch_size] * (count // batch_size)
+        remainder = count % batch_size
+        if remainder == 1:
+            sizes[-1] -= 1
+            sizes.append(2)
+        elif remainder:
+            sizes.append(remainder)
+        for size in sizes:
+            batches.append(list(range(offset, offset + size)))
+            offset += size
+    return batches

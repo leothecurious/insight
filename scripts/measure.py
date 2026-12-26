@@ -118,7 +118,13 @@ def get_latents(cfg, train, model, path, train_set, val_set, identity):
     measure = measure_config(cfg, train)
     columns = frame_columns(train.data.frames, train.data.ids, train.data.frames.get("nuisance"))
     loader, target, episode, is_train = data.windows_loader(
-        train_set, val_set, columns, measure, cfg.windows, cfg.seed
+        train_set,
+        val_set,
+        columns,
+        measure,
+        cfg.windows,
+        cfg.seed,
+        shuffled=cfg.windows.rollout and cfg.windows.shuffled,
     )
     targets = measure.targets
     out = extract(
@@ -129,7 +135,6 @@ def get_latents(cfg, train, model, path, train_set, val_set, identity):
         cfg.windows.rollout,
         embedding=cfg.embedding,
         shuffled=cfg.windows.shuffled,
-        split=is_train,
     )
     windows = [d.windows for d in loader.dataset.datasets]
     windows_sha256 = hashlib.sha256(json.dumps(windows).encode()).hexdigest()
