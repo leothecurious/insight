@@ -287,7 +287,6 @@ def measure_decoded_feedback(cfg, train, model, ds, weights_path, checkpoint_has
     if reversals.check_frames(train.data.frames, ["off"], bank_data) != "capped":
         raise ValueError("decoded_feedback requires capped Dino training frames")
     files = measure_config(cfg, train).files
-    out = Path(cfg.decoded_feedback.output or weights_path.parent / "decoded_feedback")
     return export_feedback(
         model,
         decoder,
@@ -299,7 +298,8 @@ def measure_decoded_feedback(cfg, train, model, ds, weights_path, checkpoint_has
         families=cfg.decoded_feedback.families,
         device=cfg.device,
         batch_size=cfg.decoded_feedback.batch_size,
-        output=out,
+        output=Path(cfg.decoded_feedback.output or weights_path.parent / "decoded_feedback"),
+        unique_output=not bool(cfg.decoded_feedback.output),
         provenance={
             "model_sha256": checkpoint_hash,
             "decoder_sha256": digest(decoder_path),
@@ -314,6 +314,12 @@ def run(cfg):
     if cfg.get("pred_copy") and cfg.embedding != "projector":
         raise ValueError("pred_copy requires embedding=projector")
     run_dir = checkpoint_dir(cfg.paths.runs, cfg.run)
+    if (
+        cfg.get("decoded_feedback")
+        and cfg.decoded_feedback.output
+        and Path(cfg.decoded_feedback.output).exists()
+    ):
+        raise FileExistsError(cfg.decoded_feedback.output)
     train = load_config(cfg.paths.runs, cfg.run, cfg.paths.data)
 
     identity = cache_identity(cfg, train, run_dir)
