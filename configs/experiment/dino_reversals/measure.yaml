@@ -14,3 +14,4 @@ colour: null
 reversals:
   bank: dino_bank
   lamps: ["off"]
+  split: development

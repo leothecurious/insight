@@ -35,6 +35,17 @@ from insight.provenance import append_record, dataset_hashes, digest, revision, 
 def measure_config(cfg, train):
     measure = OmegaConf.merge(train.data.measure, OmegaConf.select(cfg, "data.measure") or {})
     measure.files = measure.get("files") or train.data.measure.get("files") or None
+    override = OmegaConf.select(cfg, "data.measure.files")
+    if (
+        OmegaConf.select(train, "data.frames.env") == "Dino"
+        and not override
+        and measure.files
+        and Path(measure.files[1]).name == "dino_test.h5"
+    ):
+        raise ValueError(
+            "Saved Dino config selects dino_test.h5; explicitly select data.measure.files "
+            "or an experiment preset before measurement"
+        )
     return measure
 
 

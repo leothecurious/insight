@@ -374,7 +374,7 @@ def _flat_worlds(x, w):
 
 def measure(
     model, lat, bank, transform, normalize, ids, frames,
-    lamps=("off",), display=None, split="evaluation", families=None, checkpoint=None,
+    lamps=("off",), display=None, split="development", families=None, checkpoint=None,
     checkpoint_hash=None, device="cuda", batch_size=32, gate_r2=0.5, local_min=0.5,
     real_min=0.9, budget=2000, seed=0,
 ):  # fmt: skip

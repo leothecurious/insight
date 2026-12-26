@@ -56,7 +56,7 @@ reversals: null
 #  bank: dino_bank # name of the bank file in datasets/
 #  lamps: ["off"] # off | coupled | replay; each selects its renderer
 #  display: null # the lamp the model trained on, among lamps; null takes the one its frames draw, else off
-#  split: evaluation # development | evaluation
+#  split: development # development | evaluation
 #  families: null # cases per section, for a smoke run
 #  batch_size: 32
 #  gate_r2: 0.5 # native real-frame probe R^2 gate, applied to every condition
