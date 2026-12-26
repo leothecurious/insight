@@ -392,3 +392,5 @@ def test_shuffled_rollouts_use_each_split_once_with_paired_randomness():
     torch.testing.assert_close(donor[:4].sort().values, starts[:4].sort().values)
     torch.testing.assert_close(donor[4:].sort().values, starts[4:].sort().values)
     assert (delta[:, 0] != 0).all()
+    with pytest.raises(ValueError, match="at least two train windows"):
+        windows_loader(Dataset(0, 0), Dataset(3, 10), ["pixels"], measure, w, 0)

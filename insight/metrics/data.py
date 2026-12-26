@@ -26,7 +26,7 @@ def sample_windows(ds, episodes, num_frames, min_frames, start, n, seed):
     """
     rng = np.random.default_rng(seed)
     fs = ds.frameskip
-    eligible = episodes[np.asarray(ds.lengths)[episodes] // fs >= min_frames]
+    eligible = episodes[np.asarray(ds.lengths)[episodes.astype(int)] // fs >= min_frames]
     picked = rng.choice(eligible, min(n, len(eligible)), replace=False)
     windows = []
     for ep in picked:
