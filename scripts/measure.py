@@ -46,6 +46,14 @@ def texture_digest(data_cfg):
     return value
 
 
+def package_versions():
+    versions = {}
+    for name in ("torch", "numpy", "stable-worldmodel", "stable-pretraining", "stable-envs"):
+        package = distribution(name)
+        versions[name] = (package.version, package.read_text("direct_url.json"))
+    return versions
+
+
 def cache_identity(cfg, train, run_dir):
     """Identify extraction inputs; probe choices do not change the extracted tensors."""
     data_cfg = OmegaConf.to_container(train.data, resolve=True)
@@ -60,10 +68,6 @@ def cache_identity(cfg, train, run_dir):
             "model_config": digest(run_dir / "config.json"),
         }
     )
-    versions = {}
-    for name in ("torch", "numpy", "stable-worldmodel", "stable-pretraining", "stable-envs"):
-        package = distribution(name)
-        versions[name] = (package.version, package.read_text("direct_url.json"))
     return {
         "version": 1,
         "weights": weights,
@@ -77,7 +81,7 @@ def cache_identity(cfg, train, run_dir):
         "lock_sha256": digest(Path(__file__).resolve().parents[1] / "uv.lock"),
         "texture_sha256": texture_digest(data_cfg),
         "device": cfg.device,
-        "versions": versions,
+        "versions": package_versions(),
     }
 
 
@@ -353,6 +357,11 @@ def run(cfg):
             "datasets": dataset_hashes(data_cfg, cfg.paths.data),
             "config_sha256": digest(run_dir / "config.yaml"),
             "texture_sha256": texture_digest(data_cfg),
+            "model_config_sha256": digest(run_dir / "config.json"),
+            "decoder_config_sha256": digest(run_dir / "decoder" / "config.json"),
+            "source_sha256": source_digest(),
+            "lock_sha256": digest(Path(__file__).resolve().parents[1] / "uv.lock"),
+            "versions": package_versions(),
         }
     checkpoint_hash = (
         identity["weights"].get("sha256") if identity else digest(run_dir / cfg.weights)
