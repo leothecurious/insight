@@ -1,0 +1,16 @@
+# Matched seed pairs: both predict future pixels with SIGReg; H also predicts latents.
+seeds: [1, 2, 3]
+
+cells:
+  dino_hp_h:
+    experiment: dino/hp
+    comparator: dino_hp_p
+    intent: Add latent prediction to observation prediction with SIGReg.
+    overrides: []
+    recipe: [loss.forward.latent_weight=1.0]
+  dino_hp_p:
+    experiment: dino/hp
+    comparator: dino_hp_h
+    intent: Remove latent prediction from the observation-grounded model.
+    overrides: []
+    recipe: [loss.forward.latent_weight=0.0]

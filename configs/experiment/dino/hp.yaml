@@ -1,0 +1,17 @@
+# @package _global_
+# Shared training recipe for the paired observation-grounded and observation-prediction models.
+defaults:
+  - /experiment/dino/base
+  - override /loss: lewm_future_pixels
+
+num_workers: 4
+data:
+  frames:
+    kwargs:
+      ceiling: [0.8, 0.995]
+      ceiling_levels: [0.8, 0.86, 0.95, 0.995]
+loss:
+  forward:
+    beta: 10
+checkpoint:
+  epochs: [5, 10]
