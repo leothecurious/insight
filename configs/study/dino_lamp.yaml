@@ -1,0 +1,87 @@
+# Dino under the dark ceiling with a lamp: off, coupled to the agent's own jumps, or replaying another
+# environment's. PLDM and LeWM, each with or without inverse dynamics.
+# The finished runs are echo_{coupled,replay,off}_{025,000}_0 (PLDM at inverse weight 0.25 and 0, trained at
+# 9bf4640), lewm_dino_replaydev_1 and lewm_dino_idm025{coupled,replay,off}dev_1 (LeWM, trained at d201f94).
+
+seeds: [0]
+
+conditions:
+  "off": ['data.frames.kwargs.ceiling=[0.8,0.995]', '+data.frames.kwargs.ceiling_levels=[0.8,0.86,0.95,0.995]', measure.val=dino/measure_lamp_off]
+  coupled:
+    [
+      'data.frames.kwargs.ceiling=[0.8,0.995]', '+data.frames.kwargs.ceiling_levels=[0.8,0.86,0.95,0.995]',
+      data.frames.kwargs.lamp=coupled,
+      data.dataset.name=train_coupled.h5,
+      data.split.val.name=val_coupled.h5,
+      measure.val=dino/measure_lamp_coupled,
+    ]
+  replay:
+    [
+      'data.frames.kwargs.ceiling=[0.8,0.995]', '+data.frames.kwargs.ceiling_levels=[0.8,0.86,0.95,0.995]',
+      data.frames.kwargs.lamp=replay,
+      data.dataset.name=train_replay.h5,
+      data.split.val.name=val_replay.h5,
+      measure.val=dino/measure_lamp_replay,
+    ]
+
+cells:
+  pldm_dino_idm025_coupled:
+    experiment: dino/pldm
+    comparator: pldm_dino_idm025_replay
+    intent: Couple the lamp to the agent's own jumps.
+    overrides: ${conditions.coupled}
+    recipe: []
+  pldm_dino_idm025_replay:
+    experiment: dino/pldm
+    overrides: ${conditions.replay}
+    recipe: []
+  pldm_dino_idm025_off:
+    experiment: dino/pldm
+    comparator: pldm_dino_idm025_replay
+    intent: Remove the replayed lamp.
+    overrides: ${conditions.off}
+    recipe: []
+  pldm_dino_idm000_coupled:
+    experiment: dino/pldm
+    comparator: pldm_dino_idm025_coupled
+    intent: Remove inverse dynamics.
+    overrides: ${conditions.coupled}
+    recipe: [loss.forward.idm_weight=0.0]
+  pldm_dino_idm000_replay:
+    experiment: dino/pldm
+    comparator: pldm_dino_idm025_replay
+    intent: Remove inverse dynamics.
+    overrides: ${conditions.replay}
+    recipe: [loss.forward.idm_weight=0.0]
+  pldm_dino_idm000_off:
+    experiment: dino/pldm
+    comparator: pldm_dino_idm025_off
+    intent: Remove inverse dynamics.
+    overrides: ${conditions.off}
+    recipe: [loss.forward.idm_weight=0.0]
+  lewm_dino_replay:
+    experiment: dino/base
+    overrides: ${conditions.replay}
+    recipe: [loss=lewm]
+    seeds: [1]
+  lewm_dino_idm025_replay:
+    experiment: dino/lewm_idm
+    comparator: lewm_dino_replay
+    intent: Add inverse dynamics.
+    overrides: ${conditions.replay}
+    recipe: []
+    seeds: [1]
+  lewm_dino_idm025_coupled:
+    experiment: dino/lewm_idm
+    comparator: lewm_dino_idm025_replay
+    intent: Couple the lamp to the agent's own jumps.
+    overrides: ${conditions.coupled}
+    recipe: []
+    seeds: [1]
+  lewm_dino_idm025_off:
+    experiment: dino/lewm_idm
+    comparator: lewm_dino_idm025_replay
+    intent: Remove the replayed lamp.
+    overrides: ${conditions.off}
+    recipe: []
+    seeds: [1]
