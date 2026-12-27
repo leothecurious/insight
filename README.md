@@ -33,6 +33,8 @@ The model sees the first frame and the actions, and predicts the next 16 steps. 
 - `center_control`: the error of always answering the centre.
 - An untrained model: run the last command again with `weights=random`.
 
+This run is a quick check that everything works. It is too short to train a good model; the full recipes are in `configs/experiment/`.
+
 Files go under `~/.stable_worldmodel`. To use another disk, copy `configs/local/local.yaml.template` to `configs/local/local.yaml` and set the paths there.
 
 ## Run your own experiment
