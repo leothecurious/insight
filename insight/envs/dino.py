@@ -572,7 +572,7 @@ class Dino(snv.Env):
         t = torch.linspace(0.0, 1.0, h, device=device, dtype=dtype).view(1, 1, h, 1)
         u = t.pow(0.85)
         split = 0.48
-        lo = (u / split).clamp(0.0, 1.0)
+        lo = (u * (1.0 / split)).clamp(0.0, 1.0)
         hi = ((u - split) / (1.0 - split)).clamp(0.0, 1.0)
         top, mid, bot = (c.view(n, 3, 1, 1) for c in (top, mid, bot))
         images = (top + (mid - top) * lo + (bot - mid) * hi).expand(n, 3, h, w).clone()
