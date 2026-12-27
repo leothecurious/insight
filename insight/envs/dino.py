@@ -342,7 +342,7 @@ def _cloud_layers(layers, scrolls, h, w, y_shift):
     nk = n * k
     scroll = scrolls.T.reshape(nk, 1, 1)
     dy = (y_shift.repeat(k).reshape(nk, 1, 1) - 0.5) * 4.0 * CLOUD_Y_SHIFT
-    sample_x = ((grid_x + 1.0) * 0.5 * w + scroll * tile_w + 0.5) / tile_w * 2.0 - 1.0
+    sample_x = ((grid_x + 1.0) * 0.5 * w + scroll * tile_w + 0.5) * (1.0 / tile_w) * 2.0 - 1.0
     sample_x = torch.remainder(sample_x + 1.0, 2.0) - 1.0
     sample_y = grid_y.expand(nk, -1, -1) - dy
     # Stack each texture's frame grids along height to share the texture across the whole batch.
