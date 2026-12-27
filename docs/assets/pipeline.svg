@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 330" font-family="Inter, Helvetica, Arial, sans-serif" role="img" aria-labelledby="t d">
+  <title id="t">The insight pipeline</title>
+  <desc id="d">One recorded trajectory of a moving dot is drawn as clean frames, with noise fixed per episode, or with new noise in every frame. Each version trains a world model, which is then measured.</desc>
+  <defs>
+    <radialGradient id="dot"><stop offset="0" stop-color="#fff"/><stop offset=".45" stop-color="#fff" stop-opacity=".75"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+    <filter id="n1" x="0" y="0" width="1" height="1"><feTurbulence type="fractalNoise" baseFrequency=".35" seed="3"/><feColorMatrix values="0 0 0 0 .8  0 0 0 0 .8  0 0 0 0 .8  1.5 0 0 0 -.35"/></filter>
+    <filter id="n2" x="0" y="0" width="1" height="1"><feTurbulence type="fractalNoise" baseFrequency=".35" seed="11"/><feColorMatrix values="0 0 0 0 .8  0 0 0 0 .8  0 0 0 0 .8  1.5 0 0 0 -.35"/></filter>
+    <filter id="n3" x="0" y="0" width="1" height="1"><feTurbulence type="fractalNoise" baseFrequency=".35" seed="27"/><feColorMatrix values="0 0 0 0 .8  0 0 0 0 .8  0 0 0 0 .8  1.5 0 0 0 -.35"/></filter>
+    <marker id="a" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L8 4L0 8z" fill="#64748b"/></marker>
+    <g id="f1"><rect width="56" height="56" fill="#0f172a"/><circle cx="16" cy="38" r="9" fill="url(#dot)"/></g>
+    <g id="f2"><rect width="56" height="56" fill="#0f172a"/><circle cx="26" cy="31" r="9" fill="url(#dot)"/></g>
+    <g id="f3"><rect width="56" height="56" fill="#0f172a"/><circle cx="37" cy="19" r="9" fill="url(#dot)"/></g>
+  </defs>
+  <rect width="1000" height="330" rx="10" fill="#fff"/>
+  <g font-size="16" font-weight="600" fill="#0f172a">
+    <text x="28" y="40">1 · Record states</text><text x="262" y="40">2 · Draw frames</text><text x="592" y="40">3 · Train</text><text x="800" y="40">4 · Measure</text>
+  </g>
+  <g font-size="13" fill="#475569">
+    <text x="28" y="62">positions and actions</text><text x="262" y="62">same motion, chosen appearance</text><text x="592" y="62">choose the objective</text><text x="800" y="62">same tests for every model</text>
+  </g>
+  <g font-size="13" fill="#334155" font-family="ui-monospace, Menlo, Consolas, monospace">
+    <text x="28" y="130" fill="#64748b" xml:space="preserve">step  x     y</text><line x1="28" y1="140" x2="172" y2="140" stroke="#cbd5e1"/>
+    <text x="28" y="162" xml:space="preserve">0     0.29  0.68</text><text x="28" y="186" xml:space="preserve">1     0.46  0.55</text><text x="28" y="210" xml:space="preserve">2     0.66  0.34</text>
+  </g>
+  <g stroke="#64748b" stroke-width="1.6" fill="none">
+    <path d="M190 180H248" marker-end="url(#a)"/><path d="M528 180H580" marker-end="url(#a)"/><path d="M738 180H788" marker-end="url(#a)"/>
+  </g>
+  <g font-size="12" fill="#475569"><text x="456" y="116">clean</text><text x="456" y="184">noise per</text><text x="456" y="199">episode</text><text x="456" y="252">noise per</text><text x="456" y="267">frame</text></g>
+  <use href="#f1" x="262" y="84"/><use href="#f2" x="324" y="84"/><use href="#f3" x="386" y="84"/>
+  <use href="#f1" x="262" y="154"/><use href="#f2" x="324" y="154"/><use href="#f3" x="386" y="154"/>
+  <use href="#f1" x="262" y="224"/><use href="#f2" x="324" y="224"/><use href="#f3" x="386" y="224"/>
+  <g><rect x="262" y="154" width="56" height="56" filter="url(#n1)"/><rect width="56" height="56" filter="url(#n1)" transform="translate(324 154)"/><rect width="56" height="56" filter="url(#n1)" transform="translate(386 154)"/>
+  <rect width="56" height="56" filter="url(#n1)" transform="translate(262 224)"/><rect width="56" height="56" filter="url(#n2)" transform="translate(324 224)"/><rect width="56" height="56" filter="url(#n3)" transform="translate(386 224)"/></g>
+  <g font-size="13" text-anchor="middle"><rect x="592" y="106" width="136" height="36" rx="6" fill="#e0e7ff"/><text x="660" y="129" fill="#312e81">predict latents</text><rect x="592" y="162" width="136" height="36" rx="6" fill="#ccfbf1"/><text x="660" y="185" fill="#134e4a">predict pixels</text><rect x="592" y="218" width="136" height="36" rx="6" fill="#fef3c7"/><text x="660" y="241" fill="#78350f">both</text></g>
+  <g font-size="13" fill="#334155"><text x="800" y="129">What does it encode?</text><text x="800" y="185">Are its rollouts right?</text><text x="800" y="241">Can it plan?</text></g>
+  <text x="28" y="312" font-size="13" fill="#475569">Illustration. Only states and actions are stored, so one recording can be drawn many ways.</text>
+</svg>

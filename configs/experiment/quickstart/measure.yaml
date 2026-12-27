@@ -1,0 +1,10 @@
+# @package _global_
+# The README's example: only the position readout of sobal_dot/measure, on fewer sequences.
+defaults:
+  - /experiment/sobal_dot/measure
+
+windows:
+  n_train: 10000
+  n_val: 5000
+metrics:
+  - {name: rollout_probe}
