@@ -1,6 +1,6 @@
 # @package _global_
-# LeWM on TwoRoom with the released wood background, constant within an episode. The two arms below each
-# change one thing from it.
+# LeWM on TwoRoom with the released wood background, constant within an episode. The other two presets
+# are compared with it.
 defaults:
   - /nuisance: wood_episode
   - override /data: tworoom
