@@ -14,9 +14,10 @@ Fig. 9) and at the projector output, which is what the planner sees.
 
 The colour probe decodes the stamped colour from the latent and reports the error relative to chance.
 
-Ported from Enigma-Incorporated/The-Obsessed-Encoder@37819425 (``common/pair_metrics.py``,
-``leworldmodel/additional_files/callbacks/pair_analysis.py``). Their frames
-are freshly rendered; ours are drawn from dataset rows, which the encoder may have seen in training.
+The suites port Enigma-Incorporated/The-Obsessed-Encoder@37819425
+(``leworldmodel/additional_files/callbacks/pair_analysis.py``, MIT licence), and the cosines implement the
+measurement its ``common/pair_metrics.py`` describes. Their frames are freshly rendered; ours are drawn
+from dataset rows, which the encoder may have seen in training.
 """
 
 import numpy as np
@@ -38,9 +39,7 @@ REPS = ("backbone", "projection")
 def cyclic_derangement(n, rng):
     """Partner of every position: one cycle over a random order, no fixed points."""
     order = rng.permutation(n)
-    partner = np.empty(n, dtype=np.int64)
-    partner[order] = np.roll(order, -1)
-    return partner
+    return np.roll(order, -1)[np.argsort(order)]
 
 
 def stamping(data, seed, tag_size, leaves=None):

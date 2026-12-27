@@ -12,7 +12,7 @@ Sources:
   rollout_state_probe
                 the rollout probes of mkarmann/motion-jepa@1ef29a7 (train_probes.py): state_probe on the
                 predicted embeddings of the open-loop steps
-  rank_spectrum EpiWM worldmodel/analysis/probes.py (the-puzzler/epijepa@0d43616)
+  rank_spectrum the effective rank of Roy & Vetterli (2007), and the PCA variance shares
   latent_spread the observed and the predicted embeddings' spread and norm, on test frames
 """
 
@@ -307,8 +307,7 @@ def effective_rank(Z):
     total = sv.sum()
     if total == 0:
         return 0.0, sv
-    p = sv / total
-    return float(torch.exp(-(p * p.clamp_min(1e-12).log()).sum())), sv
+    return float(torch.special.entr(sv / total).sum().exp()), sv
 
 
 def rank_spectrum(lat, frame=None, top=32, max_frames=None, seed=0, validation_only=False):
