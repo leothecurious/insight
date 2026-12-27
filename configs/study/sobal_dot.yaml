@@ -1,5 +1,10 @@
-# The Sobal et al. dot study on LeWM: every model under every condition on the dot and 3-dots data, each
-# with its frozen training recipe, trained once per seed and measured on the splits its experiment names.
+# The paper's cells of the Sobal et al. dot study on LeWM, under noise fixed within a sequence (fixed15)
+# and redrawn every frame (chg15) at alpha 1.5, each with its frozen training recipe, trained once per seed
+# and measured on the splits its experiment names:
+#   msl   latent prediction with SIGReg
+#   gmsl  latent and observation prediction with SIGReg
+#   pmsl  observation prediction with SIGReg
+#   pmsl_*_nosig*  observation prediction without SIGReg, the recipe selected on validation
 #
 #   uv run scripts/study.py sweep sobal_dot   # a W&B grid sweep over cells x seeds; start agents on it
 #   uv run scripts/study.py run sobal_dot cell=<cell> seed=<n>
@@ -10,219 +15,54 @@
 # Overrides shared by several cells are one `conditions` entry. `seeds` is the study's default; a cell may
 # set its own.
 
-seeds: [0]
+seeds: [0, 1, 2]
 
 conditions:
-  clean: []
-  fixed125: [+nuisance=noise_episode, data.frames.nuisance.noise.alpha=1.25]
   fixed15: [+nuisance=noise_episode, data.frames.nuisance.noise.alpha=1.5]
   chg15: [+nuisance=noise_frame]
-  chg30: [+nuisance=noise_frame, data.frames.nuisance.noise.alpha=3.0]
 
 cells:
-  rssm_dot_clean:
-    experiment: sobal_dot/rssm_repaired
-    overrides: ${conditions.clean}
-    recipe: [loss.forward.free_nats=6.0]
-  msl_dot_clean:
-    experiment: sobal_dot/lewm_multistep
-    overrides: ${conditions.clean}
-    recipe: ['loss.forward.reset_schedule=[[0,1],[0.4,2],[0.5,4],[0.6,8],[0.7,16]]', loss.forward.sigreg_weight=0.03]
-  mse_dot_clean:
-    experiment: sobal_dot/reconstruction_clean
-    overrides: ${conditions.clean}
-    recipe: [optimizer.lr=1e-4]
-  obs_dot_clean:
-    experiment: sobal_dot/lewm_observed
-    overrides: ${conditions.clean}
-    recipe: [loss.forward.sigreg_weight=0.03]
   msl_dot_fixed15:
     experiment: sobal_dot/lewm_multistep
     overrides: ${conditions.fixed15}
     recipe: ['loss.forward.reset_schedule=[[0,1],[0.4,2],[0.5,4],[0.6,8],[0.7,16]]', loss.forward.sigreg_weight=0.03, optimizer.lr=2e-4]
-  gmsl_dot_fixed15:
+  gmsl_dot_fixed15_beta45.6:
     experiment: sobal_dot/lewm_grounded
+    comparator: msl_dot_fixed15
+    intent: Add observation prediction.
     overrides: ${conditions.fixed15}
-    recipe: ['loss.forward.reset_schedule=[[0,1],[0.4,2],[0.5,4],[0.6,8],[0.7,16]]', loss.forward.sigreg_weight=0.03, optimizer.lr=2e-4, loss.forward.beta=10]
-  # gmsl_dot_fixed15 at beta 45.6 without the latent prediction term.
+    recipe: ['loss.forward.reset_schedule=[[0,1],[0.4,2],[0.5,4],[0.6,8],[0.7,16]]', loss.forward.sigreg_weight=0.03, optimizer.lr=2e-4, loss.forward.beta=45.6]
   pmsl_dot_fixed15:
     experiment: sobal_dot/lewm_grounded
-    comparator: gmsl_dot_fixed15
-    intent: Remove latent prediction and increase the observation loss weight.
+    comparator: gmsl_dot_fixed15_beta45.6
+    intent: Remove latent prediction.
     overrides: ${conditions.fixed15}
     recipe: ['loss.forward.reset_schedule=[[0,1],[0.4,2],[0.5,4],[0.6,8],[0.7,16]]', loss.forward.sigreg_weight=0.03, optimizer.lr=2e-4, loss.forward.beta=45.6, loss.forward.latent_weight=0]
-  mse_dot_fixed15:
-    experiment: sobal_dot/reconstruction_clean
+  pmsl_dot_fixed15_nosig_norst_lr1e-4:
+    experiment: sobal_dot/lewm_grounded
+    comparator: pmsl_dot_fixed15
+    intent: Remove SIGReg and the reset schedule and lower the learning rate (several changes).
     overrides: ${conditions.fixed15}
-    recipe: [optimizer.lr=1e-4]
-  rssm_dot_fixed15:
-    experiment: sobal_dot/rssm_repaired
-    overrides: ${conditions.fixed15}
-    recipe: [loss.forward.free_nats=6.0]
-  # rssm_dot_fixed15 with the forward KL of Sobal et al.'s code.
-  rssm_dot_fixed15_fwdkl:
-    experiment: sobal_dot/rssm_repaired
-    overrides: ${conditions.fixed15}
-    recipe: [loss.forward.free_nats=6.0, loss.forward.kl_direction=prior_posterior]
-  obs_dot_fixed15:
-    experiment: sobal_dot/lewm_observed
-    overrides: ${conditions.fixed15}
-    recipe: [loss.forward.sigreg_weight=0.03, optimizer.lr=2e-4]
-  nat_dot_fixed15:
-    experiment: sobal_dot/lewm_clean
-    overrides: ${conditions.fixed15}
-    recipe: []
+    recipe: [loss.forward.reset_schedule=null, loss.forward.sigreg_weight=0, optimizer.lr=1e-4, loss.forward.beta=45.6, loss.forward.latent_weight=0]
   msl_dot_chg15:
     experiment: sobal_dot/lewm_multistep
     overrides: ${conditions.chg15}
     recipe: ['loss.forward.reset_schedule=[[0,1],[0.4,2],[0.5,4],[0.6,8],[0.7,16]]', loss.forward.sigreg_weight=0.03, optimizer.lr=2e-4]
-  gmsl_dot_chg15:
+  gmsl_dot_chg15_beta45.6:
     experiment: sobal_dot/lewm_grounded
+    comparator: msl_dot_chg15
+    intent: Add observation prediction.
     overrides: ${conditions.chg15}
-    recipe: ['loss.forward.reset_schedule=[[0,1],[0.4,2],[0.5,4],[0.6,8],[0.7,16]]', loss.forward.sigreg_weight=0.03, optimizer.lr=2e-4, loss.forward.beta=10]
-  # gmsl_dot_chg15 at beta 45.6 without the latent prediction term.
+    recipe: ['loss.forward.reset_schedule=[[0,1],[0.4,2],[0.5,4],[0.6,8],[0.7,16]]', loss.forward.sigreg_weight=0.03, optimizer.lr=2e-4, loss.forward.beta=45.6]
   pmsl_dot_chg15:
     experiment: sobal_dot/lewm_grounded
+    comparator: gmsl_dot_chg15_beta45.6
+    intent: Remove latent prediction.
     overrides: ${conditions.chg15}
     recipe: ['loss.forward.reset_schedule=[[0,1],[0.4,2],[0.5,4],[0.6,8],[0.7,16]]', loss.forward.sigreg_weight=0.03, optimizer.lr=2e-4, loss.forward.beta=45.6, loss.forward.latent_weight=0]
-  mse_dot_chg15:
-    experiment: sobal_dot/reconstruction_clean
+  pmsl_dot_chg15_nosig:
+    experiment: sobal_dot/lewm_grounded
+    comparator: pmsl_dot_chg15
+    intent: Remove SIGReg.
     overrides: ${conditions.chg15}
-    recipe: [optimizer.lr=1e-4]
-  rssm_dot_chg15:
-    experiment: sobal_dot/rssm_repaired
-    overrides: ${conditions.chg15}
-    recipe: [loss.forward.free_nats=6.0]
-  obs_dot_chg15:
-    experiment: sobal_dot/lewm_observed
-    overrides: ${conditions.chg15}
-    recipe: [loss.forward.sigreg_weight=0.03, optimizer.lr=2e-4]
-
-  # chg30 cells use recipes selected under that condition, chg30frozen cells the clean condition's.
-  msl_dot_chg30:
-    experiment: sobal_dot/lewm_multistep
-    overrides: ${conditions.chg30}
-    recipe: ['loss.forward.reset_schedule=[[0,1],[0.4,2],[0.5,4],[0.6,8],[0.7,16]]', loss.forward.sigreg_weight=0.03, optimizer.lr=2e-4]
-  mse_dot_chg30:
-    experiment: sobal_dot/reconstruction_clean
-    overrides: ${conditions.chg30}
-    recipe: []
-  rssm_dot_chg30:
-    experiment: sobal_dot/rssm_repaired
-    overrides: ${conditions.chg30}
-    recipe: [loss.forward.free_nats=6.0]
-  msl_dot_chg30frozen:
-    experiment: sobal_dot/lewm_multistep
-    overrides: ${conditions.chg30}
-    recipe: ['loss.forward.reset_schedule=[[0,1],[0.4,2],[0.5,4],[0.6,8],[0.7,16]]', loss.forward.sigreg_weight=0.03]
-  mse_dot_chg30frozen:
-    experiment: sobal_dot/reconstruction_clean
-    overrides: ${conditions.chg30}
-    recipe: [optimizer.lr=1e-4]
-  rssm_dot_chg30frozen:
-    experiment: sobal_dot/rssm_repaired
-    overrides: ${conditions.chg30}
-    recipe: [loss.forward.free_nats=6.0]
-
-  msl_threedots:
-    experiment: sobal_threedots/lewm_multistep
-    overrides: ${conditions.clean}
-    recipe: ['loss.forward.reset_schedule=[[0,1],[0.4,2],[0.5,4],[0.6,8],[0.7,16]]', loss.forward.sigreg_weight=0.03]
-  mse_threedots:
-    experiment: sobal_threedots/reconstruction
-    overrides: ${conditions.clean}
-    recipe: []
-  rssm_threedots:
-    experiment: sobal_threedots/rssm_repaired
-    overrides: ${conditions.clean}
-    recipe: [loss.forward.free_nats=6.0]
-  # mse_threedots on Sobal et al.'s network.
-  mse_threedots_sobalnet:
-    experiment: sobal_threedots/reconstruction_sobalnet
-    overrides: ${conditions.clean}
-    recipe: []
-  # mse_threedots with the own-frame decoding term.
-  mse_threedots_ownframe:
-    experiment: sobal_threedots/reconstruction_ownframe
-    overrides: ${conditions.clean}
-    recipe: []
-  # mse_threedots with the one-step decoding term.
-  mse_threedots_onestep:
-    experiment: sobal_threedots/reconstruction_onestep
-    overrides: ${conditions.clean}
-    recipe: []
-
-  nat_dot_clean:
-    experiment: sobal_dot/lewm_clean
-    overrides: ${conditions.clean}
-    recipe: []
-    seeds: [0, 1, 2]
-  nat_dot_fixed125:
-    experiment: sobal_dot/lewm_clean
-    overrides: ${conditions.fixed125}
-    recipe: []
-    seeds: [0, 1, 2]
-  nat_dot_chg15:
-    experiment: sobal_dot/lewm_clean
-    overrides: ${conditions.chg15}
-    recipe: []
-    seeds: [0, 1, 2]
-  recon_dot_clean:
-    experiment: sobal_dot/reconstruction_clean
-    overrides: ${conditions.clean}
-    recipe: []
-    seeds: [0, 1, 2]
-  recon_dot_fixed125:
-    experiment: sobal_dot/reconstruction_clean
-    overrides: ${conditions.fixed125}
-    recipe: []
-    seeds: [0, 1, 2]
-  recon_dot_chg15:
-    experiment: sobal_dot/reconstruction_clean
-    overrides: ${conditions.chg15}
-    recipe: []
-    seeds: [0, 1, 2]
-
-  # One-frame position references, the encoder trained on the position itself; sobalsup is sup under
-  # Sobal et al.'s preprocessing.
-  sup_dot_clean:
-    experiment: sobal_dot/position
-    overrides: ${conditions.clean}
-    recipe: []
-  sup_dot_chg15:
-    experiment: sobal_dot/position
-    overrides: ${conditions.chg15}
-    recipe: []
-  sup_dot_chg30:
-    experiment: sobal_dot/position
-    overrides: ${conditions.chg30}
-    recipe: []
-  sobalsup_dot_clean:
-    experiment: sobal_dot/position_sobal
-    overrides: ${conditions.clean}
-    recipe: []
-  sobalsup_dot_chg15:
-    experiment: sobal_dot/position_sobal
-    overrides: ${conditions.chg15}
-    recipe: []
-  sobalsup_dot_chg30:
-    experiment: sobal_dot/position_sobal
-    overrides: ${conditions.chg30}
-    recipe: []
-
-  # These experiments carry their own noise condition and tuned recipe.
-  sobalrssm_dot_clean:
-    experiment: sobal_dot/reconstruction_rssm_clean
-    overrides: ${conditions.clean}
-    recipe: []
-    seeds: [0, 1, 2]
-  sobalrssm_dot_fixed125:
-    experiment: sobal_dot/reconstruction_rssm_noise_episode
-    overrides: ${conditions.clean}
-    recipe: [loader.batch_size=32, accumulation=8]
-    seeds: [0, 1, 2]
-  sobalrssm_dot_chg15:
-    experiment: sobal_dot/reconstruction_rssm_noise_frame
-    overrides: ${conditions.clean}
-    recipe: []
-    seeds: [0, 1, 2]
+    recipe: ['loss.forward.reset_schedule=[[0,1],[0.4,2],[0.5,4],[0.6,8],[0.7,16]]', loss.forward.sigreg_weight=0, optimizer.lr=2e-4, loss.forward.beta=45.6, loss.forward.latent_weight=0]
