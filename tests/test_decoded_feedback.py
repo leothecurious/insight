@@ -123,3 +123,37 @@ def test_choice_rejects_invalid_authorization_and_sections(tmp_path):
                 None, None, {}, None, None, None, output=tmp_path / "out", **options
             )
     assert not (tmp_path / "out").exists()
+
+
+def test_choice_cli_rejects_press_routes_before_setup(monkeypatch):
+    import pytest
+    from omegaconf import OmegaConf
+
+    from scripts import measure
+
+    def setup(*args):
+        raise RuntimeError("setup reached")
+
+    monkeypatch.setattr(measure, "checkpoint_dir", setup)
+    base = {"decoded_feedback": {"sections": "choice", "split": "development"}}
+    for extra in (
+        {"reversals": {"bank": "test"}},
+        {"lamp": {"bank": "test"}},
+        {"decoded_feedback": {"sections": "choice", "split": "evaluation"}},
+        {"decoded_feedback": {"sections": "choice", "split": "invalid"}},
+        {
+            "decoded_feedback": {
+                "sections": "choice",
+                "split": "evaluation",
+                "authorize_choice_evaluation": "false",
+            }
+        },
+        {"decoded_feedback": {"sections": "invalid", "split": "development"}},
+    ):
+        cfg = OmegaConf.merge(base, extra)
+        with pytest.raises((ValueError, TypeError)):
+            measure.run(cfg)
+    for extra in ({}, {"decoded_feedback": {"sections": "joint"}, "reversals": {"bank": "test"}}):
+        cfg = OmegaConf.merge({"paths": {"runs": "unused"}, "run": "unused"}, base, extra)
+        with pytest.raises(RuntimeError, match="setup reached"):
+            measure.run(cfg)
