@@ -9,8 +9,8 @@ A world model learns to predict what happens next. What does it keep about the w
 <p align="center"><img src="docs/assets/pipeline.svg" width="100%" alt="Observations combine five environments with structured or random nuisance variables. The objective combines a prediction target, an auxiliary task and a regularizer. Evaluation covers representation, forecast and decision, read against controls. One factor changes at a time."></p>
 
 - **Observations are a variable.** Datasets hold states and actions, not images. Frames are drawn on the GPU during training, so two models can see the same motion with different distractions.
-- **Objectives are a variable.** They share the same data, training loop and tests, so a difference between two models comes from what you changed.
-- **Evaluation goes past the loss.** A low loss doesn't say what a model learned. `insight` tests what it encodes, what it forecasts and what it would choose, each against controls that catch easy ways to score well.
+- **Objectives are a variable.** They share the same data, training loop and tests, so two runs can differ in exactly one thing.
+- **Evaluation goes past the loss.** A low loss doesn't say what a model learned. `insight` tests what it encodes, what it forecasts and what it would choose, with controls that catch easy ways to score well.
 
 ## Try it
 
@@ -28,7 +28,8 @@ Record a dot moving through a square, train a small model to predict its motion,
 uv run scripts/collect.py name=quickstart_train sequences=20000 seed=10
 uv run scripts/collect.py name=quickstart_val sequences=10000 seed=11 first_episode=20000
 uv run scripts/train.py run=lewm_dot_quickstart_0 seed=0 +experiment=quickstart/train
-uv run scripts/measure.py run=lewm_dot_quickstart_0 weights=lewm_dot_quickstart_epoch_1.pt +experiment=quickstart/measure
+uv run scripts/measure.py run=lewm_dot_quickstart_0 weights=lewm_dot_quickstart_epoch_1.pt \
+  +experiment=quickstart/measure
 ```
 
 The model sees one frame and the actions, and predicts the next 16 steps. The last command reads the dot's position from those predictions and prints the error as a fraction of the image width, next to two simple guesses. Our run gave:
@@ -44,7 +45,7 @@ So training helped, but not enough to beat the guess that the dot never moves. T
 
 ## Change one thing
 
-Every part of an experiment is a choice from a folder in `configs/`, made on the command line. Train on the same recording, but predict the next image as well as its features:
+Every part of an experiment is a choice from a folder in `configs/`, made on the command line. Train on the same recording, but predict the next image as well as its features (its latent):
 
 ```bash
 uv run scripts/train.py run=lewmpix_dot_quickstart_0 seed=0 +experiment=quickstart/train \
@@ -54,7 +55,8 @@ uv run scripts/train.py run=lewmpix_dot_quickstart_0 seed=0 +experiment=quicksta
 Or keep the objective and cover every frame of an episode with the same noise pattern:
 
 ```bash
-uv run scripts/train.py run=lewm_dot_quickstart_noise_0 seed=0 +experiment=quickstart/train +nuisance=noise_episode
+uv run scripts/train.py run=lewm_dot_quickstart_noise_0 seed=0 +experiment=quickstart/train \
+  +nuisance=noise_episode
 ```
 
 Measure either one as before, with its name in `run=` and `weights=`. The choices so far:
