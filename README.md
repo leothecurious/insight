@@ -2,15 +2,19 @@
 
 <p align="center"><i>A workbench for asking what world models learn, and why.</i></p>
 
-A world model predicts what happens next, given what it sees and the action taken. `insight` trains such models with different objectives, such as predicting images, predicting learned features (latents) or both, and compares them on the same data with the same measurements.
+A world model learns to predict what happens next. What does it keep about the world along the way? Does it follow the object that matters, or the background that is easiest to predict? Does it know which action was taken, or what that action did?
 
-<p align="center"><img src="docs/assets/pipeline.svg" width="100%" alt="One recorded trajectory is drawn as clean or noisy frames, used to train a model with a chosen objective, and measured with the same tests."></p>
+`insight` is a small codebase for answering questions like these by experiment. Change what a model sees or what it is trained to do, keep everything else the same, then test what it learned.
 
-A dataset stores the environment's states and actions, not images. Frames are drawn on the GPU while training, so the same motion can be shown clean, with noise or with a distractor.
+<p align="center"><img src="docs/assets/pipeline.svg" width="100%" alt="Observations combine five environments with structured or random nuisance variables. The objective combines a prediction target, an auxiliary task and a regularizer. Evaluation covers representation, forecast and decision, read against controls. One factor changes at a time."></p>
+
+- **Observations are a variable.** Datasets hold states and actions, not images. Frames are drawn on the GPU during training, so two models can see the same motion with different distractions.
+- **Objectives are a variable.** They share the same data, training loop and tests, so a difference between two models comes from what you changed.
+- **Evaluation goes past the loss.** A low loss doesn't say what a model learned. `insight` tests what it encodes, what it forecasts and what it would choose, each against controls that catch easy ways to score well.
 
 ## Try it
 
-You need [uv](https://docs.astral.sh/uv/) and an NVIDIA GPU.
+You need Linux, an NVIDIA GPU and [uv](https://docs.astral.sh/uv/).
 
 ```bash
 git clone --branch dev https://github.com/leothecurious/insight
@@ -18,7 +22,7 @@ cd insight
 uv sync
 ```
 
-Record a dot moving through a square, train a small model to predict its motion, then measure it:
+Record a dot moving through a square, train a small model to predict its motion, then measure it. This takes about two minutes and 3 GB of GPU memory on an RTX 5080.
 
 ```bash
 uv run scripts/collect.py name=quickstart_train sequences=20000 seed=10
@@ -27,51 +31,106 @@ uv run scripts/train.py run=lewm_dot_quickstart_0 seed=0 +experiment=quickstart/
 uv run scripts/measure.py run=lewm_dot_quickstart_0 weights=lewm_dot_quickstart_epoch_1.pt +experiment=quickstart/measure
 ```
 
-The model sees the first frame and the actions, and predicts the next 16 steps. `mean_rmse` is the error in the dot's position read from those predictions, as a fraction of the image width. Compare it with:
+The model sees one frame and the actions, and predicts the next 16 steps. The last command reads the dot's position from those predictions and prints the error as a fraction of the image width, next to two simple guesses. Our run gave:
 
-- `copy_first_control`: the error of assuming the dot never moves.
-- `center_control`: the error of always answering the centre.
-- An untrained model: run the last command again with `weights=random`.
+| | Error | In the output |
+| --- | --- | --- |
+| This model | 0.227 | `rollout_probe.mean_rmse` |
+| The same model, untrained | 0.324 | the same, with `weights=random` |
+| Guess that the dot never moves | 0.200 | `rollout_probe.copy_first_control.mean_rmse` |
+| Guess the centre | 0.347 | `rollout_probe.center_control.mean_rmse` |
 
-This run is a quick check that everything works. At this length the model may still do worse than assuming the dot never moves; the full recipes are in `configs/experiment/`.
+So training helped, but not enough to beat the guess that the dot never moves. This is a quick check that everything works, with 20,000 short recordings. The full recipes use a million.
 
-Files go under `~/.stable_worldmodel`. To use another disk, copy `configs/local/local.yaml.template` to `configs/local/local.yaml` and set the paths there.
+## Change one thing
 
-## Run your own experiment
+Every part of an experiment is a choice from a folder in `configs/`, made on the command line. Train on the same recording, but predict the next image as well as its features:
 
-Change one thing and keep the rest. This trains the same model on the same recording, with one fixed noise pattern blended into every frame of an episode:
+```bash
+uv run scripts/train.py run=lewmpix_dot_quickstart_0 seed=0 +experiment=quickstart/train \
+  loss=lewm_future_pixels loss.forward.beta=10
+```
+
+Or keep the objective and cover every frame of an episode with the same noise pattern:
 
 ```bash
 uv run scripts/train.py run=lewm_dot_quickstart_noise_0 seed=0 +experiment=quickstart/train +nuisance=noise_episode
 ```
 
-Measure it as before, using the new run's name in `run=` and `weights=`. Every part of an experiment is chosen the same way, from a folder in `configs/`:
+Measure either one as before, with its name in `run=` and `weights=`. The choices so far:
 
-- `data/`: the environment and dataset
-- `nuisance/`: what is drawn over the frames
-- `model/`: the architecture
-- `loss/`: the training objective
-- `experiment/`: complete recipes that combine them
+**Observations**
 
-To compare several recipes over several seeds, write a [study](docs/studies.md).
+| Environment | `data=` | Where the data comes from |
+| --- | --- | --- |
+| MovingDot, 3-dots | `dot`, `threedots` | recorded with `scripts/collect.py` |
+| Dino, a jumping game | `dino` | recorded with `scripts/collect.py` |
+| Push-T, TwoRoom | `pusht`, `tworoom` | [LeWM's released datasets](https://huggingface.co/collections/quentinll/lewm) |
 
-## What's included
+Nuisance variables are set the same way. `+nuisance=` adds noise, a coloured tag or a background texture, fixed for an episode or, for noise and tags, redrawn every frame. Dino has its own in `data.frames.kwargs`, such as a lamp that lights when the jump button is pressed, even if the press does nothing.
 
-- **Environments:** MovingDot and 3-dots, the Dino jumping game, Push-T and TwoRoom.
-- **Objectives:** latent prediction ([LeWM](https://github.com/lucas-maes/le-wm)), pixel prediction, both together, inverse dynamics, [MotionJEPA](https://github.com/vivoTechResearch/motionjepa) and [PLDM](https://arxiv.org/abs/2502.14819).
-- **Overlays:** noise, coloured tags and a wood background, fixed per episode; noise and tags can also change every frame.
-- **Measurements:** state read from encoded frames or from rollouts, sensitivity to distractors, responses to paired actions in Dino, and planning.
+**Objectives**
+
+| Trained on | `loss=` |
+| --- | --- |
+| Latent prediction ([LeWM](https://github.com/lucas-maes/le-wm)) | `lewm`, `lewm_sequence` |
+| Observation prediction, alone or with latents | `lewm_future_pixels`, `lewm_grounded` |
+| Latent prediction and inverse dynamics | `inverse_dynamics` |
+| Latent prediction and visual differences ([MotionJEPA](https://github.com/vivoTechResearch/motionjepa)) | `motionjepa` |
+| Latent prediction with variance–covariance terms ([PLDM](https://arxiv.org/abs/2502.14819)) | `pldm` |
+
+`lewm_sequence` and `lewm_grounded` train over several steps instead of one.
+
+**Evaluation**
+
+| Question | How it is tested | Where |
+| --- | --- | --- |
+| Representation: is physical state decodable? | linear and MLP probes on held-out data | all environments |
+| Forecast: is the predicted state right? | the same readout on open-loop predictions | MovingDot, 3-dots, Dino |
+| Forecast: are action effects predicted? | the same history with and without an action, against the simulator | Dino |
+| Decision: does it pick the right action? | planning towards a goal | Push-T, TwoRoom |
+| Decision: does its choice follow the situation? | matched cases where the safer action reverses | Dino |
+
+Complete recipes are in `configs/experiment/`. To compare several over several seeds, write a [study](docs/studies.md).
+
+## Write your own objective
+
+An objective is one function and one config. This one replaces LeWM's squared error with a smooth L1 error:
+
+```python
+# insight/losses/smooth.py
+import torch.nn.functional as F
+from einops import rearrange
+
+from insight.losses.common import log_step, observed_predictions
+
+
+def smooth(self, batch, stage, *, history_size, num_preds, sigreg_weight):
+    output, emb, pred = observed_predictions(self.model, batch, history_size, num_preds)
+    output["pred_loss"] = F.smooth_l1_loss(pred, emb[:, num_preds:])
+    output["sigreg_loss"] = self.sigreg(rearrange(emb, "b t d -> t b d"))
+    output["loss"] = output["pred_loss"] + sigreg_weight * output["sigreg_loss"]
+    return log_step(self, stage, output, emb)
+```
+
+Copy `configs/loss/lewm.yaml` to `configs/loss/smooth.yaml`, set `_target_: insight.losses.smooth.smooth`, and train with `loss=smooth`. [Extending the pipeline](docs/extending.md) covers environments, models and measurements.
 
 ## Find your way around
 
-- `scripts/`: the commands: `collect.py`, `train.py`, `measure.py`, `eval.py` for planning, and `study.py`
-- `configs/`: what to run
-- `insight/`: environments, rendering, models, losses and metrics
-- `tests/`: checks for errors that would otherwise go unnoticed
+| | |
+| --- | --- |
+| `scripts/` | `collect.py`, `train.py`, `measure.py`, `eval.py` for planning, and `study.py` for comparisons |
+| `configs/` | everything you can choose |
+| `insight/` | environments, rendering, models, objectives and measurements |
+| `docs/` | [data, training and measurement](docs/experiments.md) · [studies](docs/studies.md) · [extending](docs/extending.md) · [run names](docs/naming.md) |
 
-Guides: [data, training and measurement](docs/experiments.md) · [studies and sweeps](docs/studies.md) · [adding your own parts](docs/extending.md) · [run names](docs/naming.md)
+Data and checkpoints go under `~/.stable_worldmodel`. To use another disk, copy `configs/local/local.yaml.template` to `configs/local/local.yaml` and set the paths. Weights & Biases is off by default. Turn it on with `wandb.enabled=true wandb.config.entity=<yours>`.
 
-`insight` builds on [stable-envs](https://github.com/galilai-group/stable-envs) for simulation and rendering, [stable-worldmodel](https://github.com/galilai-group/stable-worldmodel) for datasets, LeWM and planning, and [stable-pretraining](https://github.com/galilai-group/stable-pretraining) for training.
+This is research code, and its interfaces can change.
+
+## Built on
+
+[stable-envs](https://github.com/galilai-group/stable-envs) simulates and draws the environments. [stable-worldmodel](https://github.com/galilai-group/stable-worldmodel) provides datasets, the LeWM model and planning. [stable-pretraining](https://github.com/galilai-group/stable-pretraining) runs the training. The moving-dot experiments follow [Sobal et al. (2022)](https://arxiv.org/abs/2211.10831), and Dino comes from [mkarmann/motion-jepa](https://github.com/mkarmann/motion-jepa).
 
 ## License
 
