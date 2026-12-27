@@ -1,0 +1,8 @@
+# @package _global_
+# Compared with lewm: SIGReg weight 0.25.
+defaults:
+  - /experiment/tworoom_wood/lewm
+
+loss:
+  forward:
+    sigreg_weight: 0.25

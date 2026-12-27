@@ -16,6 +16,16 @@ Repeat training with the same settings and `resume=true` to resume its full trai
 
 Measurement writes `measure_results.jsonl`. When `data.measure.files` is configured, it fits probes on the first file and scores the second; an explicit measurement override takes precedence over the saved training configuration. Choose the files for the intended split explicitly when overriding defaults. Without measure files it uses the saved training and validation split; for matched training runs pass the same `+data.split.seed=0` and use the same dataset and measurement windows. `weights=random` measures an untrained model or evaluates a random-action policy. `embedding=backbone_cls pred_copy=null` reads pre-projector CLS features; for example, use `'metrics=[{name:rank_spectrum,validation_only:true,max_frames:4000}]'` to measure rank on up to 4,000 held-out frames. `latents_path` reuses encodings from the same checkpoint and sampled windows.
 
+## TwoRoom wood
+
+`+experiment=tworoom_wood/lewm` trains LeWM on TwoRoom with the released wood background; `tworoom_wood/lewm_sigreg025` and `tworoom_wood/motionjepa` are compared with it. Set `paths.wood_texture` in `configs/local/local.yaml` first. Train, then plan from 250 starts at goal offset 25 with budget 50, and at offset 50 with budget 100:
+
+```bash
+uv run scripts/train.py +experiment=tworoom_wood/lewm run=lewm_tworoom_wood_3072 seed=3072
+uv run scripts/eval.py run=lewm_tworoom_wood_3072 weights=lewm_tworoom_wood_epoch_10.pt protocol=lewm_tworoom num_eval=250
+uv run scripts/eval.py run=lewm_tworoom_wood_3072 weights=lewm_tworoom_wood_epoch_10.pt protocol=lewm_tworoom num_eval=250 goal_offset_steps=50 eval_budget=100
+```
+
 ## Dino presets
 
 `+experiment=dino/pldm` composes the Dino training recipe and optimized PLDM loss; `+experiment=pldm/dino_optimized` selects only the loss and requires the caller to choose data and training settings. The training recipe follows Motion-JEPA's default Dino settings: 112 px, history 3, batch 128, AdamW and warmup-cosine schedule. Three epochs of 3,333,120 recorded sequences produce 78,120 optimizer steps; unlike the release's fresh sequences, each recorded sequence is seen three times. Checkpoints are kept at steps 19,530 and 39,060 and at the end. The dataset's recorded non-default environment kwargs must match the frame spec. Historical files without recorded kwargs are compatible with constructor defaults. If the ordinary, uncapped training file is absent, record four-frame clips with `uv run scripts/collect.py data=dino policy=bernoulli name=dino_train sequences=3333120 chunk=1280 steps=3 seed=10`; record independent validation and probe files with matching frame kwargs.
