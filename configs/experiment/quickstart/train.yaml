@@ -1,5 +1,5 @@
 # @package _global_
-# The README's example: sobal_dot/lewm_clean on 20,000 recorded sequences instead of 1M.
+# The README's example: sobal_dot/lewm_clean on 50,000 recorded sequences instead of 1M.
 defaults:
   - /experiment/sobal_dot/base
 

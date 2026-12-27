@@ -22,11 +22,11 @@ cd insight
 uv sync
 ```
 
-Record a dot moving through a square, train a small model to predict its motion, then measure it. This takes about two minutes and 3 GB of GPU memory on an RTX 5080.
+Record a dot moving through a square, train a small model to predict its motion, then measure it. This takes about four minutes and 3 GB of GPU memory on an RTX 5080.
 
 ```bash
-uv run scripts/collect.py name=quickstart_train sequences=20000 seed=10
-uv run scripts/collect.py name=quickstart_val sequences=10000 seed=11 first_episode=20000
+uv run scripts/collect.py name=quickstart_train sequences=50000 seed=10
+uv run scripts/collect.py name=quickstart_val sequences=10000 seed=11 first_episode=50000
 uv run scripts/train.py run=lewm_dot_quickstart_0 seed=0 +experiment=quickstart/train
 uv run scripts/measure.py run=lewm_dot_quickstart_0 weights=lewm_dot_quickstart_epoch_1.pt \
   +experiment=quickstart/measure
@@ -36,12 +36,12 @@ The model sees one frame and the actions, and predicts the next 16 steps. The la
 
 | | Error | In the output |
 | --- | --- | --- |
-| This model | 0.227 | `rollout_probe.mean_rmse` |
+| This model | 0.038 | `rollout_probe.mean_rmse` |
 | The same model, untrained | 0.324 | the same, with `weights=random` |
 | Guess that the dot never moves | 0.200 | `rollout_probe.copy_first_control.mean_rmse` |
 | Guess the centre | 0.347 | `rollout_probe.center_control.mean_rmse` |
 
-So training helped, but not enough to beat the guess that the dot never moves. This is a quick check that everything works, with 20,000 short recordings. The full recipes use a million.
+Training cuts the error from 0.324 to 0.038, about a fifth of what you get by guessing that the dot never moves. This run uses 50,000 short sequences. The full recipe, `sobal_dot/lewm_clean`, uses a million, and [the data guide](docs/experiments.md) shows how to record them.
 
 ## Change one thing
 
