@@ -344,6 +344,18 @@ def test_future_pixels_scores_each_prediction_against_the_frame_num_preds_later(
     expected_latent = (pred - emb[:, num_preds:]).pow(2).mean()
     torch.testing.assert_close(hybrid["loss"], 0.4 * expected_latent + 2.0 * expected)
 
+    # A missing stop-gradient leaves every loss unchanged. Overlapping frames must still
+    # receive the predictor gradient even when their target contribution is removed.
+    detached = lewm_future_pixels(
+        module, batch, "fit", latent_weight=0.4, detach_target=True, **options
+    )
+    torch.testing.assert_close(detached["loss"], hybrid["loss"])
+    coupled_grad = torch.autograd.grad(hybrid["loss"], rest)[0]
+    detached_grad = torch.autograd.grad(detached["loss"], rest)[0]
+    target_only = (pred.detach() - emb[:, num_preds:]).square().mean()
+    target_grad = torch.autograd.grad(0.4 * target_only, rest)[0]
+    torch.testing.assert_close(coupled_grad - detached_grad, target_grad)
+
 
 def test_observed_lewm_predicts_each_frame_from_the_one_before_only():
     """The observed-frame control must see one frame per prediction; a predictor given the whole window
