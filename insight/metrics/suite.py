@@ -379,6 +379,9 @@ METRICS = {
 
 def run(lat, metrics):
     """Evaluate each configured metric; ``metrics`` is a list of ``{name, **params}``."""
+    names = [entry["name"] for entry in metrics]
+    if len(names) != len(set(names)):
+        raise ValueError("metric names must be unique")
     results = {}
     for entry in metrics:
         params = dict(entry)

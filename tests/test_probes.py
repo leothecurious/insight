@@ -340,3 +340,57 @@ def test_cached_latents_reject_unverified_identity(tmp_path):
     )
     with pytest.raises(ValueError, match="legacy or does not match"):
         get_latents(cfg, None, None, None, None, None, {"version": 1, "seed": 8})
+
+
+def test_shuffled_rollouts_use_each_split_once_with_paired_randomness():
+    """A split boundary or final singleton must not leak or reuse donor windows."""
+    from insight.metrics.data import windows_loader
+
+    class RandomTranslate(Translate):
+        def forward(self, emb, act_emb):
+            return emb + act_emb + torch.rand_like(emb)
+
+    class Dataset:
+        frameskip = 1
+
+        def __init__(self, count, base):
+            self.lengths = np.full(count, 3)
+            self.offsets = np.arange(count) * 3
+            self.clip_indices = [(i, 0) for i in range(count)]
+            self.base = base
+
+        def get_col_data(self, name):
+            return np.repeat(np.arange(len(self.lengths)) + self.base, 3)
+
+        def load_chunk(self, episodes, starts, ends):
+            value = float(episodes[0] + self.base)
+            return [{"pixels": torch.full((3, 1, 1, 1), value), "action": torch.zeros(3, 1)}]
+
+    spec = SimpleNamespace(column="value", name="value", get=lambda key, default: default)
+    measure = SimpleNamespace(columns=[], targets=[spec])
+    w = SimpleNamespace(
+        n_train=4,
+        n_val=3,
+        frames=3,
+        min_frames=3,
+        start="episode_start",
+        batch_size=3,
+        num_workers=0,
+        rollout=True,
+        shuffled=True,
+    )
+    loader, targets, _, split = windows_loader(
+        Dataset(4, 0), Dataset(3, 10), ["pixels"], measure, w, 0
+    )
+    starts = torch.tensor(targets[:, 0, 0], dtype=torch.float32)
+    assert split.tolist() == [True] * 4 + [False] * 3
+    model = LeWM(PixelEncoder(), RandomTranslate(), torch.nn.Identity())
+    result = extract(model, loader, Passthrough(), rollout=True)
+    delta = result["shuffled_z"] - result["predicted_z"]
+    torch.testing.assert_close(delta, delta[:, :1].expand_as(delta), atol=3e-6, rtol=0)
+    donor = starts + delta[:, 0, 0]
+    torch.testing.assert_close(donor[:4].sort().values, starts[:4].sort().values)
+    torch.testing.assert_close(donor[4:].sort().values, starts[4:].sort().values)
+    assert (delta[:, 0] != 0).all()
+    with pytest.raises(ValueError, match="at least two train windows"):
+        windows_loader(Dataset(0, 0), Dataset(3, 10), ["pixels"], measure, w, 0)
