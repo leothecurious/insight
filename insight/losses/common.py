@@ -4,6 +4,11 @@ import torch
 import torch.nn.functional as F
 
 
+def sigreg_embeddings(emb, flat):
+    """Group frame embeddings for SIGReg, optionally pooling time with batch."""
+    return emb.flatten(0, 1).unsqueeze(0) if flat else emb.transpose(0, 1)
+
+
 def observed_predictions(model, batch, history_size, num_preds, *, detach_target=False):
     """Encode the window and predict targets from the observed context."""
     batch["action"] = torch.nan_to_num(batch["action"], 0.0)

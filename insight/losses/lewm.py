@@ -1,4 +1,4 @@
-"""LeWM objective as a stable-pretraining forward function (stable-worldmodel ``scripts/train/lewm.py``)."""
+"""LeWM from stable-worldmodel and flat SIGReg from motion-jepa lewm_sigreg_flattened/jepa.py."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ import torch
 from einops import rearrange
 from torch.utils.checkpoint import checkpoint
 
-from insight.losses.common import log_step, observed_predictions
+from insight.losses.common import log_step, observed_predictions, sigreg_embeddings
 
 if TYPE_CHECKING:
     from stable_pretraining import Module
@@ -23,6 +23,7 @@ def _lewm_terms(
     num_preds: int,
     sigreg_weight: float,
     detach_target: bool = False,
+    sigreg_flat: bool = False,
 ) -> tuple[dict[str, Any], torch.Tensor, torch.Tensor]:
     """LeWM's loss terms on a window of ``history_size + num_preds`` frames.
 
@@ -33,7 +34,7 @@ def _lewm_terms(
     output, emb, pred_emb = observed_predictions(
         self.model, batch, history_size, num_preds, detach_target=detach_target
     )
-    output["sigreg_loss"] = self.sigreg(rearrange(emb, "b t d -> t b d"))
+    output["sigreg_loss"] = self.sigreg(sigreg_embeddings(emb, sigreg_flat))
     output["loss"] = output["pred_loss"] + sigreg_weight * output["sigreg_loss"]
     return output, emb, pred_emb
 
@@ -46,6 +47,7 @@ def lewm(
     history_size: int,
     num_preds: int,
     sigreg_weight: float,
+    sigreg_flat: bool = False,
 ) -> dict[str, Any]:
     """Predict the next embeddings from ``history_size`` frames and regularise the embeddings with SIGReg."""
     output, emb, _ = _lewm_terms(
@@ -54,6 +56,7 @@ def lewm(
         history_size=history_size,
         num_preds=num_preds,
         sigreg_weight=sigreg_weight,
+        sigreg_flat=sigreg_flat,
     )
     return log_step(self, stage, output, emb)
 

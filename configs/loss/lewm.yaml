@@ -3,6 +3,7 @@ forward:
   _partial_: true
   history_size: ${wm.history_size}
   num_preds: ${wm.num_preds}
+  sigreg_flat: false
   sigreg_weight: 0.09
 regularizers:
   sigreg:

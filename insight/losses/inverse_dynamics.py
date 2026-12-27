@@ -14,10 +14,9 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 import torch
-from einops import rearrange
 from torch import nn
 
-from insight.losses.common import log_step, observed_predictions
+from insight.losses.common import log_step, observed_predictions, sigreg_embeddings
 
 if TYPE_CHECKING:
     from stable_pretraining import Module
@@ -63,10 +62,11 @@ def inverse_dynamics(
     num_preds: int,
     sigreg_weight: float,
     inverse_weight: float,
+    sigreg_flat: bool = False,
 ) -> dict[str, Any]:
     """``lewm``'s loss plus ``inverse_weight`` times the head's squared error on the executed actions."""
     output, emb, _ = observed_predictions(self.model, batch, history_size, num_preds)
-    output["sigreg_loss"] = self.sigreg(rearrange(emb, "b t d -> t b d"))
+    output["sigreg_loss"] = self.sigreg(sigreg_embeddings(emb, sigreg_flat))
     # Action t carries frame t to frame t + 1, so the window's last action has no pair.
     pred_action = self.inverse_head(emb[:, :-1], emb[:, 1:])
     output["inverse_loss"] = (pred_action - batch["action"][:, :-1]).pow(2).mean()
