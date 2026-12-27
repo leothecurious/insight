@@ -1,0 +1,13 @@
+# @package _global_
+# measure_development on the files of the replay lamp, with windows from any start.
+defaults:
+  - /experiment/dino/measure_development
+
+data:
+  measure:
+    files: [fit_replay.h5, held_replay.h5]
+windows:
+  start: any_start
+reversals:
+  lamps: [replay, "off"]
+  batch_size: 16

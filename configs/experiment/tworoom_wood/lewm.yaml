@@ -1,0 +1,11 @@
+# @package _global_
+# LeWM on TwoRoom with the released wood background, constant within an episode. The other two presets
+# are compared with it.
+defaults:
+  - /nuisance: wood_episode
+  - override /data: tworoom
+
+trainer:
+  max_epochs: 10
+loader:
+  batch_size: 64

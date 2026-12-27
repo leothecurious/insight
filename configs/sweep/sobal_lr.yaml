@@ -10,10 +10,10 @@
 name: sobal_lr
 method: grid
 metric:
-  name: measure/val/rollout_probe.average.r
+  name: measure/val/rollout_probe.r
   goal: minimize
 parameters:
-  cell: {value: mse_threedots}
+  cell: {value: msl_dot_chg15}
   optimizer.lr: {values: [1e-4, 3e-4, 1e-3, 3e-3]}
 command:
   - ${env}

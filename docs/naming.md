@@ -21,7 +21,7 @@ Portable model and loss-module checkpoints use the run's `series` as a globally 
 | `lewm_tworoom_nobn_1` | LeWM on TwoRoom without the projector's BatchNorm |
 | `lewm_pusht_lr3e-4_0` | Learning-rate sweep arm at 3e-4 |
 | `lewm_pusht_ep10_0` | Training-length sweep arm at 10 epochs; final file `lewm_pusht_ep10.pt` |
-| `nat_dot_fixed125_1` | Study cell `nat_dot_fixed125` (native LeWM on the moving dot, noise fixed per sequence at α 1.25), seed 1 |
+| `gmsl_dot_fixed15_beta45.6_1` | Study cell `gmsl_dot_fixed15_beta45.6` (latent and observation prediction on the moving dot, noise fixed per sequence at α 1.5, β 45.6), seed 1 |
 
 W&B never reuses a deleted run id, so a run that is retrained after its W&B run was deleted takes a new name.
 

@@ -1,4 +1,9 @@
-"""MotionJEPA state readout protocol (mkarmann/motion-jepa, 6ac707d)."""
+"""MotionJEPA state readout protocol (mkarmann/motion-jepa at 6ac707d, ``train_probes.py`` and
+``src/models/probes/state_residual_mlp_probe.py``).
+
+The release is copyright 2026 the MotionJEPA authors under CC BY-NC 4.0. This module adapts its probe, so
+it carries that attribution and the non-commercial restriction.
+"""
 
 import torch
 

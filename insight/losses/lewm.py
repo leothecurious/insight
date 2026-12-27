@@ -22,6 +22,7 @@ def _lewm_terms(
     history_size: int,
     num_preds: int,
     sigreg_weight: float,
+    detach_target: bool = False,
 ) -> tuple[dict[str, Any], torch.Tensor, torch.Tensor]:
     """LeWM's loss terms on a window of ``history_size + num_preds`` frames.
 
@@ -29,7 +30,9 @@ def _lewm_terms(
     and the predictions ``(B, history_size, D)``, where prediction ``t`` is scored against frame
     ``t + num_preds``.
     """
-    output, emb, pred_emb = observed_predictions(self.model, batch, history_size, num_preds)
+    output, emb, pred_emb = observed_predictions(
+        self.model, batch, history_size, num_preds, detach_target=detach_target
+    )
     output["sigreg_loss"] = self.sigreg(rearrange(emb, "b t d -> t b d"))
     output["loss"] = output["pred_loss"] + sigreg_weight * output["sigreg_loss"]
     return output, emb, pred_emb
@@ -223,6 +226,7 @@ def lewm_future_pixels(
     sigreg_weight: float,
     beta: float,
     latent_weight: float = 1.0,
+    detach_target: bool = False,
     grad_share_every: int | None = None,
 ) -> dict[str, Any]:
     """``lewm``'s loss plus ``beta`` times the pixel error of decoding its predictions.
@@ -230,7 +234,8 @@ def lewm_future_pixels(
     The predictions are the teacher-forced ones ``lewm`` scores, made from up to ``history_size`` observed
     frames. Prediction ``t`` is decoded and scored against the frame ``num_preds`` after its context
     position, the frame its latent target is the embedding of. ``latent_weight`` scales the latent
-    prediction term independently of SIGReg. On the training steps ``grad_share_every`` picks, the
+    prediction term independently of SIGReg. ``detach_target`` blocks only the latent error's direct
+    gradient through the target embedding. On the training steps ``grad_share_every`` picks, the
     two prediction terms' shares of the gradient norm at the frame embeddings and their cosine are logged.
     """
     output, emb, pred_emb = _lewm_terms(
@@ -239,6 +244,7 @@ def lewm_future_pixels(
         history_size=history_size,
         num_preds=num_preds,
         sigreg_weight=sigreg_weight,
+        detach_target=detach_target,
     )
     output["pixel_loss"] = _pixel_mse_stepwise(
         self.decoder, pred_emb, batch["pixels"][:, num_preds:]

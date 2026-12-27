@@ -75,4 +75,4 @@ Guides: [data, training and measurement](docs/experiments.md) · [studies and sw
 
 ## License
 
-MIT, except `insight/envs/dino.py` and `insight/losses/pldm.py`, which adapt the MotionJEPA Dino game and PLDM loss ([mkarmann/motion-jepa](https://github.com/mkarmann/motion-jepa), CC BY-NC 4.0) and are non-commercial.
+The code is [MIT](LICENSE), except three files that adapt [MotionJEPA](https://github.com/mkarmann/motion-jepa) and are licensed CC BY-NC 4.0, for non-commercial use only: `insight/envs/dino.py`, `insight/losses/pldm.py` and `insight/metrics/reference_probe.py`. [Third-party notices](THIRD_PARTY_NOTICES.md) lists every adapted file with its source and licence.
