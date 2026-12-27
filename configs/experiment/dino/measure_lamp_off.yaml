@@ -1,5 +1,5 @@
 # @package _global_
-# measure_development on the files of the off lamp, with windows from any start.
+# measure_development on the lamp-off files, with windows from any start.
 defaults:
   - /experiment/dino/measure_development
 

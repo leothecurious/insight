@@ -32,7 +32,7 @@ uv run scripts/eval.py run=lewm_tworoom_wood_3072 weights=lewm_tworoom_wood_epoc
 
 ### Capped Dino files
 
-The `dino_hp` and `dino_lamp` studies record 24-step sequences under the dark ceiling:
+The `dino_hp` and `dino_lamp` studies use 24-step sequences recorded under the dark ceiling:
 
 ```bash
 uv run scripts/collect.py data=dino policy=bernoulli steps=24 chunk=500 \
@@ -48,7 +48,7 @@ uv run scripts/collect.py data=dino policy=bernoulli steps=24 chunk=500 \
 | `fit_<lamp>` | 7500 | 203 | 20000000 |
 | `held_<lamp>` | 2000 | 204 | 21000000 |
 
-`<lamp>` is `off`, `coupled` or `replay`. For `coupled` and `replay` add `data.frames.kwargs.lamp=<lamp>`; the lamp-off training and validation files are `dino_train` and `dino_val`.
+`<lamp>` is `coupled` or `replay`, recorded with `data.frames.kwargs.lamp=<lamp>` added. `fit_off` and `held_off` are recorded without it, and the lamp-off training and validation files are `dino_train` and `dino_val`.
 
 ### Development measurement
 
