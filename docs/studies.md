@@ -15,7 +15,7 @@ Run a cell by hand without W&B: `uv run scripts/study.py run sobal_dot cell=msl_
 
 ## Dino lamp arms
 
-The `dino_lamp` study trains PLDM with and without inverse dynamics (seed 0) and LeWM (seed 1) under the lamp-off, coupled and replayed lamps; LeWM without inverse dynamics runs on the replayed lamp only. Each cell's lamp selects its training, validation and measurement files ([recording commands](experiments.md#capped-dino-files)). Measurement also needs the bank, `dino_bank.npz`, in the datasets directory.
+The `dino_lamp` study trains PLDM with and without inverse dynamics (seed 0) and LeWM (seed 1) under the lamp-off, coupled and replayed lamps; LeWM without inverse dynamics has no lamp-off arm. Each cell's lamp selects its training, validation and measurement files ([recording commands](experiments.md#capped-dino-files)). Measurement also needs the bank, `dino_bank.npz`, in the datasets directory.
 
 ```bash
 uv run scripts/study.py run dino_lamp cell=lewm_dino_idm025_coupled seed=1 --dry-run

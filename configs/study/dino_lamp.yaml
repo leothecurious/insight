@@ -1,7 +1,8 @@
 # Dino with a per-episode ceiling height and a lamp: off, coupled to the agent's own jumps, or replaying
 # another episode's. PLDM and LeWM, each with or without inverse dynamics.
 # The finished runs are echo_{coupled,replay,off}_{025,000}_0 (PLDM at inverse weight 0.25 and 0, trained at
-# 9bf4640), lewm_dino_replaydev_1 and lewm_dino_idm025{coupled,replay,off}dev_1 (LeWM, trained at d201f94).
+# 9bf4640), lewm_dino_replaydev_1, lewm_dino_coupledplaindev_1 and
+# lewm_dino_idm025{coupled,replay,off}dev_1 (LeWM, trained at d201f94).
 
 seeds: [0]
 
@@ -62,6 +63,13 @@ cells:
   lewm_dino_replay:
     experiment: dino/base
     overrides: ${conditions.replay}
+    recipe: [loss=lewm]
+    seeds: [1]
+  lewm_dino_coupled:
+    experiment: dino/base
+    comparator: lewm_dino_replay
+    intent: Couple the lamp to the agent's own jumps.
+    overrides: ${conditions.coupled}
     recipe: [loss=lewm]
     seeds: [1]
   lewm_dino_idm025_replay:
