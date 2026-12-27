@@ -8,6 +8,8 @@ reversals: null
 decoded_feedback:
   bank: dino_bank
   split: development
+  sections: joint
+  authorize_choice_evaluation: false
   families: null
   batch_size: 8
   output: null

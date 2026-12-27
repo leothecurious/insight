@@ -73,3 +73,37 @@ def test_decoded_feedback_is_sensitive_to_history_and_reencoding():
     swapped = candidates[:, [1, 0]]
     swapped_feedback = decoded_feedback_rollout(model, decoder, roller, context, own, swapped)[1]
     np.testing.assert_allclose(swapped_feedback, feedback[:, [1, 0]])
+
+
+def test_choice_bank_does_not_read_press_and_rejects_unauthorized_evaluation(tmp_path, monkeypatch):
+    import pytest
+
+    from insight.data import reversals as bank
+    from insight.metrics.decoded_feedback import measure_decoded_feedback
+
+    path = tmp_path / "bank.npz"
+    np.savez(path, meta=np.array([1]), **{"decision_capped.split": [0], "press_capped.split": [1]})
+    getitem = np.lib.npyio.NpzFile.__getitem__
+
+    def guarded(archive, key):
+        if key.startswith("press_"):
+            raise AssertionError("press data was opened")
+        return getitem(archive, key)
+
+    monkeypatch.setattr(np.lib.npyio.NpzFile, "__getitem__", guarded)
+    selected = bank.load(path, sections=["decision_capped"])
+    assert set(selected) == {"meta", "decision_capped.split"}
+    assert bank.digest(selected)
+    with pytest.raises(ValueError, match="explicit authorization"):
+        measure_decoded_feedback(
+            None,
+            None,
+            selected,
+            None,
+            None,
+            None,
+            split="evaluation",
+            sections="choice",
+            output=tmp_path / "out",
+        )
+    assert not (tmp_path / "out").exists()

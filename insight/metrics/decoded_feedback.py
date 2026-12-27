@@ -105,6 +105,8 @@ def measure_decoded_feedback(
     ids,
     *,
     split="development",
+    sections="joint",
+    authorize_choice_evaluation=False,
     families=None,
     device="cuda",
     batch_size=32,
@@ -123,22 +125,31 @@ def measure_decoded_feedback(
         raise ValueError("decoded feedback requires an output directory")
     if split not in bank_lib.SPLITS:
         raise ValueError(f"unknown split {split}")
+    if sections not in ("joint", "choice"):
+        raise ValueError(f"unknown decoded feedback sections {sections}")
+    if sections == "choice" and split == "evaluation" and not authorize_choice_evaluation:
+        raise ValueError("choice evaluation requires explicit authorization")
+    if sections == "choice" and any(
+        k != "meta" and not k.startswith("decision_capped.") for k in bank
+    ):
+        raise ValueError("choice export requires a decision-only bank")
     if families is not None and families <= 0:
         raise ValueError("decoded feedback families must be positive")
     if batch_size <= 0:
         raise ValueError("decoded feedback batch_size must be positive")
     part = bank_lib.section(bank, "decision_capped")
-    press = bank_lib.section(bank, "press_capped")
+    press = bank_lib.section(bank, "press_capped") if sections == "joint" else None
     split_id = bank_lib.SPLITS.index(split)
     keep = (part["split"] == split_id) & (part["kind"] == bank_lib.KINDS.index("crossed"))
-    pkeep = press["split"] == split_id
     selected = np.unique(part["family"][keep])[:families]
-    selected_press = np.unique(press["family"][pkeep])[:families]
     keep &= np.isin(part["family"], selected)
-    pkeep &= np.isin(press["family"], selected_press)
+    if press is not None:
+        pkeep = press["split"] == split_id
+        selected_press = np.unique(press["family"][pkeep])[:families]
+        pkeep &= np.isin(press["family"], selected_press)
     if not keep.any():
         raise ValueError("no capped decision families match the requested split")
-    if not pkeep.any():
+    if press is not None and not pkeep.any():
         raise ValueError("no capped press families match the requested split")
     condition_roller = Roller(model, transform, normalize, ids, device, batch_size).for_condition(
         "off"
@@ -239,7 +250,7 @@ def measure_decoded_feedback(
                 ).numpy(),
             },
         )
-    for i in np.flatnonzero(pkeep):
+    for i in np.flatnonzero(pkeep) if press is not None else ():
         context = torch.as_tensor(press["ctx"][i])
         own = np.repeat(press["ctx_actions"][i][None], context.shape[0], axis=0)
         step = int(np.max(press["step"][i]))
@@ -313,11 +324,15 @@ def measure_decoded_feedback(
         "bank_digest": bank_lib.digest(bank),
         "split": split,
         "families": selected.tolist(),
-        "press_families": selected_press.tolist(),
         "decision_kind": "crossed",
         "lamp": "off",
         "records": records,
     }
+    if sections == "joint":
+        manifest["press_families"] = selected_press.tolist()
+    else:
+        manifest["bank_digest_scope"] = ["decision_capped", "meta"]
+        manifest["sections"] = "choice"
     if provenance:
         manifest["provenance"] = provenance
     manifest_path = root / "decoded_feedback_manifest.json"

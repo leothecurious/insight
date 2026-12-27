@@ -318,8 +318,18 @@ def measure_decoded_feedback(cfg, train, model, ds, weights_path, checkpoint_has
         Path(swm.data.utils.get_cache_dir(cfg.paths.data, sub_folder="datasets"))
         / f"{cfg.decoded_feedback.bank}.npz"
     )
-    bank_data = bank.load(bank_path)
-    if reversals.check_frames(train.data.frames, ["off"], bank_data) != "capped":
+    sections = cfg.decoded_feedback.get("sections", "joint")
+    if sections not in ("joint", "choice"):
+        raise ValueError(f"unknown decoded feedback sections {sections}")
+    if (
+        sections == "choice"
+        and cfg.decoded_feedback.split == "evaluation"
+        and not cfg.decoded_feedback.get("authorize_choice_evaluation", False)
+    ):
+        raise ValueError("choice evaluation requires explicit authorization")
+    bank_data = bank.load(bank_path, sections=["decision_capped"] if sections == "choice" else None)
+    checked = ("decision",) if sections == "choice" else ("decision", "press")
+    if reversals.check_frames(train.data.frames, ["off"], bank_data, sections=checked) != "capped":
         raise ValueError("decoded_feedback requires capped Dino training frames")
     return export_feedback(
         model,
@@ -329,6 +339,8 @@ def measure_decoded_feedback(cfg, train, model, ds, weights_path, checkpoint_has
         ds.transform,
         OmegaConf.to_container(train.data.ids),
         split=cfg.decoded_feedback.split,
+        sections=sections,
+        authorize_choice_evaluation=cfg.decoded_feedback.get("authorize_choice_evaluation", False),
         families=cfg.decoded_feedback.families,
         device=cfg.device,
         batch_size=cfg.decoded_feedback.batch_size,
@@ -337,7 +349,7 @@ def measure_decoded_feedback(cfg, train, model, ds, weights_path, checkpoint_has
         provenance={
             "model_sha256": checkpoint_hash,
             "decoder_sha256": digest(decoder_path),
-            "bank_sha256": digest(bank_path),
+            **({"bank_sha256": digest(bank_path)} if sections == "joint" else {}),
             "measure_files": [str(Path(f)) for f in files] if files else None,
             **({"training_inputs": inputs} if inputs is not None else {}),
         },
