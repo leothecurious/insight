@@ -2,7 +2,7 @@
 
     uv run scripts/study.py run <study> cell=<cell> [seed=<n>] [overrides...]  # or run=<cell>_<seed>
     uv run scripts/study.py run <study> cell=<cell> --dry-run  # compare resolved recipes
-    uv run scripts/study.py sweep <study> [--cells 'msl_*,mse_*'] [--seeds 0,1] [overrides...]
+    uv run scripts/study.py sweep <study> [--cells 'msl_*,pmsl_*'] [--seeds 0,1] [overrides...]
 
 ``run`` trains one run, records the final weights' sha256 and the code revision, then measures the weights
 on each split the experiment's ``measure`` config names. Matching training and measurements are skipped;
