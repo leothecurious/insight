@@ -65,16 +65,28 @@ def measure_config(cfg, train):
     return measure
 
 
+def texture_digest(data_cfg):
+    texture = (data_cfg["frames"].get("nuisance") or {}).get("wood")
+    value = digest(Path(texture["texture"]).expanduser()) if texture else None
+    if texture and texture.get("sha256") and value != texture["sha256"]:
+        raise ValueError("wood texture does not match configured sha256")
+    return value
+
+
+def package_versions():
+    versions = {}
+    for name in ("torch", "numpy", "stable-worldmodel", "stable-pretraining", "stable-envs"):
+        package = distribution(name)
+        versions[name] = (package.version, package.read_text("direct_url.json"))
+    return versions
+
+
 def cache_identity(cfg, train, run_dir):
     """Identify extraction inputs; probe choices do not change the extracted tensors."""
     data_cfg = OmegaConf.to_container(train.data, resolve=True)
     data_cfg["measure"] = OmegaConf.to_container(measure_config(cfg, train), resolve=True)
     data_cfg["dataset"].pop("cache_dir", None)
     inputs = dataset_hashes(data_cfg, cfg.paths.data, data_cfg["measure"].get("files") or [])
-    texture = (data_cfg["frames"].get("nuisance") or {}).get("wood")
-    texture_hash = digest(Path(texture["texture"]).expanduser()) if texture else None
-    if texture and texture.get("sha256") and texture_hash != texture["sha256"]:
-        raise ValueError("wood texture does not match configured sha256")
     weights = (
         {"random_model": OmegaConf.to_container(train.model, resolve=True), "seed": cfg.seed}
         if cfg.weights == "random"
@@ -83,10 +95,6 @@ def cache_identity(cfg, train, run_dir):
             "model_config": digest(run_dir / "config.json"),
         }
     )
-    versions = {}
-    for name in ("torch", "numpy", "stable-worldmodel", "stable-pretraining", "stable-envs"):
-        package = distribution(name)
-        versions[name] = (package.version, package.read_text("direct_url.json"))
     return {
         "version": 1,
         "weights": weights,
@@ -98,9 +106,9 @@ def cache_identity(cfg, train, run_dir):
         "embedding": cfg.embedding,
         "source_sha256": source_digest(),
         "lock_sha256": digest(Path(__file__).resolve().parents[1] / "uv.lock"),
-        "texture_sha256": texture_hash,
+        "texture_sha256": texture_digest(data_cfg),
         "device": cfg.device,
-        "versions": versions,
+        "versions": package_versions(),
     }
 
 
@@ -282,7 +290,7 @@ def measure_lamp(cfg, train, model, lat, ds, records_stem, checkpoint_hash, held
     return {"records": str(output), "spread": result["spread"]}
 
 
-def measure_decoded_feedback(cfg, train, model, ds, weights_path, checkpoint_hash):
+def measure_decoded_feedback(cfg, train, model, ds, weights_path, checkpoint_hash, files, inputs):
     """Export aligned native and decoded-image feedback artifacts for capped Dino."""
     if not cfg.get("decoded_feedback"):
         return None
@@ -313,7 +321,6 @@ def measure_decoded_feedback(cfg, train, model, ds, weights_path, checkpoint_has
     bank_data = bank.load(bank_path)
     if reversals.check_frames(train.data.frames, ["off"], bank_data) != "capped":
         raise ValueError("decoded_feedback requires capped Dino training frames")
-    files = measure_config(cfg, train).files
     return export_feedback(
         model,
         decoder,
@@ -332,6 +339,7 @@ def measure_decoded_feedback(cfg, train, model, ds, weights_path, checkpoint_has
             "decoder_sha256": digest(decoder_path),
             "bank_sha256": digest(bank_path),
             "measure_files": [str(Path(f)) for f in files] if files else None,
+            **({"training_inputs": inputs} if inputs is not None else {}),
         },
     )
 
@@ -350,8 +358,42 @@ def run(cfg):
     train = load_config(cfg.paths.runs, cfg.run, cfg.paths.data)
     check_saved_validation(cfg, train)
 
-    identity = cache_identity(cfg, train, run_dir)
-    checkpoint_hash = identity["weights"].get("sha256")
+    export_only = bool(
+        cfg.get("decoded_feedback")
+        and OmegaConf.select(cfg, "data.measure.files") is None
+        and not any(
+            (
+                cfg.metrics,
+                cfg.get("pred_copy"),
+                cfg.get("reversals"),
+                cfg.get("lamp"),
+                cfg.get("pairs"),
+                cfg.get("colour"),
+            )
+        )
+    )
+    if export_only and cfg.latents_path:
+        raise ValueError("latents_path requires a latent-based measurement")
+    if export_only and cfg.weights == "random":
+        raise ValueError("decoded_feedback requires a trained LeWM checkpoint")
+    identity = cache_identity(cfg, train, run_dir) if not export_only else None
+    files = measure_config(cfg, train).files if not export_only else None
+    inputs = None
+    if export_only:
+        data_cfg = OmegaConf.to_container(train.data, resolve=True)
+        inputs = {
+            "datasets": dataset_hashes(data_cfg, cfg.paths.data),
+            "config_sha256": digest(run_dir / "config.yaml"),
+            "texture_sha256": texture_digest(data_cfg),
+            "model_config_sha256": digest(run_dir / "config.json"),
+            "decoder_config_sha256": digest(run_dir / "decoder" / "config.json"),
+            "source_sha256": source_digest(),
+            "lock_sha256": digest(Path(__file__).resolve().parents[1] / "uv.lock"),
+            "versions": package_versions(),
+        }
+    checkpoint_hash = (
+        identity["weights"].get("sha256") if identity else digest(run_dir / cfg.weights)
+    )
     live = needs_live_setup(cfg)
     model = None
     if not cfg.latents_path or live:
@@ -368,18 +410,22 @@ def run(cfg):
     if cfg.embedding != "projector":
         stem = f"{stem}_{cfg.embedding}"
     latents_path = run_dir / f"{stem}_latents.pt"
-    if not cfg.latents_path and latents_path.exists():
+    if not export_only and not cfg.latents_path and latents_path.exists():
         paths = (run_dir / f"{stem}_latents_{i}.pt" for i in itertools.count(1))
         latents_path = next(p for p in paths if not p.exists())
 
     start = time.perf_counter()
     train_set = val_set = None
     if not cfg.latents_path or live:
-        train_set, val_set = build(train.data, train.seed, measure_config(cfg, train).files)
-    lat = get_latents(cfg, train, model, latents_path, train_set, val_set, identity)
+        train_set, val_set = build(train.data, train.seed, files)
+    lat = (
+        get_latents(cfg, train, model, latents_path, train_set, val_set, identity)
+        if not export_only
+        else None
+    )
     held = held_identity(val_set, cfg.windows, cfg.seed) if cfg.get("lamp") else None
     with parallel_config(n_jobs=cfg.probe_jobs):
-        metrics = suite.run(lat, OmegaConf.to_container(cfg.metrics, resolve=True))
+        metrics = suite.run(lat, OmegaConf.to_container(cfg.metrics, resolve=True)) if lat else {}
         if cfg.get("pred_copy"):
             metrics["pred_copy"] = predictor.measure(model, lat, **cfg.pred_copy)
         dataset = data.side(train_set)[0] if live else None
@@ -409,7 +455,14 @@ def run(cfg):
                 checkpoint_hash,
             )
         decoded = measure_decoded_feedback(
-            cfg, train, model, dataset, run_dir / cfg.weights, checkpoint_hash
+            cfg,
+            train,
+            model,
+            dataset,
+            run_dir / cfg.weights,
+            checkpoint_hash,
+            files,
+            inputs,
         )
         if decoded is not None:
             metrics["decoded_feedback"] = {
@@ -422,17 +475,21 @@ def run(cfg):
     print(json.dumps(metrics, indent=1))
     record = {
         "weights": cfg.weights,
-        "latents": str(cfg.latents_path or latents_path),
+        "latents": str(cfg.latents_path or latents_path) if lat else None,
         "measure_seconds": round(seconds, 1),
         "config": OmegaConf.to_container(cfg, resolve=True),
         "metrics": metrics,
         "provenance": {
-            "extraction": {
-                "identity": lat.provenance["identity"],
-                "source": lat.provenance["source"],
-                "window_counts": [len(w) for w in lat.provenance["windows"]],
-                "windows_sha256": lat.provenance["windows_sha256"],
-            },
+            "extraction": (
+                {
+                    "identity": lat.provenance["identity"],
+                    "source": lat.provenance["source"],
+                    "window_counts": [len(w) for w in lat.provenance["windows"]],
+                    "windows_sha256": lat.provenance["windows_sha256"],
+                }
+                if lat
+                else None
+            ),
             "scoring": revision(),
         },
     }

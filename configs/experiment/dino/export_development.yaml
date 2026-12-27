@@ -1,0 +1,13 @@
+# @package _global_
+# Export development bank families using the training transforms.
+metrics: []
+pred_copy: null
+pairs: null
+colour: null
+reversals: null
+decoded_feedback:
+  bank: dino_bank
+  split: development
+  families: null
+  batch_size: 8
+  output: null
