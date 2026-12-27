@@ -2,8 +2,8 @@
 # LeWM on TwoRoom with the released wood background, constant within an episode. The two arms below each
 # change one thing from it.
 defaults:
-  - override /data: tworoom
   - /nuisance: wood_episode
+  - override /data: tworoom
 
 trainer:
   max_epochs: 10
