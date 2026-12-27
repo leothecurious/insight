@@ -127,6 +127,8 @@ def measure_decoded_feedback(
         raise ValueError(f"unknown split {split}")
     if sections not in ("joint", "choice"):
         raise ValueError(f"unknown decoded feedback sections {sections}")
+    if not isinstance(authorize_choice_evaluation, bool):
+        raise TypeError("choice evaluation authorization must be boolean")
     if sections == "choice" and split == "evaluation" and not authorize_choice_evaluation:
         raise ValueError("choice evaluation requires explicit authorization")
     if sections == "choice" and any(

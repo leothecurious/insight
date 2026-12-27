@@ -107,3 +107,19 @@ def test_choice_bank_does_not_read_press_and_rejects_unauthorized_evaluation(tmp
             output=tmp_path / "out",
         )
     assert not (tmp_path / "out").exists()
+
+
+def test_choice_rejects_invalid_authorization_and_sections(tmp_path):
+    import pytest
+
+    from insight.metrics.decoded_feedback import measure_decoded_feedback
+
+    for options in (
+        {"sections": "choice", "authorize_choice_evaluation": "false"},
+        {"sections": "unknown"},
+    ):
+        with pytest.raises((TypeError, ValueError)):
+            measure_decoded_feedback(
+                None, None, {}, None, None, None, output=tmp_path / "out", **options
+            )
+    assert not (tmp_path / "out").exists()

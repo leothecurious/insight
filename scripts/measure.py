@@ -321,11 +321,10 @@ def measure_decoded_feedback(cfg, train, model, ds, weights_path, checkpoint_has
     sections = cfg.decoded_feedback.get("sections", "joint")
     if sections not in ("joint", "choice"):
         raise ValueError(f"unknown decoded feedback sections {sections}")
-    if (
-        sections == "choice"
-        and cfg.decoded_feedback.split == "evaluation"
-        and not cfg.decoded_feedback.get("authorize_choice_evaluation", False)
-    ):
+    authorization = cfg.decoded_feedback.get("authorize_choice_evaluation", False)
+    if not isinstance(authorization, bool):
+        raise TypeError("choice evaluation authorization must be boolean")
+    if sections == "choice" and cfg.decoded_feedback.split == "evaluation" and not authorization:
         raise ValueError("choice evaluation requires explicit authorization")
     bank_data = bank.load(bank_path, sections=["decision_capped"] if sections == "choice" else None)
     checked = ("decision",) if sections == "choice" else ("decision", "press")
@@ -340,7 +339,7 @@ def measure_decoded_feedback(cfg, train, model, ds, weights_path, checkpoint_has
         OmegaConf.to_container(train.data.ids),
         split=cfg.decoded_feedback.split,
         sections=sections,
-        authorize_choice_evaluation=cfg.decoded_feedback.get("authorize_choice_evaluation", False),
+        authorize_choice_evaluation=authorization,
         families=cfg.decoded_feedback.families,
         device=cfg.device,
         batch_size=cfg.decoded_feedback.batch_size,
