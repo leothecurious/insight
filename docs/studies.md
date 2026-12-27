@@ -9,6 +9,8 @@ uv run scripts/study.py sweep sobal_dot --cells 'msl_*' --seeds 0,1 paths.runs=.
 CUDA_VISIBLE_DEVICES=0 uv run --project . wandb agent <entity>/<project>/<sweep id>
 ```
 
+`--seeds` gives the seeds to run for every selected cell, replacing the cells' own lists.
+
 A study is one sweep. Rerun failed cells with `study.py run`, or start a new sweep with `--cells`. Agents share a queue; small toy runs can fit several agents on one GPU, each with its own data loader workers. Push-T runs already fill a GPU.
 
 Run a cell by hand without W&B: `uv run scripts/study.py run sobal_dot cell=msl_dot_clean seed=0`. Hyperparameter tuning uses a native W&B sweep running `study.py run ... --trial` for one cell, scored on a validation metric such as `measure/val/rollout_probe.r`. Change the cell in the sweep file to tune another: `wandb sweep -e <entity> -p <project> configs/sweep/sobal_lr.yaml`. Trial names are `<cell>_<W&B run id>`.
@@ -26,4 +28,4 @@ Place the lamp-off recorded `dino_train.h5` and `dino_val.h5` in `<paths.data>/d
 
 The study's standard measurement uses development only. The H/P height and safe-choice endpoints use a separate reviewed measurement procedure and release gates.
 
-Always pass `seed=1`, `seed=2` or `seed=3` when running a cell by hand: the runner otherwise defaults to seed 0. The development measurement also needs `dino_probe.h5` and `dino_bank.npz` in the configured datasets directory, alongside the validation file. The probe is fitted on the probe file and the development bank selects the reversal families.
+Without `seed=<n>`, running a cell by hand uses the first listed seed, here 1. The development measurement also needs `dino_probe.h5` and `dino_bank.npz` in the configured datasets directory, alongside the validation file. The probe is fitted on the probe file and the development bank selects the reversal families.

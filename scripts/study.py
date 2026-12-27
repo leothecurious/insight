@@ -1,8 +1,8 @@
 """Run a study: every cell of ``configs/study/<study>.yaml`` as train.py and measure.py runs.
 
-    uv run scripts/study.py run <study> cell=<cell> seed=<n> [overrides...]  # or run=<cell>_<seed>
+    uv run scripts/study.py run <study> cell=<cell> [seed=<n>] [overrides...]  # or run=<cell>_<seed>
     uv run scripts/study.py run <study> cell=<cell> --dry-run  # compare resolved recipes
-    uv run scripts/study.py sweep <study> [--cells 'msl_*,mse_*'] [--seeds 0,1] [overrides...]
+    uv run scripts/study.py sweep <study> [--cells 'msl_*,pmsl_*'] [--seeds 0,1] [overrides...]
 
 ``run`` trains one run, records the final weights' sha256 and the code revision, then measures the weights
 on each split the experiment's ``measure`` config names. Matching training and measurements are skipped;
@@ -15,13 +15,15 @@ training, so a study run cannot be resumed with ``resume=true``. A run that anot
 measuring is skipped. Trailing Hydra overrides go to train.py (``++trainer.max_steps=30`` for a smoke run);
 ``paths.*`` overrides go to measure.py too, which reads everything else from the run's saved config. Runs
 are named ``<cell>_<seed>``; with ``--trial`` the run is a tuning trial named ``<cell>_<W&B run id>`` that
-measures only the ``val`` split.
+measures only the ``val`` split. Without a seed, ``run`` and ``--dry-run`` use the first seed the cell (or
+else the study) lists.
 
 Measure results land in the W&B summary as ``measure/<split>/<metric>`` (``measure/val/rollout_probe.r``).
 
-``sweep`` creates a W&B grid sweep over the study's runs (cells x their seeds) and prints the agent
-command, to run from the checkout; the agents schedule ``run`` and log it. Under an agent (``WANDB_SWEEP_ID``
-set) training logs to W&B, in the group named after the study unless ``wandb.config.group`` is given.
+``sweep`` creates a W&B grid sweep over the study's runs (cells x their seeds, or x ``--seeds``) and prints
+the agent command, to run from the checkout; the agents schedule ``run`` and log it. Under an agent
+(``WANDB_SWEEP_ID`` set) training logs to W&B, in the group named after the study unless ``wandb.config.group``
+is given.
 """
 
 import argparse
@@ -107,6 +109,10 @@ def preview(study, name, seed, trial, extra):
     print(f"Compared with {comparator}:")
     for key, before, after in differences(baseline, current):
         print(f"  {key}: {before!r} -> {after!r}")
+
+
+def cell_seeds(study, name):
+    return study.cells[name].get("seeds", study.seeds)
 
 
 def plan(study, name, seed, trial, extra):
@@ -314,10 +320,9 @@ def sweep(study_name, study, cells, seeds, extra):
     # One parameter enumerates the runs, since a cell x seed grid cannot give cells their own seeds.
     runs = [
         f"{name}_{seed}"
-        for name, cell in study.cells.items()
+        for name in study.cells
         if any(fnmatch.fnmatch(name, pattern) for pattern in cells)
-        for seed in cell.get("seeds", study.seeds)
-        if not seeds or seed in seeds
+        for seed in seeds or cell_seeds(study, name)
     ]
     # Only wandb settings decide where the sweep lives, so other overrides need no experiment to compose.
     wandb_overrides = [o for o in extra if o.lstrip("+").startswith("wandb.")]
@@ -359,7 +364,11 @@ def main():
     p = commands.add_parser("sweep")
     p.add_argument("study")
     p.add_argument("--cells", default="*", type=lambda s: s.split(","))
-    p.add_argument("--seeds", type=lambda s: [int(x) for x in s.split(",")])
+    p.add_argument(
+        "--seeds",
+        type=lambda s: [int(x) for x in s.split(",")],
+        help="seeds to run for every selected cell instead of the cells' own",
+    )
     args, overrides = parser.parse_known_args()
     study = OmegaConf.load(ROOT / "configs" / "study" / f"{args.study}.yaml")
     if args.command == "sweep":
@@ -376,10 +385,11 @@ def main():
         raise SystemExit(
             f"give cell=<cell> or run=<cell>_<seed>, a cell of {args.study}: {ids.get('cell')}"
         )
+    seed = int(ids["seed"] if "seed" in ids else cell_seeds(study, ids["cell"])[0])
     if args.dry_run:
-        preview(study, ids["cell"], int(ids.get("seed", 0)), args.trial, extra)
+        preview(study, ids["cell"], seed, args.trial, extra)
     else:
-        run(study, ids["cell"], int(ids.get("seed", 0)), args.trial, extra)
+        run(study, ids["cell"], seed, args.trial, extra)
 
 
 if __name__ == "__main__":
