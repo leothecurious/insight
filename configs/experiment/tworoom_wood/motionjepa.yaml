@@ -1,0 +1,5 @@
+# @package _global_
+# Compared with lewm: MotionJEPA's released loss and weights, SIGReg 0.25 among them.
+defaults:
+  - /experiment/tworoom_wood/lewm
+  - override /loss: motionjepa

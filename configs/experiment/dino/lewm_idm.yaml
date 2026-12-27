@@ -1,0 +1,5 @@
+# @package _global_
+# The Dino training recipe with LeWM and inverse dynamics.
+defaults:
+  - /experiment/dino/base
+  - /experiment/inverse_dynamics/lewm_idm

@@ -13,7 +13,16 @@ CUDA_VISIBLE_DEVICES=0 uv run --project . wandb agent <entity>/<project>/<sweep 
 
 A study is one sweep. Rerun failed cells with `study.py run`, or start a new sweep with `--cells`. Agents share a queue; small toy runs can fit several agents on one GPU, each with its own data loader workers. Push-T runs already fill a GPU.
 
-Run a cell by hand without W&B: `uv run scripts/study.py run sobal_dot cell=msl_dot_clean seed=0`. Hyperparameter tuning uses a native W&B sweep running `study.py run ... --trial` for one cell, scored on a validation metric such as `measure/val/rollout_probe.r`. Change the cell in the sweep file to tune another: `wandb sweep -e <entity> -p <project> configs/sweep/sobal_lr.yaml`. Trial names are `<cell>_<W&B run id>`.
+Run a cell by hand without W&B: `uv run scripts/study.py run sobal_dot cell=msl_dot_chg15 seed=0`. Hyperparameter tuning uses a native W&B sweep running `study.py run ... --trial` for one cell, scored on a validation metric such as `measure/val/rollout_probe.r`. Change the cell in the sweep file to tune another: `wandb sweep -e <entity> -p <project> configs/sweep/sobal_lr.yaml`. Trial names are `<cell>_<W&B run id>`.
+
+## Dino lamp arms
+
+The `dino_lamp` study trains PLDM with and without inverse dynamics (seed 0) and LeWM (seed 1) under the lamp-off, coupled and replayed lamps; LeWM without inverse dynamics has no lamp-off arm. Each cell's lamp selects its training, validation and measurement files ([recording commands](experiments.md#capped-dino-files)). Measurement also needs the bank, `dino_bank.npz`, in the datasets directory.
+
+```bash
+uv run scripts/study.py run dino_lamp cell=lewm_dino_idm025_coupled seed=1 --dry-run
+uv run scripts/study.py sweep dino_lamp
+```
 
 ## Dino paired observation prediction
 

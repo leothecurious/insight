@@ -12,4 +12,4 @@ Cells can optionally name `comparator` and `intent` in their study config. Previ
 uv run scripts/study.py run sobal_dot cell=pmsl_dot_fixed15 --dry-run
 ```
 
-This compares against `gmsl_dot_fixed15` and shows both the observation loss weight and latent prediction weight changes. Multiple differences are displayed together; metadata documents the intent and does not change the run.
+This compares against `gmsl_dot_fixed15_beta45.6` and shows the latent prediction weight change. Multiple differences are displayed together; metadata documents the intent and does not change the run.

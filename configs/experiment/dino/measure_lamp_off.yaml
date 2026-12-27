@@ -1,0 +1,13 @@
+# @package _global_
+# measure_development on the lamp-off files, with windows from any start.
+defaults:
+  - /experiment/dino/measure_development
+
+data:
+  measure:
+    files: [fit_off.h5, held_off.h5]
+windows:
+  start: any_start
+reversals:
+  lamps: ["off"]
+  batch_size: 16

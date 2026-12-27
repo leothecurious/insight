@@ -1,0 +1,13 @@
+# @package _global_
+# measure_development on the files of the coupled lamp, with windows from any start.
+defaults:
+  - /experiment/dino/measure_development
+
+data:
+  measure:
+    files: [fit_coupled.h5, held_coupled.h5]
+windows:
+  start: any_start
+reversals:
+  lamps: [coupled, "off"]
+  batch_size: 16
