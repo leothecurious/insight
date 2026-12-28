@@ -1,0 +1,5 @@
+# @package _global_
+# LeWM with inverse dynamics and next-image prediction.
+defaults:
+  - /experiment/dino/base
+  - override /loss: grounded_inverse_dynamics

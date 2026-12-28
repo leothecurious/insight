@@ -76,3 +76,33 @@ def inverse_dynamics(
         + inverse_weight * output["inverse_loss"]
     )
     return log_step(self, stage, output, emb)
+
+
+def grounded_inverse_dynamics(
+    self: Module,
+    batch: dict[str, Any],
+    stage: str,
+    *,
+    history_size: int,
+    num_preds: int,
+    sigreg_weight: float,
+    inverse_weight: float,
+    beta: float,
+) -> dict[str, Any]:
+    """Inverse dynamics with next-image prediction from the same LeWM predictions."""
+    from insight.losses.lewm import _pixel_mse_stepwise
+
+    output, emb, pred_emb = observed_predictions(self.model, batch, history_size, num_preds)
+    output["sigreg_loss"] = self.sigreg(sigreg_embeddings(emb, False))
+    pred_action = self.inverse_head(emb[:, :-1], emb[:, 1:])
+    output["inverse_loss"] = (pred_action - batch["action"][:, :-1]).pow(2).mean()
+    output["pixel_loss"] = _pixel_mse_stepwise(
+        self.decoder, pred_emb, batch["pixels"][:, num_preds:]
+    )
+    output["loss"] = (
+        output["pred_loss"]
+        + sigreg_weight * output["sigreg_loss"]
+        + inverse_weight * output["inverse_loss"]
+        + beta * output["pixel_loss"]
+    )
+    return log_step(self, stage, output, emb)

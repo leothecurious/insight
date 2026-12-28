@@ -1,0 +1,23 @@
+forward:
+  _target_: insight.losses.inverse_dynamics.grounded_inverse_dynamics
+  _partial_: true
+  history_size: ${wm.history_size}
+  num_preds: ${wm.num_preds}
+  sigreg_weight: 0.09
+  inverse_weight: 0.25
+  beta: 10
+regularizers:
+  sigreg:
+    _target_: stable_worldmodel.wm.loss.SIGReg
+modules:
+  inverse_head:
+    _target_: insight.losses.inverse_dynamics.InverseDynamicsHead
+    latent_dim: ${embed_dim}
+    action_dim: ${model.action_encoder.input_dim}
+    hidden_dim: 512
+    depth: 2
+  decoder:
+    _target_: stable_pretraining.backbone.CNNImageDecoder
+    embed_dim: ${embed_dim}
+    img_size: ${img_size}
+    start_size: 7
