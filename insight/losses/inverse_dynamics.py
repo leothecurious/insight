@@ -63,9 +63,10 @@ def inverse_dynamics(
     sigreg_weight: float,
     inverse_weight: float,
     sigreg_flat: bool = False,
+    beta: float = 0.0,
 ) -> dict[str, Any]:
     """``lewm``'s loss plus ``inverse_weight`` times the head's squared error on the executed actions."""
-    output, emb, _ = observed_predictions(self.model, batch, history_size, num_preds)
+    output, emb, pred_emb = observed_predictions(self.model, batch, history_size, num_preds)
     output["sigreg_loss"] = self.sigreg(sigreg_embeddings(emb, sigreg_flat))
     # Action t carries frame t to frame t + 1, so the window's last action has no pair.
     pred_action = self.inverse_head(emb[:, :-1], emb[:, 1:])
@@ -75,4 +76,11 @@ def inverse_dynamics(
         + sigreg_weight * output["sigreg_loss"]
         + inverse_weight * output["inverse_loss"]
     )
+    if beta:
+        from insight.losses.lewm import _pixel_mse_stepwise
+
+        output["pixel_loss"] = _pixel_mse_stepwise(
+            self.decoder, pred_emb, batch["pixels"][:, num_preds:]
+        )
+        output["loss"] = output["loss"] + beta * output["pixel_loss"]
     return log_step(self, stage, output, emb)
