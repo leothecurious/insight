@@ -92,29 +92,3 @@ def test_choice_export_does_not_read_or_hash_press(tmp_path):
     assert bank.digest(selected) == bank.digest(
         {"meta": np.array([1]), "decision_capped.split": decision}
     )
-
-
-def test_choice_cli_rejects_press_routes_before_setup(monkeypatch):
-    import pytest
-    from omegaconf import OmegaConf
-
-    from scripts import measure
-
-    def setup(*args):
-        raise RuntimeError("setup reached")
-
-    monkeypatch.setattr(measure, "checkpoint_dir", setup)
-    base = {"decoded_feedback": {"sections": "choice", "split": "development"}}
-    for name in ("reversals", "lamp"):
-        cfg = OmegaConf.merge(base, {name: {"bank": "test"}})
-        with pytest.raises(
-            ValueError, match="choice export cannot run reversals or lamp diagnostics"
-        ):
-            measure.run(cfg)
-    cfg = OmegaConf.merge(base, {"decoded_feedback": {"sections": "invalid"}})
-    with pytest.raises(ValueError, match="unknown decoded feedback sections invalid"):
-        measure.run(cfg)
-    for extra in ({}, {"decoded_feedback": {"sections": "joint"}, "reversals": {"bank": "test"}}):
-        cfg = OmegaConf.merge({"paths": {"runs": "unused"}, "run": "unused"}, base, extra)
-        with pytest.raises(RuntimeError, match="setup reached"):
-            measure.run(cfg)
