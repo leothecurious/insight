@@ -75,11 +75,21 @@ def test_decoded_feedback_is_sensitive_to_history_and_reencoding():
     np.testing.assert_allclose(swapped_feedback, feedback[:, [1, 0]])
 
 
-def test_choice_bank_does_not_read_press(tmp_path, monkeypatch):
-    from insight.data import reversals as bank
+def test_choice_export_does_not_read_or_hash_press(tmp_path, monkeypatch):
+    import json
+    from types import SimpleNamespace
+
+    from omegaconf import OmegaConf
+
+    from insight.envs import dino
+    from insight.metrics import decoded_feedback
+    from scripts import measure
 
     path = tmp_path / "bank.npz"
-    np.savez(path, meta=np.array([1]), **{"decision_capped.split": [0], "press_capped.split": [1]})
+    ctx = np.zeros((1, 1, 3, 14))
+    ctx[..., dino.CEILING] = 0.5
+    meta = np.frombuffer(json.dumps({"spec": {"size": 112}}).encode(), np.uint8)
+    np.savez(path, meta=meta, **{"decision_capped.ctx": ctx, "press_capped.ctx": ctx})
     getitem = np.lib.npyio.NpzFile.__getitem__
 
     def guarded(archive, key):
@@ -87,10 +97,55 @@ def test_choice_bank_does_not_read_press(tmp_path, monkeypatch):
             raise AssertionError("press data was opened")
         return getitem(archive, key)
 
+    def digest(path):
+        if path.name == "bank.npz":
+            raise AssertionError("full bank was hashed")
+        return "decoder hash"
+
+    def export(model, decoder, bank, *args, **kwargs):
+        assert set(bank) == {"meta", "decision_capped.ctx"}
+        assert kwargs["sections"] == "choice"
+        assert "bank_sha256" not in kwargs["provenance"]
+        return {"ok": True}
+
     monkeypatch.setattr(np.lib.npyio.NpzFile, "__getitem__", guarded)
-    selected = bank.load(path, sections=["decision_capped"])
-    assert set(selected) == {"meta", "decision_capped.split"}
-    assert bank.digest(selected)
+    monkeypatch.setattr(measure, "digest", digest)
+    monkeypatch.setattr(measure.swm.data.utils, "get_cache_dir", lambda *a, **k: tmp_path)
+    monkeypatch.setattr(measure.swm.wm.utils, "load_pretrained", lambda *a, **k: None)
+    monkeypatch.setattr(decoded_feedback, "measure_decoded_feedback", export)
+    cfg = OmegaConf.create(
+        {
+            "weights": "model.pt",
+            "run": "run",
+            "paths": {"runs": "x", "data": "x"},
+            "device": "cpu",
+            "decoded_feedback": {
+                "bank": "bank",
+                "split": "development",
+                "sections": "choice",
+                "families": None,
+                "batch_size": 1,
+                "output": None,
+            },
+        }
+    )
+    train = OmegaConf.create(
+        {
+            "model": {"_target_": "stable_worldmodel.wm.lewm.LeWM", "predictor": {"num_frames": 3}},
+            "data": {
+                "frames": {"env": "Dino", "size": 112, "kwargs": {"ceiling": [0, 1]}},
+                "dataset": {},
+                "ids": {},
+            },
+            "wm": {"history_size": 3},
+        }
+    )
+    ds = SimpleNamespace(gpu_transform=None, transform=None)
+    sections = measure.check_decoded_feedback_sections(cfg)
+    result = measure.measure_decoded_feedback(
+        cfg, train, None, ds, tmp_path / "model.pt", "hash", None, None, sections
+    )
+    assert result == {"ok": True}
 
 
 def test_choice_cli_rejects_press_routes_before_setup(monkeypatch):

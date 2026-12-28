@@ -28,6 +28,7 @@ from insight.data.build import build
 from insight.data.frames import frame_columns
 from insight.envs import dino
 from insight.metrics import data, lamp, pairs, predictor, reversals, stimuli, suite
+from insight.metrics.decoded_feedback import validate_sections
 from insight.metrics.latents import Latents, extract
 from insight.provenance import append_record, dataset_hashes, digest, revision, source_digest
 
@@ -293,15 +294,16 @@ def measure_lamp(cfg, train, model, lat, ds, records_stem, checkpoint_hash, held
 def check_decoded_feedback_sections(cfg):
     feedback = cfg.get("decoded_feedback")
     if not feedback:
-        return
-    sections = feedback.get("sections", "joint")
-    if sections not in ("joint", "choice"):
-        raise ValueError(f"unknown decoded feedback sections {sections}")
+        return None
+    sections = validate_sections(feedback.get("sections", "joint"))
     if sections == "choice" and (cfg.get("reversals") or cfg.get("lamp")):
         raise ValueError("choice export cannot run reversals or lamp diagnostics")
+    return sections
 
 
-def measure_decoded_feedback(cfg, train, model, ds, weights_path, checkpoint_hash, files, inputs):
+def measure_decoded_feedback(
+    cfg, train, model, ds, weights_path, checkpoint_hash, files, inputs, sections
+):
     """Export aligned native and decoded-image feedback artifacts for capped Dino."""
     if not cfg.get("decoded_feedback"):
         return None
@@ -329,7 +331,6 @@ def measure_decoded_feedback(cfg, train, model, ds, weights_path, checkpoint_has
         Path(swm.data.utils.get_cache_dir(cfg.paths.data, sub_folder="datasets"))
         / f"{cfg.decoded_feedback.bank}.npz"
     )
-    sections = cfg.decoded_feedback.get("sections", "joint")
     bank_data = bank.load(bank_path, sections=["decision_capped"] if sections == "choice" else None)
     checked = ("decision",) if sections == "choice" else ("decision", "press")
     if reversals.check_frames(train.data.frames, ["off"], bank_data, sections=checked) != "capped":
@@ -360,7 +361,7 @@ def measure_decoded_feedback(cfg, train, model, ds, weights_path, checkpoint_has
 
 @hydra.main(version_base=None, config_path="../configs", config_name="measure")
 def run(cfg):
-    check_decoded_feedback_sections(cfg)
+    sections = check_decoded_feedback_sections(cfg)
     if cfg.get("pred_copy") and cfg.embedding != "projector":
         raise ValueError("pred_copy requires embedding=projector")
     run_dir = checkpoint_dir(cfg.paths.runs, cfg.run)
@@ -478,6 +479,7 @@ def run(cfg):
             checkpoint_hash,
             files,
             inputs,
+            sections,
         )
         if decoded is not None:
             metrics["decoded_feedback"] = {
