@@ -511,18 +511,23 @@ def test_inverse_dynamics_scores_action_t_on_the_pair_t_t_plus_one_and_trains_ev
 def test_displacement_inverse_dynamics_uses_next_minus_current_and_aligned_action():
     """Reversed displacement or an off-by-one target silently trains a different objective."""
     module, batch, _, forward = loss_module("+experiment=inverse_dynamics/lewm_displacement")
+    dim = module.inverse_head.net[0].in_features
+    module.inverse_head.net = torch.nn.Linear(dim, 2, bias=False)
+    with torch.no_grad():
+        module.inverse_head.net.weight.zero_()
+        module.inverse_head.net.weight[0, 0] = 1
+        module.inverse_head.net.weight[1, 1] = 1
     output = forward(module, batch, "fit")
     emb = output["emb"]
-    displacement = emb[:, 1:] - emb[:, :-1]
-    expected = (module.inverse_head.net(displacement) - batch["action"][:, :-1]).square().mean()
+    expected = sum(
+        (emb[b, t + 1, k] - emb[b, t, k] - batch["action"][b, t, k]) ** 2
+        for b in range(emb.shape[0])
+        for t in range(emb.shape[1] - 1)
+        for k in range(2)
+    ) / (emb.shape[0] * (emb.shape[1] - 1) * 2)
     torch.testing.assert_close(output["inverse_loss"], expected)
-    current = emb[:, :-1].detach().requires_grad_()
-    next_ = emb[:, 1:].detach().requires_grad_()
-    grad = torch.autograd.grad(
-        module.inverse_head(current, next_).square().mean(), (current, next_)
-    )
-    assert all(g.abs().sum() > 0 for g in grad)
-    torch.testing.assert_close(grad[0], -grad[1])
+    grad = torch.autograd.grad(output["inverse_loss"], emb)[0]
+    assert (grad.abs().sum((0, 2)) > 0).all()
 
 
 def test_pldm_temporal_covariance_ignores_offsets_that_do_not_vary_over_time():
