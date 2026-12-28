@@ -301,6 +301,12 @@ def check_decoded_feedback_sections(cfg):
     return sections
 
 
+def load_decoded_feedback_bank(path, sections):
+    bank_data = bank.load(path, sections=["decision_capped"] if sections == "choice" else None)
+    provenance = {"bank_sha256": digest(path)} if sections == "joint" else {}
+    return bank_data, provenance
+
+
 def measure_decoded_feedback(
     cfg, train, model, ds, weights_path, checkpoint_hash, files, inputs, sections
 ):
@@ -331,7 +337,7 @@ def measure_decoded_feedback(
         Path(swm.data.utils.get_cache_dir(cfg.paths.data, sub_folder="datasets"))
         / f"{cfg.decoded_feedback.bank}.npz"
     )
-    bank_data = bank.load(bank_path, sections=["decision_capped"] if sections == "choice" else None)
+    bank_data, bank_provenance = load_decoded_feedback_bank(bank_path, sections)
     checked = ("decision",) if sections == "choice" else ("decision", "press")
     if reversals.check_frames(train.data.frames, ["off"], bank_data, sections=checked) != "capped":
         raise ValueError("decoded_feedback requires capped Dino training frames")
@@ -352,7 +358,7 @@ def measure_decoded_feedback(
         provenance={
             "model_sha256": checkpoint_hash,
             "decoder_sha256": digest(decoder_path),
-            **({"bank_sha256": digest(bank_path)} if sections == "joint" else {}),
+            **bank_provenance,
             "measure_files": [str(Path(f)) for f in files] if files else None,
             **({"training_inputs": inputs} if inputs is not None else {}),
         },
