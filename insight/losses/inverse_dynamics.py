@@ -7,6 +7,8 @@ pair.
 
 The input and the head follow action-contrastive-jepa (MIT) at 2c3716c: ``train.py``'s
 ``masked_transition_forward`` and ``module.py``'s ``InverseDynamics``, config ``lewm_masked``.
+The optional displacement input follows Delta-JEPA's input ablation, Table 2
+(https://arxiv.org/html/2606.31232v1).
 """
 
 from __future__ import annotations
@@ -37,9 +39,13 @@ class InverseDynamicsHead(nn.Module):
         depth=2,
         norm_fn=nn.LayerNorm,
         act_fn=nn.GELU,
+        input_mode="concat",
     ):
         super().__init__()
-        layers, dim = [], 2 * latent_dim
+        if input_mode not in {"concat", "displacement"}:
+            raise ValueError(f"Unknown inverse head input mode: {input_mode}")
+        self.input_mode = input_mode
+        layers, dim = [], latent_dim * (2 if input_mode == "concat" else 1)
         for i in range(depth):
             layers.append(nn.Linear(dim, hidden_dim))
             dim = hidden_dim
@@ -50,7 +56,8 @@ class InverseDynamicsHead(nn.Module):
         self.net = nn.Sequential(*layers)
 
     def forward(self, z_t, z_next):
-        return self.net(torch.cat([z_t, z_next], dim=-1))
+        x = torch.cat([z_t, z_next], dim=-1) if self.input_mode == "concat" else z_next - z_t
+        return self.net(x)
 
 
 def inverse_dynamics(
