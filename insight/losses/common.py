@@ -2,11 +2,14 @@
 
 import torch
 import torch.nn.functional as F
+from einops import rearrange
 
 
 def sigreg_embeddings(emb, flat):
     """Group frame embeddings for SIGReg, optionally pooling time with batch."""
-    return emb.flatten(0, 1).unsqueeze(0) if flat else emb.transpose(0, 1)
+    if flat:
+        return rearrange(emb, "b t d -> 1 (b t) d")
+    return rearrange(emb, "b t d -> t b d")
 
 
 def observed_predictions(model, batch, history_size, num_preds, *, detach_target=False):

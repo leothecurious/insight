@@ -529,14 +529,10 @@ def test_flat_sigreg_pools_all_frames_for_plain_and_inverse_lewm():
             torch.manual_seed(42)
             output = forward(module, batch, "fit")
             emb = output["emb"]
-            grouped = torch.cat(
-                [emb[b, t : t + 1] for b in range(emb.shape[0]) for t in range(emb.shape[1])]
-            )
             if flat:
-                grouped = grouped.unsqueeze(0)
+                expected_grouping = emb.flatten(0, 1).unsqueeze(0)
             else:
-                grouped = torch.stack([emb[:, t] for t in range(emb.shape[1])])
-            module.model.eval()
+                expected_grouping = emb.transpose(0, 1)
             torch.manual_seed(42)
-            expected = module.sigreg(grouped)
+            expected = module.sigreg(expected_grouping)
             torch.testing.assert_close(output["sigreg_loss"], expected)
