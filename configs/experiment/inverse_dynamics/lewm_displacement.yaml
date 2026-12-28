@@ -1,0 +1,9 @@
+# @package _global_
+# Compared with lewm_idm: decode the action from z_next - z_t. The first head layer has
+# embed_dim * 512 fewer weights; hidden widths, inverse weight and SIGReg weight are unchanged.
+defaults:
+  - /experiment/inverse_dynamics/lewm_idm
+loss:
+  modules:
+    inverse_head:
+      input_mode: displacement
