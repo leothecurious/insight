@@ -63,9 +63,10 @@ def inverse_dynamics(
     sigreg_weight: float,
     inverse_weight: float,
     sigreg_flat: bool = False,
+    beta: float = 0.0,
 ) -> dict[str, Any]:
     """``lewm``'s loss plus ``inverse_weight`` times the head's squared error on the executed actions."""
-    output, emb, _ = observed_predictions(self.model, batch, history_size, num_preds)
+    output, emb, pred_emb = observed_predictions(self.model, batch, history_size, num_preds)
     output["sigreg_loss"] = self.sigreg(sigreg_embeddings(emb, sigreg_flat))
     # Action t carries frame t to frame t + 1, so the window's last action has no pair.
     pred_action = self.inverse_head(emb[:, :-1], emb[:, 1:])
@@ -75,34 +76,11 @@ def inverse_dynamics(
         + sigreg_weight * output["sigreg_loss"]
         + inverse_weight * output["inverse_loss"]
     )
-    return log_step(self, stage, output, emb)
+    if beta:
+        from insight.losses.lewm import _pixel_mse_stepwise
 
-
-def grounded_inverse_dynamics(
-    self: Module,
-    batch: dict[str, Any],
-    stage: str,
-    *,
-    history_size: int,
-    num_preds: int,
-    sigreg_weight: float,
-    inverse_weight: float,
-    beta: float,
-) -> dict[str, Any]:
-    """Inverse dynamics with next-image prediction from the same LeWM predictions."""
-    from insight.losses.lewm import _pixel_mse_stepwise
-
-    output, emb, pred_emb = observed_predictions(self.model, batch, history_size, num_preds)
-    output["sigreg_loss"] = self.sigreg(sigreg_embeddings(emb, False))
-    pred_action = self.inverse_head(emb[:, :-1], emb[:, 1:])
-    output["inverse_loss"] = (pred_action - batch["action"][:, :-1]).pow(2).mean()
-    output["pixel_loss"] = _pixel_mse_stepwise(
-        self.decoder, pred_emb, batch["pixels"][:, num_preds:]
-    )
-    output["loss"] = (
-        output["pred_loss"]
-        + sigreg_weight * output["sigreg_loss"]
-        + inverse_weight * output["inverse_loss"]
-        + beta * output["pixel_loss"]
-    )
+        output["pixel_loss"] = _pixel_mse_stepwise(
+            self.decoder, pred_emb, batch["pixels"][:, num_preds:]
+        )
+        output["loss"] = output["loss"] + beta * output["pixel_loss"]
     return log_step(self, stage, output, emb)

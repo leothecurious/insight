@@ -1,5 +1,14 @@
 # @package _global_
 # LeWM with inverse dynamics and next-image prediction.
 defaults:
-  - /experiment/dino/base
-  - override /loss: grounded_inverse_dynamics
+  - /experiment/dino/lewm_idm
+
+loss:
+  forward:
+    beta: 10
+  modules:
+    decoder:
+      _target_: stable_pretraining.backbone.CNNImageDecoder
+      embed_dim: ${embed_dim}
+      img_size: ${img_size}
+      start_size: 7
