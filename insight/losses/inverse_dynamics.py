@@ -56,7 +56,11 @@ class InverseDynamicsHead(nn.Module):
         self.net = nn.Sequential(*layers)
 
     def forward(self, z_t, z_next):
-        x = torch.cat([z_t, z_next], dim=-1) if self.input_mode == "concat" else z_next - z_t
+        x = (
+            torch.cat([z_t, z_next], dim=-1)
+            if getattr(self, "input_mode", "concat") == "concat"
+            else z_next - z_t
+        )
         return self.net(x)
 
 
