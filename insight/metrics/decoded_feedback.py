@@ -96,6 +96,12 @@ def decoded_feedback_rollout(model, decoder, roller, context, own, candidates):
     return tuple(np.concatenate([part[i] for part in outputs], axis=0) for i in range(3))
 
 
+def validate_sections(sections):
+    if sections not in ("joint", "choice"):
+        raise ValueError(f"unknown decoded feedback sections {sections}")
+    return sections
+
+
 def measure_decoded_feedback(
     model,
     decoder,
@@ -105,6 +111,7 @@ def measure_decoded_feedback(
     ids,
     *,
     split="development",
+    sections="joint",
     families=None,
     device="cuda",
     batch_size=32,
@@ -123,23 +130,30 @@ def measure_decoded_feedback(
         raise ValueError("decoded feedback requires an output directory")
     if split not in bank_lib.SPLITS:
         raise ValueError(f"unknown split {split}")
+    validate_sections(sections)
+    if sections == "choice" and any(
+        k != "meta" and not k.startswith("decision_capped.") for k in bank
+    ):
+        raise ValueError("choice export requires a decision-only bank")
     if families is not None and families <= 0:
         raise ValueError("decoded feedback families must be positive")
     if batch_size <= 0:
         raise ValueError("decoded feedback batch_size must be positive")
     part = bank_lib.section(bank, "decision_capped")
-    press = bank_lib.section(bank, "press_capped")
     split_id = bank_lib.SPLITS.index(split)
     keep = (part["split"] == split_id) & (part["kind"] == bank_lib.KINDS.index("crossed"))
-    pkeep = press["split"] == split_id
     selected = np.unique(part["family"][keep])[:families]
-    selected_press = np.unique(press["family"][pkeep])[:families]
     keep &= np.isin(part["family"], selected)
-    pkeep &= np.isin(press["family"], selected_press)
+    if sections == "joint":
+        press = bank_lib.section(bank, "press_capped")
+        pkeep = press["split"] == split_id
+        selected_press = np.unique(press["family"][pkeep])[:families]
+        pkeep &= np.isin(press["family"], selected_press)
+        press_indices = np.flatnonzero(pkeep)
+        if not len(press_indices):
+            raise ValueError("no capped press families match the requested split")
     if not keep.any():
         raise ValueError("no capped decision families match the requested split")
-    if not pkeep.any():
-        raise ValueError("no capped press families match the requested split")
     condition_roller = Roller(model, transform, normalize, ids, device, batch_size).for_condition(
         "off"
     )
@@ -239,85 +253,91 @@ def measure_decoded_feedback(
                 ).numpy(),
             },
         )
-    for i in np.flatnonzero(pkeep):
-        context = torch.as_tensor(press["ctx"][i])
-        own = np.repeat(press["ctx_actions"][i][None], context.shape[0], axis=0)
-        step = int(np.max(press["step"][i]))
-        jump = press["base"][i].copy()
-        jump[np.arange(jump.shape[0]), press["step"][i] - 1] = 1
-        candidate_actions = np.stack([jump, press["base"][i]], axis=1)
-        candidates = torch.as_tensor(
-            np.repeat(
-                candidate_actions.reshape(-1, jump.shape[-1])[None, ..., :step],
-                context.shape[0],
-                axis=0,
-            )
-        )
-        fresh = torch.as_tensor(press["fresh"][i])
-        fresh_last = fresh[:, :, -1].reshape(-1, fresh.shape[-1])
-        fresh_actual = _render(condition_roller, fresh)
-        before = fresh_last.repeat_interleave(2, dim=0)
-        action = torch.zeros((before.shape[0], 1), dtype=before.dtype)
-        action[::2, 0] = 1.0
-        after = bank_lib.simulate(bank_lib.environment(True), before, action)[:, 0]
-        simulated_height = after[:, d.DINO_Y].numpy().reshape(fresh.shape[0], fresh.shape[1], 2)
-        np.testing.assert_allclose(simulated_height, press["height"][i], rtol=0, atol=1e-6)
-        actual_hearts = bank_lib.hearts_of(after).numpy().reshape(*fresh.shape[:2], 2)
-        after_actual = _render(condition_roller, after).reshape(
-            *fresh.shape[:2], 2, *fresh_actual.shape[3:]
-        )
-        fresh_context = fresh.reshape(-1, *fresh.shape[2:])
-        fresh_own = torch.as_tensor(press["fresh_actions"][i]).repeat(fresh.shape[0], 1)
-        fresh_candidates = torch.tensor([[[1], [0]]], dtype=torch.long).repeat(
-            fresh_context.shape[0], 1, 1
-        )
-        fresh_native, fresh_feedback, fresh_images = decoded_feedback_rollout(
-            model, decoder, condition_roller, fresh_context, fresh_own, fresh_candidates
-        )
-        fresh_native_images = _decode(decoder, fresh_native[:, :, 3], device, batch_size).reshape(
-            *fresh.shape[:2], 2, *fresh_images.shape[3:]
-        )
-        fresh_feedback_images = fresh_images.reshape(*fresh.shape[:2], 2, *fresh_images.shape[3:])
-        save_case(
-            "press",
-            i,
-            context,
-            own,
-            candidates,
-            {
-                "family": press["family"][i],
-                "template": press["template"][i],
-                "step": press["step"][i],
-                "fork_index": press["step"][i],
-                "true_height": press["height"][i],
-            },
-            press["step"][i],
-            {
-                "fresh_actual": fresh_actual,
-                "actual_selected": after_actual,
-                "actual_hearts": actual_hearts,
-                "candidate_actions": candidate_actions[:, :, :step],
-                "context_actions": press["ctx_actions"][i],
-                "fresh_actions": press["fresh_actions"][i],
-                "stratum": press["stratum"][i],
-                "ceilings": press["ceilings"][i],
-                "world_order": np.arange(fresh.shape[0]),
-                "initial_hearts": bank_lib.hearts_of(fresh[:, :, -1]).numpy(),
-                "fresh_native": fresh_native.reshape(*fresh.shape[:2], 2, 4, -1),
-                "fresh_feedback": fresh_feedback.reshape(*fresh.shape[:2], 2, 4, -1),
-                "fresh_native_images": fresh_native_images,
-                "fresh_feedback_images": fresh_feedback_images,
-            },
-        )
     manifest = {
         "bank_digest": bank_lib.digest(bank),
         "split": split,
         "families": selected.tolist(),
-        "press_families": selected_press.tolist(),
         "decision_kind": "crossed",
         "lamp": "off",
         "records": records,
     }
+    if sections == "choice":
+        manifest["bank_digest_scope"] = ["decision_capped", "meta"]
+        manifest["sections"] = "choice"
+    else:
+        for i in press_indices:
+            context = torch.as_tensor(press["ctx"][i])
+            own = np.repeat(press["ctx_actions"][i][None], context.shape[0], axis=0)
+            step = int(np.max(press["step"][i]))
+            jump = press["base"][i].copy()
+            jump[np.arange(jump.shape[0]), press["step"][i] - 1] = 1
+            candidate_actions = np.stack([jump, press["base"][i]], axis=1)
+            candidates = torch.as_tensor(
+                np.repeat(
+                    candidate_actions.reshape(-1, jump.shape[-1])[None, ..., :step],
+                    context.shape[0],
+                    axis=0,
+                )
+            )
+            fresh = torch.as_tensor(press["fresh"][i])
+            fresh_last = fresh[:, :, -1].reshape(-1, fresh.shape[-1])
+            fresh_actual = _render(condition_roller, fresh)
+            before = fresh_last.repeat_interleave(2, dim=0)
+            action = torch.zeros((before.shape[0], 1), dtype=before.dtype)
+            action[::2, 0] = 1.0
+            after = bank_lib.simulate(bank_lib.environment(True), before, action)[:, 0]
+            simulated_height = after[:, d.DINO_Y].numpy().reshape(fresh.shape[0], fresh.shape[1], 2)
+            np.testing.assert_allclose(simulated_height, press["height"][i], rtol=0, atol=1e-6)
+            actual_hearts = bank_lib.hearts_of(after).numpy().reshape(*fresh.shape[:2], 2)
+            after_actual = _render(condition_roller, after).reshape(
+                *fresh.shape[:2], 2, *fresh_actual.shape[3:]
+            )
+            fresh_context = fresh.reshape(-1, *fresh.shape[2:])
+            fresh_own = torch.as_tensor(press["fresh_actions"][i]).repeat(fresh.shape[0], 1)
+            fresh_candidates = torch.tensor([[[1], [0]]], dtype=torch.long).repeat(
+                fresh_context.shape[0], 1, 1
+            )
+            fresh_native, fresh_feedback, fresh_images = decoded_feedback_rollout(
+                model, decoder, condition_roller, fresh_context, fresh_own, fresh_candidates
+            )
+            fresh_native_images = _decode(
+                decoder, fresh_native[:, :, 3], device, batch_size
+            ).reshape(*fresh.shape[:2], 2, *fresh_images.shape[3:])
+            fresh_feedback_images = fresh_images.reshape(
+                *fresh.shape[:2], 2, *fresh_images.shape[3:]
+            )
+            save_case(
+                "press",
+                i,
+                context,
+                own,
+                candidates,
+                {
+                    "family": press["family"][i],
+                    "template": press["template"][i],
+                    "step": press["step"][i],
+                    "fork_index": press["step"][i],
+                    "true_height": press["height"][i],
+                },
+                press["step"][i],
+                {
+                    "fresh_actual": fresh_actual,
+                    "actual_selected": after_actual,
+                    "actual_hearts": actual_hearts,
+                    "candidate_actions": candidate_actions[:, :, :step],
+                    "context_actions": press["ctx_actions"][i],
+                    "fresh_actions": press["fresh_actions"][i],
+                    "stratum": press["stratum"][i],
+                    "ceilings": press["ceilings"][i],
+                    "world_order": np.arange(fresh.shape[0]),
+                    "initial_hearts": bank_lib.hearts_of(fresh[:, :, -1]).numpy(),
+                    "fresh_native": fresh_native.reshape(*fresh.shape[:2], 2, 4, -1),
+                    "fresh_feedback": fresh_feedback.reshape(*fresh.shape[:2], 2, 4, -1),
+                    "fresh_native_images": fresh_native_images,
+                    "fresh_feedback_images": fresh_feedback_images,
+                },
+            )
+        manifest["press_families"] = selected_press.tolist()
     if provenance:
         manifest["provenance"] = provenance
     manifest_path = root / "decoded_feedback_manifest.json"

@@ -28,6 +28,7 @@ from insight.data.build import build
 from insight.data.frames import frame_columns
 from insight.envs import dino
 from insight.metrics import data, lamp, pairs, predictor, reversals, stimuli, suite
+from insight.metrics.decoded_feedback import validate_sections
 from insight.metrics.latents import Latents, extract
 from insight.provenance import append_record, dataset_hashes, digest, revision, source_digest
 
@@ -290,7 +291,25 @@ def measure_lamp(cfg, train, model, lat, ds, records_stem, checkpoint_hash, held
     return {"records": str(output), "spread": result["spread"]}
 
 
-def measure_decoded_feedback(cfg, train, model, ds, weights_path, checkpoint_hash, files, inputs):
+def check_decoded_feedback_sections(cfg):
+    feedback = cfg.get("decoded_feedback")
+    if not feedback:
+        return None
+    sections = validate_sections(feedback.get("sections", "joint"))
+    if sections == "choice" and (cfg.get("reversals") or cfg.get("lamp")):
+        raise ValueError("choice export cannot run reversals or lamp diagnostics")
+    return sections
+
+
+def load_decoded_feedback_bank(path, sections):
+    bank_data = bank.load(path, sections=["decision_capped"] if sections == "choice" else None)
+    provenance = {"bank_sha256": digest(path)} if sections == "joint" else {}
+    return bank_data, provenance
+
+
+def measure_decoded_feedback(
+    cfg, train, model, ds, weights_path, checkpoint_hash, files, inputs, sections
+):
     """Export aligned native and decoded-image feedback artifacts for capped Dino."""
     if not cfg.get("decoded_feedback"):
         return None
@@ -318,8 +337,9 @@ def measure_decoded_feedback(cfg, train, model, ds, weights_path, checkpoint_has
         Path(swm.data.utils.get_cache_dir(cfg.paths.data, sub_folder="datasets"))
         / f"{cfg.decoded_feedback.bank}.npz"
     )
-    bank_data = bank.load(bank_path)
-    if reversals.check_frames(train.data.frames, ["off"], bank_data) != "capped":
+    bank_data, bank_provenance = load_decoded_feedback_bank(bank_path, sections)
+    checked = ("decision",) if sections == "choice" else ("decision", "press")
+    if reversals.check_frames(train.data.frames, ["off"], bank_data, sections=checked) != "capped":
         raise ValueError("decoded_feedback requires capped Dino training frames")
     return export_feedback(
         model,
@@ -329,6 +349,7 @@ def measure_decoded_feedback(cfg, train, model, ds, weights_path, checkpoint_has
         ds.transform,
         OmegaConf.to_container(train.data.ids),
         split=cfg.decoded_feedback.split,
+        sections=sections,
         families=cfg.decoded_feedback.families,
         device=cfg.device,
         batch_size=cfg.decoded_feedback.batch_size,
@@ -337,7 +358,7 @@ def measure_decoded_feedback(cfg, train, model, ds, weights_path, checkpoint_has
         provenance={
             "model_sha256": checkpoint_hash,
             "decoder_sha256": digest(decoder_path),
-            "bank_sha256": digest(bank_path),
+            **bank_provenance,
             "measure_files": [str(Path(f)) for f in files] if files else None,
             **({"training_inputs": inputs} if inputs is not None else {}),
         },
@@ -346,6 +367,7 @@ def measure_decoded_feedback(cfg, train, model, ds, weights_path, checkpoint_has
 
 @hydra.main(version_base=None, config_path="../configs", config_name="measure")
 def run(cfg):
+    sections = check_decoded_feedback_sections(cfg)
     if cfg.get("pred_copy") and cfg.embedding != "projector":
         raise ValueError("pred_copy requires embedding=projector")
     run_dir = checkpoint_dir(cfg.paths.runs, cfg.run)
@@ -463,6 +485,7 @@ def run(cfg):
             checkpoint_hash,
             files,
             inputs,
+            sections,
         )
         if decoded is not None:
             metrics["decoded_feedback"] = {

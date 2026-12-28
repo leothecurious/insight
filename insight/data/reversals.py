@@ -725,9 +725,16 @@ def digest(bank):
     return h.hexdigest()
 
 
-def load(path):
+def load(path, *, sections=None):
+    """Load the whole bank, or only explicitly selected sections and metadata."""
     with np.load(path) as f:
-        return {k: f[k] for k in f.files}
+        if sections is None:
+            return {k: f[k] for k in f.files}
+        sections = set(sections)
+        available = {k.split(".", 1)[0] for k in f.files if "." in k}
+        if not sections or not sections <= available:
+            raise ValueError(f"unknown or empty bank sections: {sections - available}")
+        return {k: f[k] for k in f.files if k == "meta" or k.split(".", 1)[0] in sections}
 
 
 def lamp_rows(rows, own, donor, mode):

@@ -73,3 +73,22 @@ def test_decoded_feedback_is_sensitive_to_history_and_reencoding():
     swapped = candidates[:, [1, 0]]
     swapped_feedback = decoded_feedback_rollout(model, decoder, roller, context, own, swapped)[1]
     np.testing.assert_allclose(swapped_feedback, feedback[:, [1, 0]])
+
+
+def test_choice_export_does_not_read_or_hash_press(tmp_path):
+    from insight.data import reversals as bank
+    from scripts.measure import load_decoded_feedback_bank
+
+    path = tmp_path / "bank.npz"
+    decision = np.array([1, 2])
+    np.savez(
+        path,
+        meta=np.array([1]),
+        **{"decision_capped.split": decision, "press_capped.split": np.array([object()])},
+    )
+    selected, provenance = load_decoded_feedback_bank(path, "choice")
+    assert set(selected) == {"meta", "decision_capped.split"}
+    assert provenance == {}
+    assert bank.digest(selected) == bank.digest(
+        {"meta": np.array([1]), "decision_capped.split": decision}
+    )

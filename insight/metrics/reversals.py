@@ -163,7 +163,7 @@ def in_range(heights, trained):
     return (heights >= trained[0] - 1e-6) & (heights <= trained[1] + 1e-6)
 
 
-def check_frames(frames, lamps, bank):
+def check_frames(frames, lamps, bank, *, sections=("decision", "press")):
     """The section suffix for a model with this frame spec. Refuses frames at another size than the bank's, where its
     histories may not determine the outcomes, a decoy, and a primary case whose ceiling
     is outside the trained range."""
@@ -179,8 +179,13 @@ def check_frames(frames, lamps, bank):
     trained = kwargs.get("ceiling")
     if not trained:
         return "free"
-    decisions, presses = (bank_lib.section(bank, f"{k}_capped") for k in ("decision", "press"))
-    used = decisions["ctx"][..., d.CEILING], presses["ceilings"]
+    if not sections or not set(sections) <= {"decision", "press"}:
+        raise ValueError("invalid frame validation sections")
+    used = []
+    if "decision" in sections:
+        used.append(bank_lib.section(bank, "decision_capped")["ctx"][..., d.CEILING])
+    if "press" in sections:
+        used.append(bank_lib.section(bank, "press_capped")["ceilings"])
     heights = np.unique(np.concatenate([x.ravel() for x in used]))
     if not in_range(heights, trained).all():
         raise ValueError(f"the bank's ceilings {heights} leave the trained range {list(trained)}")
