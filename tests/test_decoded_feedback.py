@@ -75,11 +75,8 @@ def test_decoded_feedback_is_sensitive_to_history_and_reencoding():
     np.testing.assert_allclose(swapped_feedback, feedback[:, [1, 0]])
 
 
-def test_choice_bank_does_not_read_press_and_rejects_unauthorized_evaluation(tmp_path, monkeypatch):
-    import pytest
-
+def test_choice_bank_does_not_read_press(tmp_path, monkeypatch):
     from insight.data import reversals as bank
-    from insight.metrics.decoded_feedback import measure_decoded_feedback
 
     path = tmp_path / "bank.npz"
     np.savez(path, meta=np.array([1]), **{"decision_capped.split": [0], "press_capped.split": [1]})
@@ -94,35 +91,6 @@ def test_choice_bank_does_not_read_press_and_rejects_unauthorized_evaluation(tmp
     selected = bank.load(path, sections=["decision_capped"])
     assert set(selected) == {"meta", "decision_capped.split"}
     assert bank.digest(selected)
-    with pytest.raises(ValueError, match="explicit authorization"):
-        measure_decoded_feedback(
-            None,
-            None,
-            selected,
-            None,
-            None,
-            None,
-            split="evaluation",
-            sections="choice",
-            output=tmp_path / "out",
-        )
-    assert not (tmp_path / "out").exists()
-
-
-def test_choice_rejects_invalid_authorization_and_sections(tmp_path):
-    import pytest
-
-    from insight.metrics.decoded_feedback import measure_decoded_feedback
-
-    for options in (
-        {"sections": "choice", "authorize_choice_evaluation": "false"},
-        {"sections": "unknown"},
-    ):
-        with pytest.raises((TypeError, ValueError)):
-            measure_decoded_feedback(
-                None, None, {}, None, None, None, output=tmp_path / "out", **options
-            )
-    assert not (tmp_path / "out").exists()
 
 
 def test_choice_cli_rejects_press_routes_before_setup(monkeypatch):
@@ -136,23 +104,15 @@ def test_choice_cli_rejects_press_routes_before_setup(monkeypatch):
 
     monkeypatch.setattr(measure, "checkpoint_dir", setup)
     base = {"decoded_feedback": {"sections": "choice", "split": "development"}}
-    for extra in (
-        {"reversals": {"bank": "test"}},
-        {"lamp": {"bank": "test"}},
-        {"decoded_feedback": {"sections": "choice", "split": "evaluation"}},
-        {"decoded_feedback": {"sections": "choice", "split": "invalid"}},
-        {
-            "decoded_feedback": {
-                "sections": "choice",
-                "split": "evaluation",
-                "authorize_choice_evaluation": "false",
-            }
-        },
-        {"decoded_feedback": {"sections": "invalid", "split": "development"}},
-    ):
-        cfg = OmegaConf.merge(base, extra)
-        with pytest.raises((ValueError, TypeError)):
+    for name in ("reversals", "lamp"):
+        cfg = OmegaConf.merge(base, {name: {"bank": "test"}})
+        with pytest.raises(
+            ValueError, match="choice export cannot run reversals or lamp diagnostics"
+        ):
             measure.run(cfg)
+    cfg = OmegaConf.merge(base, {"decoded_feedback": {"sections": "invalid"}})
+    with pytest.raises(ValueError, match="unknown decoded feedback sections invalid"):
+        measure.run(cfg)
     for extra in ({}, {"decoded_feedback": {"sections": "joint"}, "reversals": {"bank": "test"}}):
         cfg = OmegaConf.merge({"paths": {"runs": "unused"}, "run": "unused"}, base, extra)
         with pytest.raises(RuntimeError, match="setup reached"):

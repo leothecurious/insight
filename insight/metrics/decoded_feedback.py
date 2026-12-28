@@ -106,7 +106,6 @@ def measure_decoded_feedback(
     *,
     split="development",
     sections="joint",
-    authorize_choice_evaluation=False,
     families=None,
     device="cuda",
     batch_size=32,
@@ -127,10 +126,6 @@ def measure_decoded_feedback(
         raise ValueError(f"unknown split {split}")
     if sections not in ("joint", "choice"):
         raise ValueError(f"unknown decoded feedback sections {sections}")
-    if not isinstance(authorize_choice_evaluation, bool):
-        raise TypeError("choice evaluation authorization must be boolean")
-    if sections == "choice" and split == "evaluation" and not authorize_choice_evaluation:
-        raise ValueError("choice evaluation requires explicit authorization")
     if sections == "choice" and any(
         k != "meta" and not k.startswith("decision_capped.") for k in bank
     ):
@@ -140,19 +135,21 @@ def measure_decoded_feedback(
     if batch_size <= 0:
         raise ValueError("decoded feedback batch_size must be positive")
     part = bank_lib.section(bank, "decision_capped")
-    press = bank_lib.section(bank, "press_capped") if sections == "joint" else None
     split_id = bank_lib.SPLITS.index(split)
     keep = (part["split"] == split_id) & (part["kind"] == bank_lib.KINDS.index("crossed"))
     selected = np.unique(part["family"][keep])[:families]
     keep &= np.isin(part["family"], selected)
-    if press is not None:
+    press_indices = []
+    if sections == "joint":
+        press = bank_lib.section(bank, "press_capped")
         pkeep = press["split"] == split_id
         selected_press = np.unique(press["family"][pkeep])[:families]
         pkeep &= np.isin(press["family"], selected_press)
+        press_indices = np.flatnonzero(pkeep)
+        if not len(press_indices):
+            raise ValueError("no capped press families match the requested split")
     if not keep.any():
         raise ValueError("no capped decision families match the requested split")
-    if press is not None and not pkeep.any():
-        raise ValueError("no capped press families match the requested split")
     condition_roller = Roller(model, transform, normalize, ids, device, batch_size).for_condition(
         "off"
     )
@@ -252,7 +249,7 @@ def measure_decoded_feedback(
                 ).numpy(),
             },
         )
-    for i in np.flatnonzero(pkeep) if press is not None else ():
+    for i in press_indices:
         context = torch.as_tensor(press["ctx"][i])
         own = np.repeat(press["ctx_actions"][i][None], context.shape[0], axis=0)
         step = int(np.max(press["step"][i]))

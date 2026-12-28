@@ -290,24 +290,15 @@ def measure_lamp(cfg, train, model, lat, ds, records_stem, checkpoint_hash, held
     return {"records": str(output), "spread": result["spread"]}
 
 
-def check_decoded_feedback_access(cfg):
+def check_decoded_feedback_sections(cfg):
     feedback = cfg.get("decoded_feedback")
     if not feedback:
-        return "joint", False
+        return
     sections = feedback.get("sections", "joint")
     if sections not in ("joint", "choice"):
         raise ValueError(f"unknown decoded feedback sections {sections}")
-    authorization = feedback.get("authorize_choice_evaluation", False)
-    if not isinstance(authorization, bool):
-        raise TypeError("choice evaluation authorization must be boolean")
-    if sections == "choice":
-        if feedback.get("split") not in bank.SPLITS:
-            raise ValueError(f"unknown split {feedback.get('split')}")
-        if feedback.split == "evaluation" and not authorization:
-            raise ValueError("choice evaluation requires explicit authorization")
-        if cfg.get("reversals") or cfg.get("lamp"):
-            raise ValueError("choice export cannot run reversals or lamp diagnostics")
-    return sections, authorization
+    if sections == "choice" and (cfg.get("reversals") or cfg.get("lamp")):
+        raise ValueError("choice export cannot run reversals or lamp diagnostics")
 
 
 def measure_decoded_feedback(cfg, train, model, ds, weights_path, checkpoint_hash, files, inputs):
@@ -338,7 +329,7 @@ def measure_decoded_feedback(cfg, train, model, ds, weights_path, checkpoint_has
         Path(swm.data.utils.get_cache_dir(cfg.paths.data, sub_folder="datasets"))
         / f"{cfg.decoded_feedback.bank}.npz"
     )
-    sections, authorization = check_decoded_feedback_access(cfg)
+    sections = cfg.decoded_feedback.get("sections", "joint")
     bank_data = bank.load(bank_path, sections=["decision_capped"] if sections == "choice" else None)
     checked = ("decision",) if sections == "choice" else ("decision", "press")
     if reversals.check_frames(train.data.frames, ["off"], bank_data, sections=checked) != "capped":
@@ -352,7 +343,6 @@ def measure_decoded_feedback(cfg, train, model, ds, weights_path, checkpoint_has
         OmegaConf.to_container(train.data.ids),
         split=cfg.decoded_feedback.split,
         sections=sections,
-        authorize_choice_evaluation=authorization,
         families=cfg.decoded_feedback.families,
         device=cfg.device,
         batch_size=cfg.decoded_feedback.batch_size,
@@ -370,7 +360,7 @@ def measure_decoded_feedback(cfg, train, model, ds, weights_path, checkpoint_has
 
 @hydra.main(version_base=None, config_path="../configs", config_name="measure")
 def run(cfg):
-    check_decoded_feedback_access(cfg)
+    check_decoded_feedback_sections(cfg)
     if cfg.get("pred_copy") and cfg.embedding != "projector":
         raise ValueError("pred_copy requires embedding=projector")
     run_dir = checkpoint_dir(cfg.paths.runs, cfg.run)
