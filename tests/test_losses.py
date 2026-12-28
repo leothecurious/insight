@@ -517,3 +517,22 @@ def test_pldm_temporal_covariance_ignores_offsets_that_do_not_vary_over_time():
     output = forward(module, batch, "fit")
 
     assert output["cov_t_loss"].abs() < 1e-6
+
+
+def test_flat_sigreg_pools_all_frames_for_plain_and_inverse_lewm():
+    """Per-time grouping would silently change the regularizer while both objectives still train."""
+    for overrides in ([], ["+experiment=inverse_dynamics/lewm_idm"]):
+        for flat in (False, True):
+            options = ["loss.forward.sigreg_flat=true"] if flat else []
+            module, batch, _, forward = loss_module(*overrides, *options)
+            module.model.eval()
+            torch.manual_seed(42)
+            output = forward(module, batch, "fit")
+            emb = output["emb"]
+            if flat:
+                expected_grouping = emb.flatten(0, 1).unsqueeze(0)
+            else:
+                expected_grouping = emb.transpose(0, 1)
+            torch.manual_seed(42)
+            expected = module.sigreg(expected_grouping)
+            torch.testing.assert_close(output["sigreg_loss"], expected)
