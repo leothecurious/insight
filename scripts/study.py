@@ -351,9 +351,7 @@ def finish(tag, run_dir, weights, train, measure):
     for split, args in measure.items():
         measure_cfg = config("measure", args)
         saved_train = load_config(measure_cfg.paths.runs, measure_cfg.run, measure_cfg.paths.data)
-        identity, reusable = measurement_identity(
-            measure_cfg, saved_train, run_dir, weights_digest, hash_file, source
-        )
+        identity, reusable = measurement_identity(measure_cfg, saved_train, run_dir, weights_digest)
         settings = identity["settings"]
         candidates = [
             run_dir / f"measure_{split}.jsonl",
