@@ -228,6 +228,11 @@ def run(cfg):
             "source": revision(),
             "seed": cfg.seed,
             "resume": resume,
+            "tracker": (
+                {"id": wandb_logger.experiment.id, "url": wandb_logger.experiment.url}
+                if cfg.wandb.enabled
+                else None
+            ),
             "inputs": dataset_hashes(cfg.data, cfg.paths.data),
         },
     )

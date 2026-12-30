@@ -37,11 +37,15 @@ uv run scripts/study.py sweep dino_lamp
 
 ## Dino · Does latent prediction complement observation prediction?
 
-The `dino_hp` study records the three matched seed pairs (1, 2, 3) trained at revision `317b601882e2bbe0eefb1a09d34528240d814642`. H predicts latents and future pixels. P predicts future pixels with SIGReg. Both use pixel weight 10 and SIGReg weight 0.09. Preview the resolved difference without training:
+The [Dino latent-contribution study](../configs/study/dino_latent_contribution.yaml) compares
+`dino_pixel_latent` (latent and future-pixel prediction) with `dino_pixel_only` (future-pixel
+prediction), both with SIGReg. The matched historical fits used seeds 1–3 at revision
+`317b601882e2bbe0eefb1a09d34528240d814642`, named `hp_h_<seed>` and `hp_p_<seed>`. Both use
+pixel weight 10 and SIGReg weight 0.09. Preview the resolved difference without training:
 
 ```bash
-uv run scripts/study.py run dino_hp cell=dino_hp_p seed=1 --dry-run
-uv run scripts/study.py run dino_hp cell=dino_hp_h seed=1 --dry-run
+uv run scripts/study.py run dino_latent_contribution cell=dino_pixel_only seed=1 --dry-run
+uv run scripts/study.py run dino_latent_contribution cell=dino_pixel_latent seed=1 --dry-run
 ```
 
 Place the lamp-off recorded `dino_train.h5` and `dino_val.h5` in `<paths.data>/datasets/`. The training and validation files used by the finished fits have SHA-256 `7b60cecbde803d14721b1f423796706307e0d35471eb037b6fdbc686cb98e5e8` and `96254aec39070267efdaeb66e8233d3105d41d185da0943cc512f11b2c33d22c`, respectively. The saved fits used 3,322,880 training windows, 77,088 validation windows and 77,880 updates per fit. Use a separate run directory and tracker identity for any new execution.
@@ -49,3 +53,40 @@ Place the lamp-off recorded `dino_train.h5` and `dino_val.h5` in `<paths.data>/d
 The study's standard measurement uses development only. The H/P height and safe-choice endpoints use a separate reviewed measurement procedure and release gates.
 
 Without `seed=<n>`, running a cell by hand uses the first listed seed, here 1. The development measurement also needs `dino_probe.h5` and `dino_bank.npz` in the configured datasets directory, alongside the validation file. The probe is fitted on the probe file and the development bank selects the reversal families.
+
+## Reproduce a result
+
+Named results select a comparison from study cells. For a verified local archive, run
+`uv run scripts/study.py analyze dino_idm_gain --archive /path/to/records`. Replace the result
+name and records path to replay another comparison. Each result points to its study configuration
+and analysis.
+
+- [`dino_idm_gain`](../configs/study/dino_lamp.yaml) — inverse-dynamics gains in lamp-off height R² under replay versus command lamps ([analysis](../insight/analysis/dino_idm_gain.py)).
+- [`sigreg_sensitivity`](../configs/study/dino_lamp_extensions.yaml) — the same gain contrast at SIGReg weight 2.0, in R² ([analysis](../insight/analysis/dino_idm_gain.py)).
+- [`grounded_gain`](../configs/study/dino_lamp_extensions.yaml) — grounded minus original IDM height R² under each lamp ([analysis](../insight/analysis/dino_grounded_gain.py)).
+- [`decision`](../configs/study/dino_decision.yaml) — MotionJEPA versus PLDM on matched choices, reported as correct, unsafe and tied counts ([analysis](../insight/analysis/decision.py)).
+- [`e5_effect`](../configs/study/dino_decision.yaml) — MotionJEPA versus PLDM press-effect forecasts and simulator outcomes, including height RMSE ([analysis](../insight/analysis/dino_effect.py)).
+- [`feature_panel`](../configs/study/dino_features.yaml) — five feature readouts across objectives. Four scores are R² and cloud position is mean cosine similarity ([analysis](../insight/analysis/dino_features.py)). The archived `hp_h` and `hp_p` cell IDs identify pixel-plus-latent and pixel-only fits.
+- [`dino_tag_pilot`](../configs/study/dino_tag_pilot.yaml) — moving-tag, static-tag, absent-tag and difference-masked MotionJEPA comparisons at initialization and 5,000 steps ([analysis](../insight/analysis/tag_motion.py)).
+
+`measure` starts from verified weights;
+`reproduce` checks the fixed inputs before training missing fits and measuring them. Decision and
+E5 use separate development case banks; E5 also requires `e5/folds.txt` alongside its case file.
+Input locations, outputs, cost and exact commands are in [study checks](study_checks.md#named-result-replay).
+
+The [Sobal dot study](../configs/study/sobal_dot.yaml) uses `msl` for latent prediction, `gmsl`
+for latent plus observation prediction, and `pmsl` for observation prediction. `fixed15` denotes
+per-episode noise at α 1.5 and `chg15` per-frame noise. The [study checks](study_checks.md) show a
+dry-run comparing cells. The [measurement guide](experiments.md) explains the normalized position
+error.
+
+For the paired inverse-head displacement comparison, supply the archived `heads.zip` directly.
+
+```bash
+uv run scripts/replay_displacement.py /path/to/heads.zip
+```
+
+The [replay script](../scripts/replay_displacement.py) verifies the bundle checksum and recomputes
+height R², paired gains and the joint episode-bootstrap interval against the archived comparison.
+
+To add a comparison, define its result in the study YAML with its cells, seeds, checkpoint selectors, pinned inputs, measurement and analysis targets. Place the table mapping in the analysis module as `write_tables(name, analysis, output)` and use the shared CSV writer; keep the analysis values and record identity unchanged.

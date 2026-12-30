@@ -12,17 +12,36 @@ A world model learns to predict what happens next. What does it keep about the w
 - **Objectives are a variable.** They share the same data, training loop and tests, so two runs can differ in exactly one thing.
 - **Evaluation goes past the loss.** A low loss doesn't say what a model learned. `insight` tests what it encodes, what it forecasts and what it would choose, with controls that catch easy ways to score well.
 
-## Try it
+## Set up
 
-You need Linux, an NVIDIA GPU and [uv](https://docs.astral.sh/uv/).
+On Linux, install [uv](https://docs.astral.sh/uv/) and run
 
 ```bash
 git clone --branch dev https://github.com/leothecurious/insight
 cd insight
-uv sync
+uv sync --frozen
 ```
 
-Record a dot moving through a square, train a small model to predict its motion, then measure it. This takes about four minutes and 3 GB of GPU memory on an RTX 5080.
+## Reproduce a finding
+
+To check a reported number on CPU, check out the revision listed with the result and obtain its verified records separately. For example, extract the `dino_idm_gain` records to a directory, then run
+
+```bash
+uv run scripts/study.py analyze dino_idm_gain --archive results/dino_idm_gain
+```
+
+This verifies the records and writes analysis.json, descriptive CSV tables and provenance.json to `results/dino_idm_gain/archive/`. W&B is optional for offline replay; live research runs use the project tracker.
+
+From a clean Git checkout, with the [required datasets and paths](docs/study_checks.md#named-result-replay) configured, choose one GPU command for the same comparison.
+
+- `uv run scripts/study.py measure dino_idm_gain` scores existing verified checkpoints.
+- `uv run scripts/study.py reproduce dino_idm_gain` trains any missing fits first (up to 12 fits, about 16 GPU-hours total for training).
+
+See [available results](docs/studies.md#reproduce-a-result) for other comparisons.
+
+## Try it
+
+On an NVIDIA GPU, record a dot moving through a square, train a small model to predict its motion, then measure it. This takes about four minutes and 3 GB of GPU memory on an RTX 5080.
 
 ```bash
 uv run scripts/collect.py name=quickstart_train sequences=50000 seed=10

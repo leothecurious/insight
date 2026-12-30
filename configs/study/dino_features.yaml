@@ -1,0 +1,78 @@
+seeds: [1]
+conditions:
+  capped: &capped
+    - 'data.frames.kwargs.ceiling=[0.8,0.995]'
+    - '+data.frames.kwargs.ceiling_levels=[0.8,0.86,0.95,0.995]'
+    - data.dataset.name=train_off.h5
+    - data.split.val.name=val_off.h5
+    - num_workers=4
+cells:
+  lewm_dino_capoff:
+    experiment: dino/base
+    overrides: *capped
+    recipe: [loss=lewm]
+  lewm_dino_capoffreg2:
+    experiment: dino/base
+    overrides: *capped
+    recipe: [loss=lewm, loss.forward.sigreg_weight=2.0]
+    comparator: lewm_dino_capoff
+    intent: Increase the SIGReg weight.
+  motion_dino_capoff:
+    experiment: dino/base
+    overrides: *capped
+    recipe: [loss=motionjepa, loss.modules.diff_projector.output_dim=192, loss.modules.diff_predictor.diff_dim=192]
+  lewm_dino_idm025offdev:
+    experiment: dino/lewm_idm
+    overrides: *capped
+    recipe: []
+    comparator: lewm_dino_capoff
+    intent: Add inverse dynamics.
+  lewm_dino_flatofffull:
+    experiment: dino/base
+    overrides: *capped
+    recipe: [loss=lewm, loss.forward.sigreg_flat=true]
+    comparator: lewm_dino_capoff
+    intent: Pool samples and time for SIGReg.
+  hp_h:
+    experiment: dino/latent_contribution
+    overrides: [data.dataset.name=train_off.h5, data.split.val.name=val_off.h5]
+    recipe: [loss.forward.latent_weight=1.0]
+    comparator: hp_p
+    intent: Add latent prediction to observation prediction.
+  hp_p:
+    experiment: dino/latent_contribution
+    overrides: [data.dataset.name=train_off.h5, data.split.val.name=val_off.h5]
+    recipe: [loss.forward.latent_weight=0.0]
+    comparator: hp_h
+    intent: Remove latent prediction from the observation-grounded model.
+  echo_off_000:
+    experiment: dino/pldm
+    overrides: *capped
+    recipe: [loss.forward.idm_weight=0.0]
+    seeds: [0]
+  echo_off_025:
+    experiment: dino/pldm
+    overrides: *capped
+    recipe: [loss.forward.idm_weight=0.25]
+    comparator: echo_off_000
+    intent: Add inverse dynamics.
+    seeds: [0]
+results:
+  feature_panel:
+    archive_sha256: edef5b23418f64bb0807869092e8e7bf3f3c6d8b5296dbe0f6b0c1996a904c22
+    preflight: {_target_: insight.metrics.dino_features.preflight, _partial_: true}
+    cells: [lewm_dino_capoff, lewm_dino_capoffreg2, motion_dino_capoff, lewm_dino_idm025offdev, lewm_dino_flatofffull, hp_h, hp_p, echo_off_000, echo_off_025]
+    checkpoints: {final: final}
+    training_inputs:
+      train_off.h5: 7b60cecbde803d14721b1f423796706307e0d35471eb037b6fdbc686cb98e5e8
+      val_off.h5: 96254aec39070267efdaeb66e8233d3105d41d185da0943cc512f11b2c33d22c
+    measurement:
+      _target_: insight.metrics.dino_features.measure
+      _partial_: true
+      random_cell: lewm_dino_capoff
+      random_seed: 1008
+    analysis:
+      _target_: insight.analysis.dino_features.analyze
+      _partial_: true
+      random_cell: lewm_dino_capoff
+      random_seed: 1008

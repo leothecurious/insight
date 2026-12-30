@@ -1,6 +1,7 @@
 """Small, content-based records for reproducible measurements."""
 
 import hashlib
+import os
 import subprocess
 from pathlib import Path
 
@@ -22,16 +23,27 @@ def digest(path):
     return h.hexdigest()
 
 
-def source_digest():
-    """Identify the extraction code independently of repository checkout metadata."""
-    root = Path(__file__).resolve().parents[1]
-    files = [*sorted((root / "insight").rglob("*.py")), root / "scripts" / "measure.py"]
+def hash_sources(root, files):
     h = hashlib.sha256()
-    for file in files:
+    for file in sorted(files):
         h.update(str(file.relative_to(root)).encode())
         h.update(b"\0")
         h.update(file.read_bytes())
     return h.hexdigest()
+
+
+def source_digest():
+    """Identify the extraction code independently of repository checkout metadata."""
+    root = Path(__file__).resolve().parents[1]
+    files = [
+        *sorted(
+            p
+            for p in (root / "insight").rglob("*.py")
+            if "analysis" not in p.relative_to(root / "insight").parts
+        ),
+        root / "scripts" / "measure.py",
+    ]
+    return hash_sources(root, files)
 
 
 def revision():
@@ -48,10 +60,16 @@ def revision():
         return {"revision": None, "dirty": None}
 
 
-def dataset_hashes(data, cache_dir, files=(), hash_file=digest):
-    """Hash the training, split and extra datasets used to construct a data pipeline."""
-    from stable_worldmodel.data.utils import get_cache_dir
+def cache_path(root, folder):
+    from stable_worldmodel.utils import DEFAULT_CACHE_DIR
 
+    return (
+        Path(os.getenv("STABLEWM_HOME", str(DEFAULT_CACHE_DIR)) if root is None else root) / folder
+    )
+
+
+def dataset_files(data, cache_dir, files=()):
+    """Resolve the training, split and extra dataset paths used by the data pipeline."""
     dataset = data["dataset"]
     cache_dir = dataset.get("cache_dir", cache_dir)
     names = [(dataset["name"], cache_dir)]
@@ -59,7 +77,12 @@ def dataset_hashes(data, cache_dir, files=(), hash_file=digest):
         val = data["split"]["val"]
         names.append((val.get("name", dataset["name"]), val.get("cache_dir", cache_dir)))
     names.extend((name, cache_dir) for name in files)
-    paths = [Path(get_cache_dir(root, "datasets")) / name for name, root in names]
+    return [(name, cache_path(root, "datasets") / name) for name, root in names]
+
+
+def dataset_hashes(data, cache_dir, files=(), hash_file=digest):
+    """Hash the training, split and extra datasets used to construct a data pipeline."""
+    paths = [path for _, path in dataset_files(data, cache_dir, files)]
     return {str(path): hash_file(path) for path in dict.fromkeys(paths)}
 
 

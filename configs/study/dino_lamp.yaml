@@ -93,3 +93,33 @@ cells:
     overrides: ${conditions.off}
     recipe: []
     seeds: [1]
+
+results:
+  dino_idm_gain:
+    cells: [lewm_dino_replay, lewm_dino_idm025_replay, lewm_dino_coupled, lewm_dino_idm025_coupled]
+    seeds: [2, 3, 4]
+    checkpoints: {final: final}
+    train_overrides: [num_workers=4]
+    preflight:
+      _target_: insight.metrics.dino_idm_gain.preflight
+      _partial_: true
+      inputs: ${..measurement.inputs}
+    training_inputs:
+      train_replay.h5: 9c270f0574c668807938da6a1fd7a1fe1226b3875ccb2c232afac770eff9d23d
+      val_replay.h5: 69a1cc2da003d1a01bc1bf3fbddc487eca16c8dece0ac32c28add5231665a4e3
+      train_coupled.h5: a1319aeb2506b62243f6d011ac0e0d7de8f4ffc6d5b4292fad6285ed2820edbe
+      val_coupled.h5: 5524d01054b628d7dc641125dbbc1593e6b8fe52b65fff23e306e025882ec2db
+    measurement:
+      _target_: insight.metrics.dino_idm_gain.measure
+      _partial_: true
+      inputs:
+        replay: {fit: beb2034fa00ec85e33eb0d7ebd6d141380555ed6cf509055d6aa03e91dfdb074, held: 4b131d87d38fa0e57a4fe5a924db148901dbabff61b795eef1d73fb23bb9e955}
+        coupled: {fit: 8cb8151bcfc688aefdcd54e702ccefb424b58369393f726b3764ecaffa766c2f, held: f1d80bcc20cc56397f2fd4278799605bbba7bdbee17c6bfdc1f6be6b628b4d92}
+      identities: {fit: 6fa3867ee3382a89157526e711ddec63d26a3807f47916c4a33ffc891a7a0e4d, held: 16353247c611f7f78971fccc874153e01bd69f6ca6e9db0a632cb880625204a8}
+      windows_sha256: 1e2a660ee0da6d4f51cadee90ea0fcc62c8e18a59e5875aace0bd9a5e5246d70
+    analysis:
+      _target_: insight.analysis.dino_idm_gain.analyze
+      _partial_: true
+      roles: {plain_replay: lewm_dino_replay, idm_replay: lewm_dino_idm025_replay, plain_coupled: lewm_dino_coupled, idm_coupled: lewm_dino_idm025_coupled}
+      seeds: [2, 3, 4]
+    archive_sha256: ae1f2a39c2d5bfe6717d71a229e61a2f54a069d4ef40804886a2cd6436ddc545

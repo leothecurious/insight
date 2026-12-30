@@ -1,0 +1,51 @@
+# Matched development fits; seed 4 is an exploratory extension.
+seeds: [2, 3, 4]
+
+conditions:
+  "off": ['data.frames.kwargs.ceiling=[0.8,0.995]', '+data.frames.kwargs.ceiling_levels=[0.8,0.86,0.95,0.995]', data.frames.kwargs.lamp=null, data.dataset.name=train_off.h5, data.split.val.name=val_off.h5, num_workers=4]
+
+cells:
+  motion_dino_decision:
+    experiment: dino/base
+    comparator: pldm_dino_decision
+    intent: Compare the MotionJEPA forecast with PLDM without inverse dynamics on matched development cases.
+    overrides: ${conditions.off}
+    recipe: [loss=motionjepa, loss.modules.diff_projector.output_dim=192, loss.modules.diff_predictor.diff_dim=192]
+  pldm_dino_decision:
+    experiment: pldm/dino_optimized_noidm
+    comparator: motion_dino_decision
+    intent: Compare the PLDM forecast without inverse dynamics with MotionJEPA on matched development cases.
+    overrides: ${conditions.off}
+    recipe: [data=dino, img_size=112, patch_size=14, wm.history_size=3, wm.num_preds=1, loader.batch_size=128, trainer.precision=bf16, trainer.gradient_clip_val=null, trainer.max_epochs=3, pairs=null, +measure.val=dino/measure_development]
+
+results:
+  decision:
+    archive_sha256: 2d142b671d7a407b2de58304021e3f7b378bdad9b3ac9508d7ef18481e4b2b8d
+    preflight: {_target_: insight.metrics.decision.preflight, _partial_: true}
+    cells: [motion_dino_decision, pldm_dino_decision]
+    seeds: [2, 3, 4]
+    checkpoints: {final: final}
+    training_inputs:
+      train_off.h5: 7b60cecbde803d14721b1f423796706307e0d35471eb037b6fdbc686cb98e5e8
+      val_off.h5: 96254aec39070267efdaeb66e8233d3105d41d185da0943cc512f11b2c33d22c
+    measurement:
+      _target_: insight.metrics.decision.measure
+      _partial_: true
+    analysis:
+      _target_: insight.analysis.decision.analyze
+      _partial_: true
+  e5_effect:
+    archive_sha256: 576e12cbede04cb7a3d608a3f645208dddfab12a68008eb5bbff2203f01449e5
+    preflight: {_target_: insight.metrics.dino_effect.preflight, _partial_: true}
+    cells: [motion_dino_decision, pldm_dino_decision]
+    seeds: [2, 3]
+    checkpoints: {final: final}
+    training_inputs:
+      train_off.h5: 7b60cecbde803d14721b1f423796706307e0d35471eb037b6fdbc686cb98e5e8
+      val_off.h5: 96254aec39070267efdaeb66e8233d3105d41d185da0943cc512f11b2c33d22c
+    measurement:
+      _target_: insight.metrics.dino_effect.measure
+      _partial_: true
+    analysis:
+      _target_: insight.analysis.dino_effect.analyze
+      _partial_: true

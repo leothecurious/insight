@@ -11,3 +11,5 @@ runs/
 configs/local/local.yaml
 AGENTS.md
 CLAUDE.md
+
+results/
