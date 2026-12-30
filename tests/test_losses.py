@@ -567,6 +567,7 @@ def test_motionjepa_tag_ablation_masks_only_difference_encoder_input():
     """Moving tag differences must not reach the difference encoder in the ablated arm."""
     module, _, cfg, forward = loss_module(
         "+experiment=dino/base",
+        "img_size=112",
         "loss=motionjepa",
         "+nuisance=tag_dynamic",
         "loss.forward.mask_tag_diff=true",
