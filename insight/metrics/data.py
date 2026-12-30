@@ -6,6 +6,8 @@ training. Windows shorter than the requested length are padded and masked. A win
 the dataset's ``gpu_transform`` draws its frames on the GPU.
 """
 
+from pathlib import Path
+
 import numpy as np
 import stable_pretraining as spt
 import torch
@@ -160,3 +162,19 @@ def window_batches(counts, batch_size):
             batches.append(range(offset, offset + size))
             offset += size
     return batches
+
+
+def split_identity(loader):
+    """Validate sampled HDF5 episode splits; separate files are trusted as separate datasets."""
+    train, held = loader.dataset.datasets
+    paths = []
+    for dataset in (train, held):
+        path = getattr(dataset.ds, "h5_path", None)
+        if not isinstance(path, Path):
+            raise TypeError("transfer readout requires local HDF5 inputs")
+        paths.append(path.resolve(strict=True))
+    if paths[0].samefile(paths[1]):
+        overlap = {w[0] for w in train.windows} & {w[0] for w in held.windows}
+        if overlap:
+            raise ValueError("transfer readout requires disjoint fit and held episodes")
+    return [str(path) for path in paths]

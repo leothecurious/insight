@@ -140,6 +140,70 @@ def rollout_state_probe(
     return state_probe(lat, groups, kinds, (1,), max_train, max_test, seed, by_step=True)
 
 
+def fit_transfer_heads(lat, target, horizon, max_train=None, max_test=None, seed=0):
+    """Fit matched real and forecast OLS heads and return heads and held-row indices.
+
+    Horizon counts steps after the last context frame. Extraction must have validated the
+    HDF5 split; distinct input files are trusted to contain distinct episodes.
+    """
+    if lat.predicted_z is None:
+        raise ValueError("transfer readout requires rollout extraction")
+    if not lat.provenance or not lat.provenance.get("split_files"):
+        raise ValueError("transfer readout requires a verified HDF5 split")
+    if (
+        not isinstance(horizon, int)
+        or horizon < 1
+        or lat.history - 1 + horizon >= lat.valid.shape[1]
+    ):
+        raise ValueError("transfer horizon must select a predicted frame")
+    if lat.target_names.count(target) != 1:
+        raise ValueError(f"transfer readout requires unique target {target}")
+    column = lat.target_names.index(target)
+    if lat.target_angle[column]:
+        raise ValueError("transfer readout requires a scalar target")
+    t = lat.history - 1 + horizon
+    n = np.flatnonzero(lat.valid[:, t].numpy())
+    tr, te = _split(lat.train.numpy()[n], max_train, max_test, seed)
+    if not len(tr) or len(te) < 2:
+        raise ValueError("transfer readout requires fit and at least two held examples")
+    y = lat.target.numpy()[n, t, column]
+    real, forecast = lat.z.numpy()[n, t], lat.predicted_z.numpy()[n, t]
+    heads = {
+        name: probes.fit_probe("linear", x[tr], y[tr])
+        for name, x in (("real", real), ("forecast", forecast))
+    }
+    return heads, n[tr], n[te]
+
+
+def transfer_probe(lat, target, horizon, max_train=None, max_test=None, seed=0):
+    """Score matched real- and forecast-trained readouts on the same successors."""
+    heads, tr, te = fit_transfer_heads(lat, target, horizon, max_train, max_test, seed)
+    t = lat.history - 1 + horizon
+    y = lat.target.numpy()[te, t, lat.target_names.index(target)]
+    scores = {}
+    for name, head, x in (
+        ("real_on_real", heads["real"], lat.z),
+        ("real_on_forecast", heads["real"], lat.predicted_z),
+        ("forecast_on_forecast", heads["forecast"], lat.predicted_z),
+    ):
+        prediction = head.predict(x.numpy()[te, t])
+        error = prediction - y
+        scores[name] = {
+            "mae": float(np.abs(error).mean()),
+            "rmse": float(np.sqrt(np.mean(error**2))),
+            "r2": float(r2_score(y, prediction)),
+        }
+    return {
+        "target": target,
+        "horizon": horizon,
+        "n_train": len(tr),
+        "n_test": len(te),
+        "train_windows": tr.tolist(),
+        "test_windows": te.tolist(),
+        "scores": scores,
+    }
+
+
 def _rollout_scores(prediction, y, test_t, steps):
     """Per-step and pooled RMSE of ``(n, d)`` position predictions, in the units of ``y``."""
     squared_error = ((prediction - y) ** 2).sum(axis=1)
@@ -366,6 +430,7 @@ METRICS = {
         reference_probe,
         rollout_probe,
         rollout_state_probe,
+        transfer_probe,
         frame_probe,
         shuffled_rollout_probe,
         action_probe,

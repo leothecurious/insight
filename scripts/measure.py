@@ -159,6 +159,8 @@ def get_latents(cfg, train, model, path, train_set, val_set, identity):
         train_set, val_set, columns, measure, cfg.windows, cfg.seed
     )
     targets = measure.targets
+    transfer = any(metric.name == "transfer_probe" for metric in cfg.metrics)
+    split_files = data.split_identity(loader) if transfer else None
     out = extract(
         model,
         loader,
@@ -184,6 +186,7 @@ def get_latents(cfg, train, model, path, train_set, val_set, identity):
             "source": revision(),
             "device": cfg.device,
             "windows": windows,
+            "split_files": split_files,
             "windows_sha256": windows_sha256,
         },
     )
@@ -511,6 +514,14 @@ def run(cfg):
                     "source": lat.provenance["source"],
                     "window_counts": [len(w) for w in lat.provenance["windows"]],
                     "windows_sha256": lat.provenance["windows_sha256"],
+                    **(
+                        {
+                            "windows": lat.provenance["windows"],
+                            "split_files": lat.provenance["split_files"],
+                        }
+                        if "transfer_probe" in metrics
+                        else {}
+                    ),
                 }
                 if lat
                 else None

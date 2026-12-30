@@ -394,3 +394,62 @@ def test_shuffled_rollouts_use_each_split_once_with_paired_randomness():
     assert (delta[:, 0] != 0).all()
     with pytest.raises(ValueError, match="at least two train windows"):
         windows_loader(Dataset(0, 0), Dataset(3, 10), ["pixels"], measure, w, 0)
+
+
+def test_transfer_probe_excludes_history_padding_and_uses_matched_successors():
+    """Mixing frames, labels or split sides can silently misstate readout transfer."""
+    values = torch.arange(10, dtype=torch.float64)[:, None, None].expand(-1, 4, -1).clone()
+    real = values.clone()
+    predicted = values + 10
+    target = values.clone()
+    real[:, :2] = -1000
+    predicted[:, :2] = -2000
+    target[:, :2] = 3000
+    valid = torch.ones(10, 4, dtype=torch.bool)
+    valid[1, 3] = valid[8, 3] = False
+    lat = Latents(
+        z=real,
+        predicted_z=predicted,
+        action=values,
+        target=target,
+        valid=valid,
+        episode=torch.arange(10),
+        train=torch.arange(10) < 6,
+        target_names=["height"],
+        target_angle=[False],
+        target_group=["state"],
+        history=2,
+        provenance={"split_files": ["train", "held"]},
+    )
+    score = suite.run(lat, [{"name": "transfer_probe", "target": "height", "horizon": 2}])[
+        "transfer_probe"
+    ]
+    assert (score["n_train"], score["n_test"]) == (5, 3)
+    assert score["train_windows"] == [0, 2, 3, 4, 5]
+    assert score["test_windows"] == [6, 7, 9]
+    assert score["scores"]["real_on_real"]["mae"] < 1e-10
+    assert score["scores"]["real_on_forecast"]["mae"] == pytest.approx(10)
+    assert score["scores"]["forecast_on_forecast"]["mae"] < 1e-10
+
+
+def test_transfer_split_checks_episodes_within_the_same_file(tmp_path):
+    from insight.metrics.data import split_identity
+
+    first = tmp_path / "first.h5"
+    second = tmp_path / "second.h5"
+    first.touch()
+    second.touch()
+
+    def loader(a, b):
+        return SimpleNamespace(
+            dataset=SimpleNamespace(
+                datasets=[
+                    SimpleNamespace(ds=SimpleNamespace(h5_path=a), windows=[(0, 0, 3)]),
+                    SimpleNamespace(ds=SimpleNamespace(h5_path=b), windows=[(0, 0, 3)]),
+                ]
+            )
+        )
+
+    with pytest.raises(ValueError, match="disjoint fit and held episodes"):
+        split_identity(loader(first, first))
+    assert split_identity(loader(first, second)) == [str(first), str(second)]
