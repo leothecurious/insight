@@ -439,9 +439,95 @@ def preview(command, config, name, result, args, runner):
     print(f"records: {'candidate, unverified' if folder and folder.exists() else 'missing'}")
 
 
-def provenance(command, name, result, args, envelope, records, activity, runner):
+def analysis_settings(result):
+    import inspect
+
+    analyze = instantiate(result.analysis)
+    bound = inspect.signature(analyze).bind(records=None)
+    bound.apply_defaults()
+    bound.arguments.pop("records")
+    return {
+        "target": result.analysis._target_,
+        "arguments": OmegaConf.to_container(OmegaConf.create(dict(bound.arguments)), resolve=True),
+    }
+
+
+def analysis_source(root):
     from insight.provenance import revision
 
+    files = [
+        *root.glob("insight/**/*.py"),
+        *root.glob("scripts/*.py"),
+        *(
+            p
+            for p in root.glob("configs/**/*.yaml")
+            if "local" not in p.relative_to(root / "configs").parts
+        ),
+        root / "pyproject.toml",
+        root / "uv.lock",
+    ]
+    h = hashlib.sha256()
+    for path in sorted(files):
+        h.update(str(path.relative_to(root)).encode())
+        h.update(b"\0")
+        h.update(path.read_bytes())
+    return {**revision(), "code_sha256": h.hexdigest()}
+
+
+def existing_provenance(path, expected):
+    import re
+
+    try:
+        actual = json.loads(path.read_text())
+        if not isinstance(actual, dict):
+            raise TypeError("expected an object")
+        keys = (
+            "result",
+            "recipe",
+            "records_manifest_sha256",
+            "measurement_source_sha256",
+            "analysis_parameters",
+            "fits",
+        )
+        if any(actual.get(key) != expected[key] for key in keys):
+            raise ValueError("manifest-derived fields differ")
+        source = actual["analysis_source"]
+        invocation = actual["invocation"]
+        work = actual["work_performed"]
+        if (
+            not isinstance(source, dict)
+            or set(source) != {"revision", "dirty", "code_sha256"}
+            or not isinstance(source.get("code_sha256"), str)
+            or not re.fullmatch(r"[0-9a-f]{64}", source["code_sha256"])
+            or (
+                source.get("revision") is not None
+                and (
+                    not isinstance(source["revision"], str)
+                    or not re.fullmatch(r"[0-9a-f]{40}", source["revision"])
+                )
+            )
+            or source.get("dirty") not in (True, False, None)
+            or not isinstance(invocation, dict)
+            or invocation.get("mode") not in ("analyze", "measure", "reproduce")
+            or not isinstance(invocation.get("command"), str)
+            or not invocation["command"].startswith("uv run scripts/study.py ")
+            or not isinstance(work, list)
+            or not all(isinstance(item, dict) for item in work)
+        ):
+            raise ValueError("invalid generating metadata")
+        if (
+            source.get("revision") == expected["analysis_source"]["revision"]
+            and source.get("dirty") is False
+            and source["code_sha256"] != expected["analysis_source"]["code_sha256"]
+            and expected["analysis_source"]["dirty"] is False
+        ):
+            raise ValueError("analysis source differs at the same clean revision")
+        return actual
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise ValueError(f"invalid existing provenance: {path}") from exc
+
+
+def provenance(command, name, result, args, envelope, records, activity, runner):
     source = args.archive if args.archive else args.records
     digest_manifest = digest(source / "manifest.json")
     invocation = f"uv run scripts/study.py {command} {name}"
@@ -487,8 +573,8 @@ def provenance(command, name, result, args, envelope, records, activity, runner)
         "work_performed": activity,
         "records_manifest_sha256": digest_manifest,
         "measurement_source_sha256": envelope.get("measurement_source_sha256"),
-        "analysis_source": revision(),
-        "analysis_parameters": OmegaConf.to_container(result.analysis, resolve=True),
+        "analysis_source": analysis_source(runner.ROOT),
+        "analysis_parameters": analysis_settings(result),
         "fits": fits,
     }
 
@@ -555,13 +641,9 @@ def main(command, args, runner):
                     for p in output.iterdir()
                     if p.name != "provenance.json"
                 )
-                or any(
-                    json.loads(old_provenance.read_text()).get(key) != info[key]
-                    for key in ("result", "records_manifest_sha256", "analysis_parameters")
-                )
             ):
                 raise ValueError(f"output already exists and differs: {args.output}")
-            info = json.loads(old_provenance.read_text())
+            info = existing_provenance(old_provenance, info)
         else:
             output.rename(args.output)
     print(json.dumps(analysis, indent=2, allow_nan=False))
