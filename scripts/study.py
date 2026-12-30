@@ -29,7 +29,6 @@ is given.
 import argparse
 import fcntl
 import fnmatch
-import hashlib
 import json
 import os
 import shutil
@@ -42,8 +41,9 @@ import wandb
 from hydra import compose, initialize_config_dir
 from omegaconf import OmegaConf
 
-from insight.checkpoints import filename
+from insight.checkpoints import filename, load_config
 from insight.checkpoints import run_dir as checkpoint_dir
+from insight.provenance import dataset_hashes, digest, input_hash, source_digest
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -70,14 +70,6 @@ def normalized(config, data):
         data.pop("measure", None)
         data.get("data", {}).get("dataset", {}).pop("cache_dir", None)
     return data
-
-
-def digest(path):
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(1024 * 1024), b""):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 def differences(left, right, prefix=""):
@@ -165,13 +157,76 @@ def call(script, args):
     subprocess.run([sys.executable, str(ROOT / "scripts" / script), *args], check=True, cwd=ROOT)
 
 
-def training_proof(run_dir, recipe, weights_digest):
+def training_proof(run_dir, recipe, weights_digest, inputs, texture):
     return {
         "recipe": recipe,
+        "inputs": inputs,
+        "texture_sha256": texture,
         "weights_sha256": weights_digest,
         "config_sha256": digest(run_dir / "config.yaml"),
         "model_config_sha256": digest(run_dir / "config.json"),
     }
+
+
+def config(name, overrides):
+    with initialize_config_dir(str(ROOT / "configs"), version_base=None):
+        return compose(name, overrides)
+
+
+def training_inputs(run_dir, cfg, hash_file):
+    records = (run_dir / "provenance.jsonl").read_text().splitlines()
+    recorded = json.loads(records[0])["inputs"]
+    current = dataset_hashes(cfg.data, cfg.paths.data, hash_file=hash_file)
+    # The configured names and their roles are in the recipe; paths may move.
+    if list(recorded.values()) != list(current.values()):
+        raise ValueError("training data differs from recorded provenance")
+    return list(recorded.values())
+
+
+def measurement_identity(cfg, train, run_dir, weights_digest, hash_file, source):
+    from scripts.measure import (
+        check_decoded_feedback_sections,
+        measure_config,
+        package_versions,
+        texture_digest,
+    )
+
+    sections = check_decoded_feedback_sections(cfg)
+    from scripts.measure import check_saved_validation
+
+    check_saved_validation(cfg, train)
+    data = OmegaConf.to_container(train.data, resolve=True)
+    # measure_config applies the saved-validation guards before any held data is read.
+    export_only = bool(
+        cfg.get("decoded_feedback")
+        and OmegaConf.select(cfg, "data.measure.files") is None
+        and not any(
+            cfg.get(key) for key in ("metrics", "pred_copy", "reversals", "lamp", "pairs", "colour")
+        )
+    )
+    files = [] if export_only else (measure_config(cfg, train).get("files") or [])
+    inputs = dataset_hashes(data, cfg.paths.data, files, hash_file=hash_file)
+    banks = {}
+    for key in ("reversals", "lamp", "decoded_feedback"):
+        value = cfg.get(key)
+        if value and not (key == "decoded_feedback" and sections == "choice"):
+            banks[key] = next(iter(input_hash(f"{value.bank}.npz", cfg.paths.data).values()))
+    # Choice-only export deliberately reads only the permitted bank section. Do not hash
+    # the whole bank to decide reuse; rerun it instead.
+    reusable = sections != "choice"
+    decoder = run_dir / "decoder"
+    if cfg.get("decoded_feedback"):
+        banks["decoder"] = [digest(decoder / cfg.weights), digest(decoder / "config.json")]
+    return {
+        "settings": normalized("measure", OmegaConf.to_container(cfg, resolve=True)),
+        "weights_sha256": weights_digest,
+        "inputs": list(inputs.values()),
+        "texture_sha256": texture_digest(data),
+        "banks": banks,
+        "source_sha256": source,
+        "lock_sha256": digest(ROOT / "uv.lock"),
+        "versions": {key: list(value) for key, value in package_versions().items()},
+    }, reusable
 
 
 def valid_measurement(record, weights, settings):
@@ -197,7 +252,18 @@ def run(study, name, seed, trial, extra):
 
 
 def finish(tag, run_dir, weights, train, measure):
+    hashes = {}
+
+    def hash_file(path):
+        if path not in hashes:
+            hashes[path] = digest(path)
+        return hashes[path]
+
     recipe = resolved("train", train)
+    train_cfg = config("train", train)
+    from scripts.measure import texture_digest
+
+    texture = texture_digest(OmegaConf.to_container(train_cfg.data, resolve=True))
     if recipe.get("resume"):
         raise SystemExit("study runs cannot use resume=true")
     evidence = run_dir / "study_train.json"
@@ -245,7 +311,13 @@ def finish(tag, run_dir, weights, train, measure):
                 raise SystemExit(
                     f"{tag}: missing or invalid {evidence}; inspect and move the run aside"
                 ) from exc
-        proof = training_proof(run_dir, recipe, weights_digest)
+        try:
+            inputs = training_inputs(run_dir, train_cfg, hash_file)
+        except (OSError, ValueError, KeyError, IndexError, TypeError) as exc:
+            raise SystemExit(f"{tag}: invalid or changed training inputs: {exc}") from exc
+        if recovering and launch.get("texture_sha256", "<missing>") != texture:
+            raise SystemExit(f"{tag}: recovery training texture differs from launch")
+        proof = training_proof(run_dir, recipe, weights_digest, inputs, texture)
         if recovering:
             evidence.write_text(json.dumps(proof))
             pending.unlink()
@@ -259,7 +331,9 @@ def finish(tag, run_dir, weights, train, measure):
             run_dir.rename(aside)
         # Read before training: a failure after it would leave a finished run without train.ok.
         revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True)
-        os.environ["INSIGHT_STUDY_LAUNCH"] = json.dumps({"recipe": recipe, "revision": revision})
+        os.environ["INSIGHT_STUDY_LAUNCH"] = json.dumps(
+            {"recipe": recipe, "revision": revision, "texture_sha256": texture}
+        )
         try:
             call("train.py", train)
         finally:
@@ -267,15 +341,26 @@ def finish(tag, run_dir, weights, train, measure):
         weights_digest = digest(run_dir / weights)
         (run_dir / "weights.sha256").write_text(f"{weights_digest}  {run_dir / weights}\n")
         (run_dir / "revision").write_text(revision)
-        evidence.write_text(json.dumps(training_proof(run_dir, recipe, weights_digest)))
+        try:
+            inputs = training_inputs(run_dir, train_cfg, hash_file)
+        except (OSError, ValueError, KeyError, IndexError, TypeError) as exc:
+            raise SystemExit(f"{tag}: invalid or changed training inputs: {exc}") from exc
+        evidence.write_text(
+            json.dumps(training_proof(run_dir, recipe, weights_digest, inputs, texture))
+        )
         (run_dir / "train.ok").touch()
         pending.unlink()
         # The full-state checkpoints only serve resuming a training by hand.
         for checkpoints in run_dir.glob("spt/runs/*/*/*/checkpoints"):
             shutil.rmtree(checkpoints)
+    source = source_digest()
     for split, args in measure.items():
-        settings = resolved("measure", args)
-        identity = {"settings": settings, "weights_sha256": weights_digest}
+        measure_cfg = config("measure", args)
+        saved_train = load_config(measure_cfg.paths.runs, measure_cfg.run, measure_cfg.paths.data)
+        identity, reusable = measurement_identity(
+            measure_cfg, saved_train, run_dir, weights_digest, hash_file, source
+        )
+        settings = identity["settings"]
         candidates = [
             run_dir / f"measure_{split}.jsonl",
             *sorted(run_dir.glob(f"measure_{split}_*.jsonl")),
@@ -284,8 +369,10 @@ def finish(tag, run_dir, weights, train, measure):
             try:
                 proof = json.loads(result.with_suffix(".ok").read_text())
                 record = json.loads(result.read_text())
-                if proof == {**identity, "result_sha256": digest(result)} and valid_measurement(
-                    record, weights, settings
+                if (
+                    reusable
+                    and proof == {**identity, "result_sha256": digest(result)}
+                    and valid_measurement(record, weights, settings)
                 ):
                     break
             except (OSError, ValueError, KeyError, TypeError):
