@@ -49,16 +49,17 @@ from insight.provenance import cache_path, dataset_hashes, digest, input_hash
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def resolved(config, overrides, action_dim=None):
-    import stable_pretraining  # noqa: F401  # registers the resolvers used by train.py
+def resolved(config_name, overrides, action_dim=None):
+    return resolved_config(config_name, config(config_name, overrides), action_dim)
 
-    with initialize_config_dir(str(ROOT / "configs"), version_base=None):
-        cfg = compose(config, overrides)
-    if config == "train" and OmegaConf.is_missing(cfg.model.action_encoder, "input_dim"):
+
+def resolved_config(config_name, cfg, action_dim=None):
+    cfg = OmegaConf.create(OmegaConf.to_container(cfg, resolve=False))
+    if config_name == "train" and OmegaConf.is_missing(cfg.model.action_encoder, "input_dim"):
         cfg.model.action_encoder.input_dim = (
             action_dim if action_dim is not None else "<derived from dataset at training>"
         )
-    return normalized(config, OmegaConf.to_container(cfg, resolve=True))
+    return normalized(config_name, OmegaConf.to_container(cfg, resolve=True))
 
 
 def normalized(config, data):
@@ -94,8 +95,8 @@ def preview(study, name, seed, trial, extra):
         return
     if comparator not in study.cells:
         raise SystemExit(f"unknown comparator: {comparator}")
-    current = resolved("train", plan(study, name, seed, trial, extra)[3])
-    baseline = resolved("train", plan(study, comparator, seed, trial, extra)[3])
+    current = resolved_config("train", plan(study, name, seed, trial, extra)[5])
+    baseline = resolved_config("train", plan(study, comparator, seed, trial, extra)[5])
     for key in ("run", "series"):
         current.pop(key, None)
         baseline.pop(key, None)
@@ -129,8 +130,7 @@ def plan(study, name, seed, trial, extra):
     """Return the run name, directory, checkpoint, and train and measure arguments."""
     cell = study.cells[name]
     run, train = training_args(study, name, seed, trial, extra)
-    with initialize_config_dir(str(ROOT / "configs"), version_base=None):
-        cfg = compose("train", train)
+    cfg = config("train", train)
     measures = OmegaConf.select(cfg, "measure")
     if not measures:
         raise SystemExit(
@@ -157,7 +157,7 @@ def plan(study, name, seed, trial, extra):
         ]
         for split, config in measures.items()
     }
-    return run, run_dir, weights, train, measure
+    return run, run_dir, weights, train, measure, cfg
 
 
 def call(script, args, *, log_to_stderr=False):
@@ -181,6 +181,8 @@ def training_proof(run_dir, recipe, weights_digest, inputs, texture):
 
 
 def config(name, overrides):
+    import stable_pretraining  # noqa: F401  # registers the resolvers used by train.py
+
     with initialize_config_dir(str(ROOT / "configs"), version_base=None):
         return compose(name, overrides)
 
@@ -261,12 +263,12 @@ def locked(tag, run_dir, *, skip=False):
 
 
 def run(study, name, seed, trial, extra):
-    tag, run_dir, weights, train, measure = plan(study, name, seed, trial, extra)
+    tag, run_dir, weights, train, measure, train_cfg = plan(study, name, seed, trial, extra)
     with locked(tag, run_dir, skip=True) as acquired:
         if not acquired:
             print(f"skipped {tag}: another process holds {run_dir.with_name(tag + '.lock')}")
             return
-        finish(tag, run_dir, weights, train, measure)
+        finish(tag, run_dir, weights, train, measure, train_cfg)
 
 
 def finish(
@@ -275,14 +277,14 @@ def finish(
     weights,
     train,
     measure,
+    train_cfg,
     *,
     require_trained=False,
     training_only=False,
     log_to_stderr=False,
 ):
     hash_file = cache(digest)
-    recipe = resolved("train", train)
-    train_cfg = config("train", train)
+    recipe = resolved_config("train", train_cfg)
     if __package__:
         from .measure import texture_digest
     else:

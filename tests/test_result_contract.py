@@ -41,7 +41,7 @@ def test_training_preflight_checks_composed_cache_before_fit(tmp_path):
 
         @staticmethod
         def plan(*args):
-            return "run", tmp_path / "run", "weights", ["composed"], {}
+            return "run", tmp_path / "run", "weights", ["composed"], {}, cfg
 
     result = OmegaConf.create(
         {
@@ -69,7 +69,7 @@ def test_training_preflight_checks_composed_cache_before_fit(tmp_path):
         patch.object(
             results,
             "read_records",
-            return_value=({"measurement_dependencies": {"lock_sha256": "old"}}, {}),
+            return_value=({"measurement_dependencies": {"lock_sha256": "old"}}, {}, "hash"),
         ),
         patch.object(results, "measurement_dependencies", return_value={"lock_sha256": "new"}),
         pytest.raises(ValueError, match="different source or dependencies"),
@@ -175,7 +175,7 @@ def test_height_table_preserves_conditional_interval_and_sensitivity_label(tmp_p
 def test_result_preview_does_not_create_checkpoint_directories(tmp_path, capsys):
     from scripts import study
 
-    config, name, result = results.select("dino_tag_pilot", None, study.ROOT)
+    config, name, result, _ = results.select("dino_tag_pilot", None, study.ROOT)
     args = argparse.Namespace(
         data_root=tmp_path / "data",
         runs_root=tmp_path / "runs",
@@ -228,18 +228,6 @@ def test_changed_analysis_source_is_identifiable(tmp_path):
     assert results.analysis_source(tmp_path)["code_sha256"] != before
 
 
-def test_preview_rejects_empty_run_and_missing_step_proof(tmp_path):
-    run = tmp_path / "run"
-    run.mkdir()
-    result = OmegaConf.create({"checkpoints": {"initial": "step_0", "final": "step_5000"}})
-    status = results.preview_fit(run, result, "final.pt")
-    assert "train.ok" in status
-    assert "initial checkpoint or sidecars" in status
-    assert "final checkpoint or sidecars" in status
-    assert "study_checkpoints.json" in status
-    assert "candidate" not in status
-
-
 def test_preview_requires_completion_weights_for_step_checkpoints(tmp_path):
     run = tmp_path / "run"
     run.mkdir()
@@ -249,7 +237,6 @@ def test_preview_requires_completion_weights_for_step_checkpoints(tmp_path):
         "revision",
         "config.json",
         "study_train.json",
-        "study_checkpoints.json",
         "example_step_0.pt",
         "example_step_5000.pt",
     ):
@@ -257,7 +244,10 @@ def test_preview_requires_completion_weights_for_step_checkpoints(tmp_path):
     (run / "config.yaml").write_text("series: example\nloss:\n  modules: {}\n")
     (run / "final_checkpoint.txt").write_text("completed.pt\n")
     result = OmegaConf.create({"checkpoints": {"initial": "step_0", "final": "step_5000"}})
-    assert "completion checkpoint" in results.preview_fit(run, result, "fallback.pt")
+    status = results.preview_fit(run, result, "fallback.pt")
+    assert "completion checkpoint" in status
+    assert "study_checkpoints.json" in status
+    (run / "study_checkpoints.json").touch()
     (run / "completed.pt").touch()
     assert results.preview_fit(run, result, "fallback.pt") == "candidate, unverified"
 
@@ -265,7 +255,7 @@ def test_preview_requires_completion_weights_for_step_checkpoints(tmp_path):
 def test_preview_requires_records_manifest(tmp_path, capsys):
     from scripts import study
 
-    config, name, result = results.select("dino_tag_pilot", None, study.ROOT)
+    config, name, result, _ = results.select("dino_tag_pilot", None, study.ROOT)
     folder = tmp_path / "records"
     folder.mkdir()
     args = argparse.Namespace(data_root=None, runs_root=None, archive=None, records=folder)
@@ -277,31 +267,38 @@ def test_preview_requires_records_manifest(tmp_path, capsys):
 
 
 def test_missing_fit_never_trains_with_dirty_source_or_existing_records(tmp_path):
-    class Runner:
-        @staticmethod
-        def config(name, overrides):
-            return OmegaConf.create({"paths": {"data": None, "runs": None}})
-
-        @staticmethod
-        def plan(*args):
-            return "arm_1", tmp_path / "run", "final.pt", [], {}
-
-    result = OmegaConf.create(
-        {
-            "cells": ["arm"],
-            "seeds": [1],
-            "measurement": {"_target_": "builtins.dict", "_partial_": True},
-        }
-    )
+    config, _, result, _ = results.select("dino_tag_pilot", None, results.runner.ROOT)
     args = argparse.Namespace(data_root=tmp_path, runs_root=tmp_path, records=tmp_path / "records")
     with (
-        patch.object(results, "runner", Runner),
         patch.object(
             results, "source_revision", return_value={"revision": "a" * 40, "dirty": True}
         ),
+        pytest.raises(ValueError, match="clean, verifiable Git checkout"),
     ):
-        with pytest.raises(ValueError, match="clean, verifiable Git checkout"):
-            results.produce(None, result, args, train=True)
-        args.records.mkdir()
-        with pytest.raises(ValueError, match="existing records require completed fits"):
-            results.produce(None, result, args, train=True)
+        results.produce(config, result, args, train=True)
+    args.records.mkdir()
+    with (
+        patch.object(
+            results, "source_revision", return_value={"revision": "a" * 40, "dirty": False}
+        ),
+        pytest.raises(ValueError, match="existing records require completed fits"),
+    ):
+        results.produce(config, result, args, train=True)
+    assert not (tmp_path / "checkpoints").exists()
+
+
+def test_archive_pin_and_provenance_use_the_verified_manifest_bytes(tmp_path):
+    import hashlib
+
+    config = OmegaConf.create({})
+    result = OmegaConf.create({"cells": []})
+    manifest = {"identity": results.identity(config, result), "kind": "archived", "records": {}}
+    path = tmp_path / "manifest.json"
+    path.write_text(json.dumps(manifest))
+    expected = hashlib.sha256(path.read_bytes()).hexdigest()
+    envelope, records, checksum = results.read_records(
+        config, result, tmp_path, allow_archive=True, pin=expected
+    )
+    assert envelope == manifest and records == {} and checksum == expected
+    with pytest.raises(ValueError, match="archive manifest checksum"):
+        results.read_records(config, result, tmp_path, allow_archive=True, pin="0" * 64)

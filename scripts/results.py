@@ -14,7 +14,11 @@ from omegaconf import OmegaConf
 
 from insight.provenance import dataset_files, digest, hash_sources, source_digest
 from insight.provenance import revision as source_revision
-from scripts import study as runner
+
+if __package__:
+    from . import study as runner
+else:
+    import study as runner
 
 
 def select(name, result_name, root):
@@ -29,7 +33,7 @@ def select(name, result_name, root):
         if chosen is None and len(results) == 1:
             chosen = next(iter(results))
         if chosen is not None and chosen in results:
-            matches.append((config, chosen, results[chosen]))
+            matches.append((config, chosen, results[chosen], path))
     if len(matches) != 1:
         raise ValueError(f"result {name!r} is missing or ambiguous; specify a study and --result")
     return matches[0]
@@ -54,7 +58,17 @@ def recipe(config, result, cell, seed):
     return runner.resolved("train", overrides)
 
 
-def identity(config, result):
+def recipes_for(config, result):
+    return {
+        cell: {
+            str(seed): recipe(config, result, cell, seed)
+            for seed in seeds_for(config, result, cell)
+        }
+        for cell in result.cells
+    }
+
+
+def identity(config, result, recipes=None):
     keys = ("cells", "seeds", "checkpoints", "training_inputs", "train_overrides", "measurement")
     data = {
         key: OmegaConf.to_container(result[key], resolve=True)
@@ -63,21 +77,21 @@ def identity(config, result):
         for key in keys
         if key in result
     }
-    data["recipes"] = {
-        cell: {
-            str(seed): recipe(config, result, cell, seed)
-            for seed in seeds_for(config, result, cell)
-        }
-        for cell in result.cells
-    }
+    data["recipes"] = recipes if recipes is not None else recipes_for(config, result)
     return hashlib.sha256(
         json.dumps(data, sort_keys=True, separators=(",", ":")).encode()
     ).hexdigest()
 
 
-def read_records(config, result, folder, *, allow_archive=False):
-    manifest = json.loads((folder / "manifest.json").read_text())
-    if manifest["identity"] != identity(config, result):
+def read_records(config, result, folder, *, allow_archive=False, pin=None, recipes=None):
+    manifest_bytes = (folder / "manifest.json").read_bytes()
+    manifest_digest = hashlib.sha256(manifest_bytes).hexdigest()
+    if allow_archive and (not pin or manifest_digest != pin):
+        raise ValueError("missing or mismatched archive manifest checksum")
+    manifest = json.loads(manifest_bytes)
+    if recipes is None:
+        recipes = recipes_for(config, result)
+    if manifest["identity"] != identity(config, result, recipes):
         raise ValueError("record manifest does not match the selected result")
     archived = manifest.get("kind") == "archived"
     if archived and not allow_archive:
@@ -106,7 +120,7 @@ def read_records(config, result, folder, *, allow_archive=False):
                         raise ValueError("missing historical config or weights digest")
                 else:
                     proof = entry["training_proof"]
-                    expected_recipe = recipe(config, result, cell, seed)
+                    expected_recipe = recipes[cell][str(seed)]
                     if proof["recipe"] != expected_recipe:
                         raise ValueError(f"training recipe mismatch: {cell} {seed}")
                     names = (
@@ -132,7 +146,7 @@ def read_records(config, result, folder, *, allow_archive=False):
                     **entry,
                     "artifacts": artifacts,
                 }
-    return manifest, records
+    return manifest, records, manifest_digest
 
 
 def checkpoint_files(run_dir, selector, final):
@@ -220,7 +234,7 @@ def produce(config, result, args, train, activity=None):
     data_root, runs_root = data_root.resolve(), runs_root.resolve()
     plans = plans_for(config, result, data_root, runs_root)
     missing = [
-        tag for _, _, (tag, run_dir, _, _, _) in plans if not (run_dir / "train.ok").is_file()
+        tag for _, _, (tag, run_dir, _, _, _, _) in plans if not (run_dir / "train.ok").is_file()
     ]
     if missing and args.records.exists():
         raise ValueError(
@@ -237,12 +251,14 @@ def produce(config, result, args, train, activity=None):
             raise ValueError(
                 "training requires a clean, verifiable Git checkout; commit changes or use a clean checkout"
             )
+    recipes = {}
+    for cell, seed, (_, _, _, _, _, cfg) in plans:
+        recipes.setdefault(cell, {})[str(seed)] = runner.resolved_config("train", cfg)
     measurement = instantiate(result.measurement)
     if result.get("preflight"):
         instantiate(result.preflight)(data_root=data_root)
     checked = {}
-    for _, _, (_, _, _, train_args, _) in plans:
-        train_cfg = runner.config("train", train_args)
+    for _, _, (_, _, _, _, _, train_cfg) in plans:
         for name, path in dataset_files(train_cfg.data, train_cfg.paths.data):
             if name not in result.training_inputs:
                 raise ValueError(f"unregistered training input: {name}")
@@ -256,7 +272,7 @@ def produce(config, result, args, train, activity=None):
     folder = args.records.resolve()
     existing = None
     if folder.exists():
-        envelope, existing = read_records(config, result, folder)
+        envelope, existing, manifest_digest = read_records(config, result, folder, recipes=recipes)
         if envelope.get("measurement_dependencies") != dependencies:
             raise ValueError(
                 "existing measurements were produced with different source or dependencies"
@@ -266,7 +282,7 @@ def produce(config, result, args, train, activity=None):
     stage = None if existing else Path(tempfile.mkdtemp(prefix=".result-", dir=folder.parent))
     manifest = {}
     try:
-        for cell, seed, (tag, run_dir, weights, train_args, measure_args) in plans:
+        for cell, seed, (tag, run_dir, weights, train_args, measure_args, train_cfg) in plans:
             with runner.locked(tag, run_dir):
                 completed_before = (run_dir / "train.ok").exists()
                 weights = runner.finish(
@@ -275,6 +291,7 @@ def produce(config, result, args, train, activity=None):
                     weights,
                     train_args,
                     measure_args,
+                    train_cfg,
                     require_trained=not train or existing is not None,
                     training_only=True,
                     log_to_stderr=True,
@@ -349,19 +366,26 @@ def produce(config, result, args, train, activity=None):
                     }
         if existing:
             activity.append({"measurements": "verified reuse"})
-            return existing
+            return envelope, existing, manifest_digest
         envelope = {
-            "identity": identity(config, result),
+            "identity": identity(config, result, recipes),
             "measurement_source_sha256": dependencies["source_sha256"],
             "measurement_dependencies": dependencies,
             "records": manifest,
         }
         (stage / "manifest.json").write_text(json.dumps(envelope, indent=2, allow_nan=False) + "\n")
-        read_records(config, result, stage)
+        envelope, records, manifest_digest = read_records(config, result, stage, recipes=recipes)
         stage.rename(folder)
+        for seeds in records.values():
+            for checkpoints in seeds.values():
+                for record in checkpoints.values():
+                    record["artifacts"] = {
+                        key: folder / path.relative_to(stage)
+                        for key, path in record["artifacts"].items()
+                    }
         activity.append({"measurements": "created"})
         stage = None
-        return read_records(config, result, folder)[1]
+        return envelope, records, manifest_digest
     finally:
         if stage is not None:
             shutil.rmtree(stage)
@@ -425,8 +449,7 @@ def preview(command, config, name, result, args):
         print("training inputs (sha256):")
         paths = {}
         if data_root:
-            for _, _, (_, _, _, train_args, _) in plans:
-                cfg = runner.config("train", train_args)
+            for _, _, (_, _, _, _, _, cfg) in plans:
                 for file, path in dataset_files(cfg.data, cfg.paths.data):
                     paths.setdefault(file, set()).add(path)
         for file, sha in result.training_inputs.items():
@@ -455,7 +478,7 @@ def preview(command, config, name, result, args):
             for seed in seeds_for(config, result, cell):
                 print(f"  {cell}, seed {seed}: not required for analysis")
     else:
-        for cell, seed, (_, run_dir, weights, _, _) in plans:
+        for cell, seed, (_, run_dir, weights, _, _, _) in plans:
             state = (
                 preview_fit(run_dir, result, weights) if runs_root else "runs root not configured"
             )
@@ -523,17 +546,14 @@ def existing_provenance(path, expected):
         invocation = actual["invocation"]
         work = actual["work_performed"]
         if (
-            not isinstance(source, dict)
-            or set(source) != {"revision", "dirty", "code_sha256"}
+            set(source) != {"revision", "dirty", "code_sha256"}
             or not re.fullmatch(r"[0-9a-f]{64}", source["code_sha256"])
             or (
                 source["revision"] is not None
                 and not re.fullmatch(r"[0-9a-f]{40}", source["revision"])
             )
-            or source.get("dirty") not in (True, False, None)
-            or not isinstance(invocation, dict)
-            or invocation.get("mode") not in ("analyze", "measure", "reproduce")
-            or not isinstance(invocation.get("command"), str)
+            or source["dirty"] not in (True, False, None)
+            or invocation["mode"] not in ("analyze", "measure", "reproduce")
             or not invocation["command"].startswith("uv run scripts/study.py ")
             or not isinstance(work, list)
             or not all(isinstance(item, dict) for item in work)
@@ -547,13 +567,11 @@ def existing_provenance(path, expected):
         ):
             raise ValueError("analysis source differs at the same clean revision")
         return actual
-    except (OSError, ValueError, KeyError, TypeError) as exc:
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
         raise ValueError(f"invalid existing provenance: {path}") from exc
 
 
-def provenance(command, name, result, args, envelope, records, activity):
-    source = args.archive if args.archive else args.records
-    digest_manifest = digest(source / "manifest.json")
+def provenance(command, name, result, args, envelope, records, manifest_digest, activity, study):
     invocation = f"uv run scripts/study.py {command} {name}"
     if args.archive:
         invocation += ' --archive "$RECORDS"'
@@ -579,23 +597,12 @@ def provenance(command, name, result, args, envelope, records, activity):
                         "tracker": record.get("tracker"),
                     }
                 )
-    folder = runner.ROOT / "configs" / "study"
-    direct = folder / f"{args.name}.yaml"
-    study = (
-        direct
-        if direct.is_file()
-        else next(
-            path
-            for path in sorted(folder.glob("*.yaml"))
-            if name in OmegaConf.load(path).get("results", {})
-        )
-    )
     return {
         "result": name,
         "recipe": str(study.relative_to(runner.ROOT)),
         "invocation": {"mode": command, "command": invocation},
         "work_performed": activity,
-        "records_manifest_sha256": digest_manifest,
+        "records_manifest_sha256": manifest_digest,
         "measurement_source_sha256": envelope.get("measurement_source_sha256"),
         "analysis_source": analysis_source(runner.ROOT),
         "analysis_parameters": analysis_settings(result),
@@ -604,7 +611,7 @@ def provenance(command, name, result, args, envelope, records, activity):
 
 
 def main(command, args):
-    config, name, result = select(args.name, args.result, runner.ROOT)
+    config, name, result, study = select(args.name, args.result, runner.ROOT)
     if args.archive is not None and args.records is not None:
         raise ValueError("select only one of --archive or --records")
     if args.archive_sha256 and args.archive is None:
@@ -627,15 +634,16 @@ def main(command, args):
     if command == "analyze":
         if args.archive:
             pin = args.archive_sha256 or result.get("archive_sha256")
-            if not pin or digest(args.archive / "manifest.json") != pin:
-                raise ValueError("missing or mismatched archive manifest checksum")
-            envelope, records = read_records(config, result, args.archive, allow_archive=True)
+            envelope, records, manifest_digest = read_records(
+                config, result, args.archive, allow_archive=True, pin=pin
+            )
         else:
-            envelope, records = read_records(config, result, args.records)
+            envelope, records, manifest_digest = read_records(config, result, args.records)
     else:
         with redirect_stdout(sys.stderr):
-            records = produce(config, result, args, train=command == "reproduce", activity=activity)
-        envelope = json.loads((args.records / "manifest.json").read_text())
+            envelope, records, manifest_digest = produce(
+                config, result, args, train=command == "reproduce", activity=activity
+            )
     analysis = instantiate(result.analysis)(records=records)
     with tempfile.TemporaryDirectory(prefix=".insight-output-", dir=args.output.parent) as staging:
         output = Path(staging)
@@ -647,7 +655,9 @@ def main(command, args):
         tables = import_module(result.analysis._target_.rsplit(".", 1)[0]).write_tables
 
         tables(name, analysis, output)
-        info = provenance(command, name, result, args, envelope, records, activity)
+        info = provenance(
+            command, name, result, args, envelope, records, manifest_digest, activity, study
+        )
         invocation = info["invocation"]["command"]
         (output / "provenance.json").write_text(json.dumps(info, indent=2) + "\n")
         output_reused = args.output.exists()
@@ -679,7 +689,11 @@ def main(command, args):
     print("Generating command:", info["invocation"]["command"], file=sys.stderr)
     print("Records manifest SHA-256:", info["records_manifest_sha256"], file=sys.stderr)
     print("Recipe:", info["recipe"], file=sys.stderr)
-    print("Analysis source:", info["analysis_source"]["revision"] or "unavailable", file=sys.stderr)
+    source = info["analysis_source"]
+    state = (
+        "dirty" if source["dirty"] is True else "clean" if source["dirty"] is False else "unknown"
+    )
+    print("Analysis source:", source["revision"] or "unavailable", f"({state})", file=sys.stderr)
     print(
         "Measurement source SHA-256:",
         info["measurement_source_sha256"] or "unavailable",

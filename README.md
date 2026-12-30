@@ -30,7 +30,7 @@ To check a reported number on CPU, check out the revision listed with the result
 uv run scripts/study.py analyze dino_idm_gain --archive results/dino_idm_gain
 ```
 
-This verifies the records and writes analysis.json, descriptive CSV tables and provenance.json to `results/dino_idm_gain/archive/`. The records are separate from the code. W&B is optional for offline replay; live research runs use the project tracker.
+This verifies the records and writes analysis.json, descriptive CSV tables and provenance.json to `results/dino_idm_gain/archive/`. W&B is optional for offline replay; live research runs use the project tracker.
 
 From a clean Git checkout, with the [required datasets and paths](docs/study_checks.md#named-result-replay) configured, choose one GPU command for the same comparison.
 

@@ -63,7 +63,9 @@ def revision():
 def cache_path(root, folder):
     from stable_worldmodel.utils import DEFAULT_CACHE_DIR
 
-    return Path(root or os.getenv("STABLEWM_HOME", str(DEFAULT_CACHE_DIR))) / folder
+    return (
+        Path(os.getenv("STABLEWM_HOME", str(DEFAULT_CACHE_DIR)) if root is None else root) / folder
+    )
 
 
 def dataset_files(data, cache_dir, files=()):

@@ -20,7 +20,7 @@ def test_study_reuse_tracks_input_content(tmp_path, monkeypatch):
     study_cfg = OmegaConf.load(study.ROOT / "configs/study/sobal_dot.yaml")
     cell = "msl_dot_fixed15"
     extra = [f"paths.data={data}", f"paths.runs={runs}"]
-    _, run_dir, weights, _, _ = study.plan(study_cfg, cell, 0, False, extra)
+    _, run_dir, weights, _, _, _ = study.plan(study_cfg, cell, 0, False, extra)
     calls = []
     launch_payload = None
     monkeypatch.setattr(study.subprocess, "check_output", lambda *a, **kw: "revision\n")
