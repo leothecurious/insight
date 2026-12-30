@@ -695,4 +695,11 @@ def main(command, args):
         file=sys.stderr,
     )
     tracked = sum(bool(fit["tracker"]) for fit in info["fits"])
-    print("W&B:", tracked, "of", len(info["fits"]), "fits have tracker records", file=sys.stderr)
+    print(
+        "W&B:",
+        tracked,
+        "of",
+        len(info["fits"]),
+        "checkpoint records have trackers",
+        file=sys.stderr,
+    )
