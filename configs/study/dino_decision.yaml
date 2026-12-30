@@ -35,3 +35,19 @@ results:
     render:
       _target_: insight.analysis.decision.render
       _partial_: true
+  e5_effect:
+    cells: [motion_dino_decision, pldm_dino_decision]
+    seeds: [2, 3]
+    checkpoints: {final: final}
+    training_inputs:
+      train_off.h5: 7b60cecbde803d14721b1f423796706307e0d35471eb037b6fdbc686cb98e5e8
+      val_off.h5: 96254aec39070267efdaeb66e8233d3105d41d185da0943cc512f11b2c33d22c
+    measurement:
+      _target_: insight.metrics.dino_effect.measure
+      _partial_: true
+    analysis:
+      _target_: insight.analysis.dino_effect.analyze
+      _partial_: true
+    render:
+      _target_: insight.analysis.dino_effect.render
+      _partial_: true
