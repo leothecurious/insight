@@ -92,12 +92,18 @@ def render(*, analysis, output_dir):
                     )
     cells = list(analysis["cells"])
     fig, axes = plt.subplots(1, 2, figsize=(12, max(4, len(cells) * 0.45)), layout="constrained")
+    limits = [
+        analysis["cells"][cell]["scores"][layer]["linear"][name]
+        for cell in cells
+        for layer in LAYERS
+        for name in FEATURES
+    ]
     for ax, layer in zip(axes, LAYERS, strict=True):
         values = [
             [analysis["cells"][cell]["scores"][layer]["linear"][name] for name in FEATURES]
             for cell in cells
         ]
-        image = ax.imshow(values, aspect="auto", cmap="viridis")
+        image = ax.imshow(values, aspect="auto", vmin=min(limits), vmax=max(limits), cmap="viridis")
         ax.set_xticks(range(len(FEATURES)), FEATURES, rotation=45, ha="right")
         ax.set_yticks(range(len(cells)), cells)
         ax.set_title(layer)
