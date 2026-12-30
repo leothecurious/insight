@@ -19,25 +19,26 @@ def test_study_reuse_tracks_input_content(tmp_path, monkeypatch):
     runs = tmp_path / "runs"
     study_cfg = OmegaConf.load(study.ROOT / "configs/study/sobal_dot.yaml")
     cell = "msl_dot_fixed15"
+    extra = [f"paths.data={data}", f"paths.runs={runs}"]
+    _, run_dir, weights, _, _ = study.plan(study_cfg, cell, 0, False, extra)
     calls = []
-    launches = []
+    launch_payload = None
     monkeypatch.setattr(study.subprocess, "check_output", lambda *a, **kw: "revision\n")
 
     def execute(script, args):
+        nonlocal launch_payload
         calls.append(script)
         cfg = study.config("train" if script == "train.py" else "measure", args)
-        run_dir = study.checkpoint_dir(cfg.paths.runs, cfg.run)
         if script == "train.py":
             run_dir.mkdir(parents=True)
             cfg.model.action_encoder.input_dim = 2
             OmegaConf.save(cfg, run_dir / "config.yaml", resolve=True)
             (run_dir / "config.json").write_text("{}")
-            launches.append(os.environ["INSIGHT_STUDY_LAUNCH"])
-            (run_dir / "study_launch.json").write_text(launches[0])
+            launch_payload = os.environ["INSIGHT_STUDY_LAUNCH"]
+            (run_dir / "study_launch.json").write_text(launch_payload)
             (run_dir / "provenance.jsonl").write_text(
                 json.dumps({"inputs": dataset_hashes(cfg.data, cfg.paths.data)}) + "\n"
             )
-            weights = study.plan(study_cfg, cell, 0, False, extra)[2]
             (run_dir / weights).write_text("weights")
             (run_dir / "final_checkpoint.txt").write_text(weights + "\n")
         else:
@@ -49,7 +50,6 @@ def test_study_reuse_tracks_input_content(tmp_path, monkeypatch):
             (run_dir / cfg.results).write_text(json.dumps(record))
 
     monkeypatch.setattr(study, "call", execute)
-    extra = [f"paths.data={data}", f"paths.runs={runs}"]
 
     def launch():
         study.run(study_cfg, cell, 0, False, extra)
@@ -67,10 +67,9 @@ def test_study_reuse_tracks_input_content(tmp_path, monkeypatch):
     (datasets / "dot1m_train.h5").write_text("changed training data")
     with pytest.raises(SystemExit, match="training inputs"):
         launch()
-    run_dir = study.plan(study_cfg, cell, 0, False, extra)[1]
     evidence = run_dir / "study_train.json"
     evidence.unlink()
-    (run_dir / "study_launch.json").write_text(launches[0])
+    (run_dir / "study_launch.json").write_text(launch_payload)
     with pytest.raises(SystemExit, match="training inputs"):
         launch()
     assert calls.count("train.py") == 1
