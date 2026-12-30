@@ -2,23 +2,30 @@
 seeds: [2, 3, 4]
 
 conditions:
-  off: ['data.frames.kwargs.ceiling=[0.8,0.995]', '+data.frames.kwargs.ceiling_levels=[0.8,0.86,0.95,0.995]', data.frames.kwargs.lamp=null]
+  "off": ['data.frames.kwargs.ceiling=[0.8,0.995]', '+data.frames.kwargs.ceiling_levels=[0.8,0.86,0.95,0.995]', data.frames.kwargs.lamp=null, data.dataset.name=train_off.h5, data.split.val.name=val_off.h5]
 
 cells:
   motion_dino_decision:
     experiment: dino/base
+    comparator: pldm_dino_decision
+    intent: Compare the MotionJEPA forecast with PLDM without inverse dynamics on matched development cases.
     overrides: ${conditions.off}
     recipe: [loss=motionjepa, loss.modules.diff_projector.output_dim=192, loss.modules.diff_predictor.diff_dim=192]
   pldm_dino_decision:
-    experiment: dino/pldm
+    experiment: pldm/dino_optimized_noidm
+    comparator: motion_dino_decision
+    intent: Compare the PLDM forecast without inverse dynamics with MotionJEPA on matched development cases.
     overrides: ${conditions.off}
-    recipe: [loss.forward.idm_weight=0.0]
+    recipe: [data=dino, img_size=112, patch_size=14, wm.history_size=3, wm.num_preds=1, loader.batch_size=128, trainer.precision=bf16, trainer.gradient_clip_val=null, pairs=null]
 
 results:
   decision:
     cells: [motion_dino_decision, pldm_dino_decision]
     seeds: [2, 3, 4]
     checkpoints: {final: final}
+    training_inputs:
+      train_off.h5: 7b60cecbde803d14721b1f423796706307e0d35471eb037b6fdbc686cb98e5e8
+      val_off.h5: 96254aec39070267efdaeb66e8233d3105d41d185da0943cc512f11b2c33d22c
     measurement:
       _target_: insight.metrics.decision.measure
       _partial_: true

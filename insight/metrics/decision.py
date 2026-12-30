@@ -31,7 +31,7 @@ def measure(*, run_dir, checkpoint, data_root, output_dir):
         Path, (run_dir, checkpoint, data_root, output_dir)
     )
     case_path = data_root / "dev.npz"
-    files = [data_root / f"{name}_off.h5" for name in ("fit", "held")]
+    files = [data_root / "datasets" / f"{name}_off.h5" for name in ("fit", "held")]
     if digest(case_path) != CASE_HASH or tuple(map(digest, files)) != DATA_HASHES:
         raise ValueError("decision development inputs do not match their registered hashes")
     with np.load(case_path, allow_pickle=False) as archive:
@@ -58,7 +58,7 @@ def measure(*, run_dir, checkpoint, data_root, output_dir):
     if not np.all(part["ctx"][crossed, :, -1, dino.CEILING] == np.float32(0.95)):
         raise ValueError("unexpected crossed-family ceilings")
     output_dir.mkdir(parents=True, exist_ok=True)
-    cfg.data.dataset.cache_dir = str(output_dir / "data")
+    cfg.data.dataset.cache_dir = str(data_root)
     train, val = build(cfg.data, cfg.seed, [str(p) for p in files])
     columns = frame_columns(cfg.data.frames, cfg.data.ids, cfg.data.frames.get("nuisance"))
     windows = OmegaConf.create(
