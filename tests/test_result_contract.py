@@ -254,3 +254,39 @@ def test_named_result_child_logs_do_not_pollute_stdout(tmp_path, monkeypatch, ca
     captured = capfd.readouterr()
     assert captured.out == "child log\n"
     assert captured.err == ""
+
+
+def test_preview_requires_completion_weights_for_step_checkpoints(tmp_path):
+    run = tmp_path / "run"
+    run.mkdir()
+    for name in (
+        "train.ok",
+        "provenance.jsonl",
+        "revision",
+        "config.json",
+        "study_train.json",
+        "study_checkpoints.json",
+        "example_step_0.pt",
+        "example_step_5000.pt",
+    ):
+        (run / name).touch()
+    (run / "config.yaml").write_text("series: example\nloss:\n  modules: {}\n")
+    (run / "final_checkpoint.txt").write_text("completed.pt\n")
+    result = OmegaConf.create({"checkpoints": {"initial": "step_0", "final": "step_5000"}})
+    assert "completion checkpoint" in results.preview_fit(run, result, "fallback.pt")
+    (run / "completed.pt").touch()
+    assert results.preview_fit(run, result, "fallback.pt") == "candidate, unverified"
+
+
+def test_preview_requires_records_manifest(tmp_path, capsys):
+    from scripts import study
+
+    config, name, result = results.select("pilot", None, study.ROOT)
+    folder = tmp_path / "records"
+    folder.mkdir()
+    args = argparse.Namespace(data_root=None, runs_root=None, archive=None, records=folder)
+    results.preview("analyze", config, name, result, args, study)
+    assert "records: missing manifest.json" in capsys.readouterr().out
+    (folder / "manifest.json").touch()
+    results.preview("analyze", config, name, result, args, study)
+    assert "records: candidate, unverified" in capsys.readouterr().out

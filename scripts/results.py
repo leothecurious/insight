@@ -381,6 +381,8 @@ def preview_fit(run_dir, result, fallback_weights):
         if not final or Path(final).name != final:
             missing.append("valid final_checkpoint.txt")
             final = fallback_weights
+    if not (run_dir / final).is_file():
+        missing.append("completion checkpoint")
     for name, selector in result.checkpoints.items():
         try:
             checkpoint_files(run_dir, selector, final)
@@ -436,7 +438,15 @@ def preview(command, config, name, result, args, runner):
                 state = preview_fit(run_dir, result, weights)
             print(f"  {cell}, seed {seed}: {state}")
     folder = args.archive or args.records
-    print(f"records: {'candidate, unverified' if folder and folder.exists() else 'missing'}")
+    if folder and folder.is_dir():
+        state = (
+            "candidate, unverified"
+            if (folder / "manifest.json").is_file()
+            else "missing manifest.json"
+        )
+    else:
+        state = "missing"
+    print(f"records: {state}")
 
 
 def analysis_settings(result):
