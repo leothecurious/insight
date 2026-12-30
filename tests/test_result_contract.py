@@ -18,54 +18,27 @@ def test_training_preflight_checks_composed_cache_before_fit(tmp_path):
     requested, alternate = tmp_path / "requested", tmp_path / "alternate"
     for root in (requested, alternate):
         (root / "datasets").mkdir(parents=True)
-        (root / "datasets" / "train.h5").write_text("good")
-        (root / "datasets" / "val.h5").write_text("good")
-    (alternate / "datasets" / "val.h5").write_text("wrong")
-    expected = digest(requested / "datasets" / "train.h5")
-    cfg = OmegaConf.create(
-        {
-            "data": {
-                "dataset": {"name": "train.h5", "cache_dir": str(alternate)},
-                "split": {"val": {"name": "val.h5"}},
-            },
-            "paths": {"data": str(requested)},
-        }
-    )
-
-    class Runner:
-        ROOT = tmp_path
-
-        @staticmethod
-        def config(name, overrides):
-            return cfg if overrides else OmegaConf.create({"paths": {"data": None, "runs": None}})
-
-        @staticmethod
-        def plan(*args):
-            return "run", tmp_path / "run", "weights", ["composed"], {}, cfg
-
-    result = OmegaConf.create(
-        {
-            "cells": ["cell"],
-            "seeds": [1],
-            "measurement": {"_target_": "builtins.dict", "_partial_": True},
-            "training_inputs": {"train.h5": expected, "val.h5": expected},
-        }
-    )
+        for name in ("dino_train.h5", "dino_val.h5"):
+            (root / "datasets" / name).write_text("good")
+    (alternate / "datasets" / "dino_val.h5").write_text("wrong")
+    expected = digest(requested / "datasets" / "dino_train.h5")
+    config, _, result, _ = results.select("dino_tag_pilot", None, results.runner.ROOT)
+    result.cells = result.cells[:1]
+    result.training_inputs = {"dino_train.h5": expected, "dino_val.h5": expected}
+    result.train_overrides = [f"data.dataset.cache_dir={alternate}"]
+    del result.preflight
     args = argparse.Namespace(
         data_root=requested, runs_root=tmp_path / "runs", records=tmp_path / "records"
     )
-    (tmp_path / "run").mkdir()
-    (tmp_path / "run" / "train.ok").touch()
-    with (
-        patch.object(results, "runner", Runner),
-        pytest.raises(ValueError, match="training input hash mismatch"),
-    ):
-        results.produce(None, result, args, train=True)
+    _, _, (_, run, _, _, _, _) = results.plans_for(config, result, requested, args.runs_root)[0]
+    run.mkdir(parents=True)
+    (run / "train.ok").touch()
+    with pytest.raises(ValueError, match="training input hash mismatch"):
+        results.produce(config, result, args, train=True)
     assert not args.records.exists()
-    (alternate / "datasets" / "val.h5").write_text("good")
+    (alternate / "datasets" / "dino_val.h5").write_text("good")
     args.records.mkdir()
     with (
-        patch.object(results, "runner", Runner),
         patch.object(
             results,
             "read_records",
@@ -74,7 +47,7 @@ def test_training_preflight_checks_composed_cache_before_fit(tmp_path):
         patch.object(results, "measurement_dependencies", return_value={"lock_sha256": "new"}),
         pytest.raises(ValueError, match="different source or dependencies"),
     ):
-        results.produce(None, result, args, train=False)
+        results.produce(config, result, args, train=False)
 
 
 def test_decision_original_forecast_cannot_be_supplied_by_sensitivity(tmp_path):
