@@ -356,7 +356,7 @@ def finish(tag, run_dir, weights, train, measure):
             call("train.py", train)
         finally:
             del os.environ["INSIGHT_STUDY_LAUNCH"]
-        weights_digest = hash_file(run_dir / weights)
+        weights_digest = digest(run_dir / weights)
         (run_dir / "weights.sha256").write_text(f"{weights_digest}  {run_dir / weights}\n")
         (run_dir / "revision").write_text(revision)
         try:
