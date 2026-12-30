@@ -7,6 +7,7 @@ import os
 import shutil
 import tempfile
 import zipfile
+from importlib.metadata import distribution
 from pathlib import Path
 from urllib.parse import urlparse
 from urllib.request import urlopen
@@ -14,7 +15,7 @@ from urllib.request import urlopen
 from hydra.utils import instantiate
 from omegaconf import OmegaConf
 
-from insight.provenance import digest, source_digest
+from insight.provenance import dataset_files, digest, source_digest
 
 
 def select(name, result_name, root):
@@ -171,6 +172,27 @@ def verified_revision(run_dir):
     return revision
 
 
+def measurement_dependencies(root):
+    if __package__:
+        from .measure import package_versions
+    else:
+        from measure import package_versions
+
+    versions = package_versions()
+    for name in ("scikit-learn", "scipy", "h5py", "pillow", "torchvision"):
+        package = distribution(name)
+        versions[name] = (package.version, package.read_text("direct_url.json"))
+    return json.loads(
+        json.dumps(
+            {
+                "source_sha256": source_digest(),
+                "lock_sha256": digest(root / "uv.lock"),
+                "versions": versions,
+            }
+        )
+    )
+
+
 def produce(config, result, args, train, runner):
     defaults = runner.config("train", []).paths
     data_root = args.data_root or (Path(defaults.data) if defaults.data else None)
@@ -183,24 +205,38 @@ def produce(config, result, args, train, runner):
     measurement = instantiate(result.measurement)
     if result.get("preflight"):
         instantiate(result.preflight)(data_root=data_root)
-    for name, expected in result.training_inputs.items():
-        if digest(safe_file(data_root / "datasets", name)) != expected:
-            raise ValueError(f"training input hash mismatch: {name}")
-    folder = args.records.resolve()
-    existing = None
-    if folder.exists():
-        envelope, existing = read_records(config, result, folder, runner)
-        if envelope["measurement_source_sha256"] != source_digest():
-            raise ValueError("existing measurements were produced by different source")
-    else:
-        folder.parent.mkdir(parents=True, exist_ok=True)
-    stage = None if existing else Path(tempfile.mkdtemp(prefix=".result-", dir=folder.parent))
-    manifest = {}
     extra = [
         *result.get("train_overrides", []),
         f"paths.data={data_root}",
         f"paths.runs={runs_root}",
     ]
+    checked = {}
+    for cell in result.cells:
+        for seed in seeds_for(config, result, cell, runner):
+            _, _, _, train_args, _ = runner.plan(config, cell, seed, False, extra)
+            train_cfg = runner.config("train", train_args)
+            for name, path in dataset_files(train_cfg.data, train_cfg.paths.data):
+                if name not in result.training_inputs:
+                    raise ValueError(f"unregistered training input: {name}")
+                path = path.resolve()
+                if path not in checked:
+                    checked[path] = digest(path)
+                actual = checked[path]
+                if actual != result.training_inputs[name]:
+                    raise ValueError(f"training input hash mismatch: {name} ({path})")
+    dependencies = measurement_dependencies(runner.ROOT)
+    folder = args.records.resolve()
+    existing = None
+    if folder.exists():
+        envelope, existing = read_records(config, result, folder, runner)
+        if envelope.get("measurement_dependencies") != dependencies:
+            raise ValueError(
+                "existing measurements were produced with different source or dependencies"
+            )
+    else:
+        folder.parent.mkdir(parents=True, exist_ok=True)
+    stage = None if existing else Path(tempfile.mkdtemp(prefix=".result-", dir=folder.parent))
+    manifest = {}
     try:
         for cell in result.cells:
             for seed in seeds_for(config, result, cell, runner):
@@ -282,7 +318,8 @@ def produce(config, result, args, train, runner):
             return existing
         envelope = {
             "identity": identity(config, result, runner),
-            "measurement_source_sha256": source_digest(),
+            "measurement_source_sha256": dependencies["source_sha256"],
+            "measurement_dependencies": dependencies,
             "records": manifest,
         }
         (stage / "manifest.json").write_text(json.dumps(envelope, indent=2, allow_nan=False) + "\n")
@@ -314,6 +351,8 @@ def unpack_bundle(result, name, args, target):
         raise ValueError(f"no published bundle is configured for {name}")
     bundle = args.bundle or Path.home() / ".cache" / "insight" / "results" / f"{name}.zip"
     if not bundle.is_file():
+        if args.bundle is not None:
+            raise ValueError(f"missing explicit bundle: {bundle}")
         url = published.get("url")
         if not url or urlparse(url).scheme != "https":
             raise ValueError(f"missing cached bundle and pinned HTTPS URL: {name}")

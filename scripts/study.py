@@ -498,7 +498,10 @@ def sweep(study_name, study, cells, seeds, extra):
 
 
 def main():
-    import results
+    if __package__:
+        from . import results
+    else:
+        import results
 
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     commands = parser.add_subparsers(dest="command", required=True)
