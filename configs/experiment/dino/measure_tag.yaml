@@ -1,0 +1,19 @@
+# @package _global_
+# Native-display readout on ordinary Dino. The reversal bank assumes unmodified frames.
+windows:
+  frames: 2
+  min_frames: 2
+  start: any_start
+  n_train: 512
+  n_val: 192
+metrics:
+  - {name: state_probe, groups: [state], kinds: [linear], windows: [1]}
+data:
+  measure:
+    files: [dino_probe.h5, dino_val.h5]
+    targets:
+      - {name: dino_y, column: state, index: 1}
+      - {name: cactus_x, column: state, index: 3}
+pred_copy: null
+pairs: null
+colour: null
