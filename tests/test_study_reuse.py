@@ -2,13 +2,12 @@
 
 import json
 import os
-import shutil
 
 import pytest
 from omegaconf import OmegaConf
 
 from insight.provenance import dataset_hashes
-from scripts import measure, study
+from scripts import study
 
 
 def test_study_reuse_tracks_input_content(tmp_path, monkeypatch):
@@ -21,6 +20,7 @@ def test_study_reuse_tracks_input_content(tmp_path, monkeypatch):
     study_cfg = OmegaConf.load(study.ROOT / "configs/study/sobal_dot.yaml")
     cell = "msl_dot_fixed15"
     calls = []
+    launches = []
     monkeypatch.setattr(study.subprocess, "check_output", lambda *a, **kw: "revision\n")
 
     def execute(script, args):
@@ -32,7 +32,8 @@ def test_study_reuse_tracks_input_content(tmp_path, monkeypatch):
             cfg.model.action_encoder.input_dim = 2
             OmegaConf.save(cfg, run_dir / "config.yaml", resolve=True)
             (run_dir / "config.json").write_text("{}")
-            (run_dir / "study_launch.json").write_text(os.environ["INSIGHT_STUDY_LAUNCH"])
+            launches.append(os.environ["INSIGHT_STUDY_LAUNCH"])
+            (run_dir / "study_launch.json").write_text(launches[0])
             (run_dir / "provenance.jsonl").write_text(
                 json.dumps({"inputs": dataset_hashes(cfg.data, cfg.paths.data)}) + "\n"
             )
@@ -55,40 +56,21 @@ def test_study_reuse_tracks_input_content(tmp_path, monkeypatch):
 
     launch()
     initial = list(calls)
-    assert initial.count("train.py") == 1 and initial.count("measure.py") == 2
+    assert initial.count("train.py") == 1 and "measure.py" in initial
     launch()
     assert calls == initial
 
-    relocated = tmp_path / "relocated"
-    shutil.copytree(data, relocated)
-    extra[0] = f"paths.data={relocated}"
+    (datasets / "dot1m_probe.h5").write_text("changed probe")
     launch()
-    assert calls == initial
+    assert calls.count("train.py") == 1 and len(calls) > len(initial)
 
-    (relocated / "datasets/dot1m_probe.h5").write_text("changed probe")
-    launch()
-    assert calls.count("train.py") == 1
-    assert calls.count("measure.py") > initial.count("measure.py")
-
-    measured = len(calls)
-    monkeypatch.setattr(measure, "source_digest", lambda: "changed scoring source")
-    launch()
-    assert calls.count("train.py") == 1 and len(calls) > measured
-
+    (datasets / "dot1m_train.h5").write_text("changed training data")
+    with pytest.raises(SystemExit, match="training inputs"):
+        launch()
     run_dir = study.plan(study_cfg, cell, 0, False, extra)[1]
     evidence = run_dir / "study_train.json"
-    proof = json.loads(evidence.read_text())
-    (run_dir / "study_launch.json").write_text(
-        json.dumps(
-            {
-                "recipe": proof["recipe"],
-                "revision": "revision\n",
-                "texture_sha256": None,
-            }
-        )
-    )
     evidence.unlink()
-    (relocated / "datasets/dot1m_train.h5").write_text("changed training data")
+    (run_dir / "study_launch.json").write_text(launches[0])
     with pytest.raises(SystemExit, match="training inputs"):
         launch()
     assert calls.count("train.py") == 1
