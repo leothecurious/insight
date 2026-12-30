@@ -163,3 +163,87 @@ def analyze(*, records):
         "bootstrap": {"seed": 20261229, "draws": 10000, "templates": 39},
         "seed_4": "exploratory extension",
     }
+
+
+def write_tables(name, analysis, output):
+    from insight.analysis.tables import write as _write
+
+    gates = []
+    for model, gate in sorted(analysis["gates"].items()):
+        gates.append(
+            {
+                "model_seed": model,
+                "heart_count_r2": gate["r2"],
+                "positive_recall": gate["recall"][0],
+                "negative_recall": gate["recall"][1],
+                "original_eligible": gate["eligible"],
+                "ranking_eligible": gate["ranking_eligible"],
+                "sensitivity_predictions_available": gate["sensitivity_predictions_available"],
+                "minimum_real_margin": gate["minimum_real_margin"],
+                "exploratory_seed": gate["exploratory_seed"],
+            }
+        )
+    _write(output / "decision-eligibility.csv", list(gates[0]), gates)
+    scores, pairs = [], []
+    for rule in ("original", "ranking_sensitivity_post_hoc"):
+        for model, data in sorted(analysis[rule]["rows"].items()):
+            for metric in (
+                "strict",
+                "fair",
+                "lower",
+                "upper",
+                "template_strict",
+                "template_fair",
+                "template_lower",
+                "template_upper",
+            ):
+                scores.append(
+                    {
+                        "rule": rule,
+                        "model_seed": model,
+                        "metric": metric,
+                        "estimate_fraction": data[metric],
+                        "template_bootstrap_ci95_lower": data[metric + "_ci95"][0],
+                        "template_bootstrap_ci95_upper": data[metric + "_ci95"][1],
+                        **{f"count_{k}": v for k, v in data["counts"].items()},
+                    }
+                )
+        for seed, metrics in sorted(analysis[rule]["paired"].items()):
+            for metric, data in metrics.items():
+                pairs.append(
+                    {
+                        "rule": rule,
+                        "seed": seed,
+                        "metric": metric,
+                        "pldm_minus_motion": data["difference_pldm_minus_motion"],
+                        "template_bootstrap_ci95_lower": data["ci95"][0],
+                        "template_bootstrap_ci95_upper": data["ci95"][1],
+                    }
+                )
+    columns = [
+        "rule",
+        "model_seed",
+        "metric",
+        "estimate_fraction",
+        "template_bootstrap_ci95_lower",
+        "template_bootstrap_ci95_upper",
+        "count_strict",
+        "count_correct",
+        "count_unsafe",
+        "count_ties",
+        "count_position_pairs",
+        "count_speed_pairs",
+    ]
+    _write(output / "decision-outcomes.csv", columns, scores)
+    _write(
+        output / "decision-paired-differences.csv",
+        [
+            "rule",
+            "seed",
+            "metric",
+            "pldm_minus_motion",
+            "template_bootstrap_ci95_lower",
+            "template_bootstrap_ci95_upper",
+        ],
+        pairs,
+    )

@@ -205,3 +205,108 @@ def analyze(*, records):
         "unchanged_observed_hearts_post_hoc": _analyze(filtered_cases, filtered_models),
         "bootstrap": {"draws": 10000, "seed": 0},
     }
+
+
+def write_tables(name, analysis, output):
+    from insight.analysis.tables import write as _write
+
+    overview, aucs, heights, contrasts, differences = [], [], [], [], []
+    for subset in ("registered", "unchanged_observed_hearts_post_hoc"):
+        data = analysis[subset]
+        overview.append(
+            {
+                "subset": subset,
+                "graded_histories": data["graded_histories"],
+                "binary_histories": data["binary_histories"],
+                "command_auroc": data["command_auroc"],
+                "all_eligible": data["middle_fourth_step"]["all_eligible"],
+                "registered_directional_rule_passed": analysis["directional_rule_passed"]
+                if subset == "registered"
+                else None,
+            }
+        )
+        for model, row in sorted(data["rows"].items()):
+            for step, (auc, matched) in enumerate(
+                zip(row["auroc"], row["within_history_and_cap"], strict=True), 1
+            ):
+                aucs.append(
+                    {
+                        "subset": subset,
+                        "model_seed": model,
+                        "step": step,
+                        "auroc": auc,
+                        "within_history_and_cap_auroc": matched["auc"],
+                        "eligible_pairs": matched["pairs"],
+                    }
+                )
+            for source in ("truth", "real", "forecast"):
+                for ceiling, values in zip(
+                    (800, 860, 950, 995),
+                    zip(
+                        row[source]["press"],
+                        row[source]["wait"],
+                        row[source]["effect"],
+                        strict=True,
+                    ),
+                    strict=True,
+                ):
+                    for step, (press, wait, effect) in enumerate(zip(*values, strict=True), 1):
+                        heights.append(
+                            {
+                                "subset": subset,
+                                "model_seed": model,
+                                "source": source,
+                                "ceiling_milliunits": ceiling,
+                                "step": step,
+                                "press_height_apex_fraction": press,
+                                "wait_height_apex_fraction": wait,
+                                "press_minus_wait_apex_fraction": effect,
+                            }
+                        )
+            for ceiling_pair, value in row["adjacent"].items():
+                for source in ("truth", "real", "forecast"):
+                    for step, (mean, rmse, resolved) in enumerate(
+                        zip(
+                            value["mean"][source],
+                            value["rmse"][source],
+                            value["resolved"],
+                            strict=True,
+                        ),
+                        1,
+                    ):
+                        contrasts.append(
+                            {
+                                "subset": subset,
+                                "model_seed": model,
+                                "ceiling_pair_milliunits": ceiling_pair,
+                                "step": step,
+                                "source": source,
+                                "mean_effect_difference_apex_fraction": mean,
+                                "effect_difference_rmse_apex_fraction": rmse,
+                                "real_frame_resolved": resolved,
+                            }
+                        )
+        comp = data["middle_fourth_step"]
+        for i, seed in enumerate(comp["rows"]):
+            for j, metric in enumerate(comp["cols"]):
+                differences.append(
+                    {
+                        "subset": subset,
+                        "seed": seed,
+                        "metric": metric,
+                        "ceiling_pair_milliunits": "860-950",
+                        "forecast_step": 4,
+                        "motion_minus_pldm_rmse_apex_fraction": comp["estimate"][i][j],
+                        "history_bootstrap_ci95_lower_apex_fraction": comp["lo"][i][j],
+                        "history_bootstrap_ci95_upper_apex_fraction": comp["hi"][i][j],
+                        "all_eligible": comp["all_eligible"],
+                    }
+                )
+    for filename, rows in (
+        ("effect-subsets.csv", overview),
+        ("effect-auroc.csv", aucs),
+        ("effect-heights.csv", heights),
+        ("effect-adjacent-ceilings.csv", contrasts),
+        ("effect-paired-rmse.csv", differences),
+    ):
+        _write(output / filename, list(rows[0]), rows)

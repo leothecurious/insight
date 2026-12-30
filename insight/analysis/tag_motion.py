@@ -62,3 +62,39 @@ def analyze(*, records):
         },
         "exclusions": [],
     }
+
+
+def write_tables(name, analysis, output):
+    from insight.analysis.tables import write as _write
+
+    rows = []
+    swaps = []
+    for arm, steps in sorted(analysis["scores"].items()):
+        for checkpoint, displays in sorted(steps.items()):
+            for display, data in sorted(displays.items()):
+                for layer, metrics in sorted(data["r2"].items()):
+                    for metric, value in sorted(metrics.items()):
+                        rows.append(
+                            {
+                                "arm": arm,
+                                "seed": 1,
+                                "checkpoint": checkpoint,
+                                "display": display,
+                                "layer": layer,
+                                "metric": metric,
+                                "r2": value,
+                            }
+                        )
+                for layer, metrics in sorted(data["swaps"].items()):
+                    swaps.append(
+                        {
+                            "arm": arm,
+                            "seed": 1,
+                            "checkpoint": checkpoint,
+                            "display": display,
+                            "layer": layer,
+                            **metrics,
+                        }
+                    )
+    _write(output / "tag-pilot-readouts.csv", list(rows[0]), rows)
+    _write(output / "tag-pilot-swap-sensitivity.csv", list(swaps[0]), swaps)

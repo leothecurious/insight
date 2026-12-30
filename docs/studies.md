@@ -67,7 +67,7 @@ and analysis.
 - [`decision`](../configs/study/dino_decision.yaml) — MotionJEPA versus PLDM on matched choices, reported as correct, unsafe and tied counts ([analysis](../insight/analysis/decision.py)).
 - [`e5_effect`](../configs/study/dino_decision.yaml) — MotionJEPA versus PLDM press-effect forecasts and simulator outcomes, including height RMSE ([analysis](../insight/analysis/dino_effect.py)).
 - [`feature_panel`](../configs/study/dino_features.yaml) — five feature readouts across objectives. Four scores are R² and cloud position is mean cosine similarity ([analysis](../insight/analysis/dino_features.py)). The archived `hp_h` and `hp_p` cell IDs identify pixel-plus-latent and pixel-only fits.
-- [`pilot`](../configs/study/dino_tag_pilot.yaml) — moving-tag, static-tag, absent-tag and difference-masked MotionJEPA comparisons at initialization and 5,000 steps ([analysis](../insight/analysis/tag_motion.py)).
+- [`dino_tag_pilot`](../configs/study/dino_tag_pilot.yaml) — moving-tag, static-tag, absent-tag and difference-masked MotionJEPA comparisons at initialization and 5,000 steps ([analysis](../insight/analysis/tag_motion.py)).
 
 `measure` starts from verified weights;
 `reproduce` checks the fixed inputs before training missing fits and measuring them. Decision and
@@ -88,3 +88,5 @@ uv run scripts/replay_displacement.py /path/to/heads.zip
 
 The [replay script](../scripts/replay_displacement.py) verifies the bundle checksum and recomputes
 height R², paired gains and the joint episode-bootstrap interval against the archived comparison.
+
+To add a comparison, define its result in the study YAML with its cells, seeds, checkpoint selectors, pinned inputs, measurement and analysis targets. Place the table mapping in the analysis module as `write_tables(name, analysis, output)` and use the shared CSV writer; keep the analysis values and record identity unchanged.

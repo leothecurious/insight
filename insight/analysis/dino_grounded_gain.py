@@ -42,3 +42,21 @@ def analyze(*, records, roles, seeds, draws=10000, bootstrap_seed=0):
         "upper": upper.tolist(),
         "exclusions": [],
     }
+
+
+def write_tables(name, analysis, output):
+    from insight.analysis.tables import write as _write
+
+    rows = []
+    for i, seed in enumerate([*analysis["seeds"], "equal_seed_mean"]):
+        for j, metric in enumerate(analysis["columns"]):
+            rows.append(
+                {
+                    "seed": seed,
+                    "metric": metric,
+                    "estimate_r2": analysis["point"][i][j],
+                    "episode_bootstrap_ci95_lower_r2": analysis["lower"][i][j],
+                    "episode_bootstrap_ci95_upper_r2": analysis["upper"][i][j],
+                }
+            )
+    _write(output / "grounded-height-gains.csv", list(rows[0]), rows)

@@ -44,3 +44,41 @@ def analyze(
         **({"result": result_label} if result_label else {}),
         **({rule_label: verdict} if registered_rule else {}),
     }
+
+
+def write_tables(name, analysis, output):
+    from insight.analysis.tables import write as _write
+
+    rows = []
+    for i, seed in enumerate(analysis["seeds"]):
+        a, b, c, d = analysis["r2"][i]
+        rows.append(
+            {
+                "seed": seed,
+                "plain_replay_r2": a,
+                "idm_replay_r2": b,
+                "plain_command_r2": c,
+                "idm_command_r2": d,
+                "replay_gain_r2": analysis["replay_gain"][i],
+                "command_gain_r2": analysis["coupled_gain"][i],
+                "contrast_r2": analysis["contrasts"][i],
+            }
+        )
+    _write(output / "height-gains-by-seed.csv", list(rows[0]), rows)
+    interval = analysis["conditional_interval"]
+    rule = (
+        "e3_rule_applied_to_sensitivity"
+        if "e3_rule_applied_to_sensitivity" in analysis
+        else "conditional_on_training_acceptance"
+    )
+    row = {
+        "equal_seed_mean_contrast_r2": analysis["mean"],
+        "seed_min_contrast_r2": analysis["span"][0],
+        "seed_max_contrast_r2": analysis["span"][1],
+        "conditional_episode_bootstrap_ci95_lower_r2": interval[0],
+        "conditional_episode_bootstrap_ci95_upper_r2": interval[1],
+        "rule": rule,
+        "rule_verdict": analysis.get(rule),
+        "result": analysis.get("result", name),
+    }
+    _write(output / "height-gain-summary.csv", list(row), [row])

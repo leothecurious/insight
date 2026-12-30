@@ -69,7 +69,7 @@ below; allow additional time and storage for measurement and checkpoints.
 - `feature_panel`: nine final fits, seven at seed 1 and two PLDM fits at seed 0, using the
   configured training recipes. It needs `datasets/{train,val,fit,held}_off.h5`. Its additional
   seed-1008 initialization uses the verified LeWM configuration and requires no extra fit.
-- `pilot`: four MotionJEPA fits at seed 1, each capped at 5,000 steps; both step 0 and step 5,000
+- `dino_tag_pilot`: four MotionJEPA fits at seed 1, each capped at 5,000 steps; both step 0 and step 5,000
   checkpoints and their sidecars are required. It needs `datasets/dino_train.h5`,
   `datasets/dino_probe.h5` and `datasets/dino_val.h5`; see the [tag pilot](tag_pilot.md).
 

@@ -35,6 +35,7 @@ import shutil
 import subprocess
 import sys
 import time
+from contextlib import contextmanager
 from functools import cache
 from pathlib import Path
 
@@ -245,16 +246,21 @@ def valid_measurement(record, weights, settings):
     )
 
 
-def run(study, name, seed, trial, extra):
-    tag, run_dir, weights, train, measure = plan(study, name, seed, trial, extra)
+@contextmanager
+def locked(tag, run_dir):
     lock = run_dir.with_name(f"{tag}.lock")
     lock.parent.mkdir(parents=True, exist_ok=True)
     with lock.open("w") as handle:
         try:
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            print(f"skipped {tag}: another process holds {lock}")
-            return
+            raise ValueError(f"run is locked: {tag}") from None
+        yield
+
+
+def run(study, name, seed, trial, extra):
+    tag, run_dir, weights, train, measure = plan(study, name, seed, trial, extra)
+    with locked(tag, run_dir):
         finish(tag, run_dir, weights, train, measure)
 
 
@@ -546,7 +552,7 @@ def main():
     if args.command in ("analyze", "measure", "reproduce"):
         if overrides:
             parser.error(f"unrecognized arguments: {overrides}")
-        return results.main(args.command, args, sys.modules[__name__])
+        return results.main(args.command, args)
     study = OmegaConf.load(ROOT / "configs" / "study" / f"{args.study}.yaml")
     if args.command == "sweep":
         sweep(args.study, study, args.cells, args.seeds, overrides)

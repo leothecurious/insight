@@ -1,6 +1,5 @@
 """Run named study results from verified records or checkpoints."""
 
-import fcntl
 import hashlib
 import json
 import shutil
@@ -14,6 +13,8 @@ from hydra.utils import instantiate
 from omegaconf import OmegaConf
 
 from insight.provenance import dataset_files, digest, source_digest
+from insight.provenance import revision as source_revision
+from scripts import study as runner
 
 
 def select(name, result_name, root):
@@ -34,7 +35,7 @@ def select(name, result_name, root):
     return matches[0]
 
 
-def seeds_for(config, result, cell, runner):
+def seeds_for(config, result, cell):
     return list(result.seeds) if "seeds" in result else list(runner.cell_seeds(config, cell))
 
 
@@ -46,14 +47,14 @@ def safe_file(root, name):
     return path
 
 
-def recipe(config, result, cell, seed, runner):
+def recipe(config, result, cell, seed):
     _, overrides = runner.training_args(
         config, cell, seed, False, list(result.get("train_overrides", []))
     )
     return runner.resolved("train", overrides)
 
 
-def identity(config, result, runner):
+def identity(config, result):
     keys = ("cells", "seeds", "checkpoints", "training_inputs", "train_overrides", "measurement")
     data = {
         key: OmegaConf.to_container(result[key], resolve=True)
@@ -64,8 +65,8 @@ def identity(config, result, runner):
     }
     data["recipes"] = {
         cell: {
-            str(seed): recipe(config, result, cell, seed, runner)
-            for seed in seeds_for(config, result, cell, runner)
+            str(seed): recipe(config, result, cell, seed)
+            for seed in seeds_for(config, result, cell)
         }
         for cell in result.cells
     }
@@ -74,9 +75,9 @@ def identity(config, result, runner):
     ).hexdigest()
 
 
-def read_records(config, result, folder, runner, *, allow_archive=False):
+def read_records(config, result, folder, *, allow_archive=False):
     manifest = json.loads((folder / "manifest.json").read_text())
-    if manifest["identity"] != identity(config, result, runner):
+    if manifest["identity"] != identity(config, result):
         raise ValueError("record manifest does not match the selected result")
     archived = manifest.get("kind") == "archived"
     if archived and not allow_archive:
@@ -88,7 +89,7 @@ def read_records(config, result, folder, runner, *, allow_archive=False):
         raise ValueError("record cells do not match the selected result")
     records = {}
     for cell in result.cells:
-        seeds = seeds_for(config, result, cell, runner)
+        seeds = seeds_for(config, result, cell)
         if set(entries[cell]) != {str(seed) for seed in seeds}:
             raise ValueError(f"record seeds do not match: {cell}")
         for seed in seeds:
@@ -105,7 +106,7 @@ def read_records(config, result, folder, runner, *, allow_archive=False):
                         raise ValueError("missing historical config or weights digest")
                 else:
                     proof = entry["training_proof"]
-                    expected_recipe = recipe(config, result, cell, seed, runner)
+                    expected_recipe = recipe(config, result, cell, seed)
                     if proof["recipe"] != expected_recipe:
                         raise ValueError(f"training recipe mismatch: {cell} {seed}")
                     names = (
@@ -191,7 +192,20 @@ def measurement_dependencies(root):
     )
 
 
-def produce(config, result, args, train, runner, activity=None):
+def plans_for(config, result, data_root, runs_root):
+    extra = [*result.get("train_overrides", [])]
+    if data_root:
+        extra.append(f"paths.data={data_root}")
+    if runs_root:
+        extra.append(f"paths.runs={runs_root}")
+    return [
+        (cell, seed, runner.plan(config, cell, seed, False, extra))
+        for cell in result.cells
+        for seed in seeds_for(config, result, cell)
+    ]
+
+
+def produce(config, result, args, train, activity=None):
     if activity is None:
         activity = []
     defaults = runner.config("train", []).paths
@@ -205,30 +219,42 @@ def produce(config, result, args, train, runner, activity=None):
     measurement = instantiate(result.measurement)
     if result.get("preflight"):
         instantiate(result.preflight)(data_root=data_root)
-    extra = [
-        *result.get("train_overrides", []),
-        f"paths.data={data_root}",
-        f"paths.runs={runs_root}",
+    plans = plans_for(config, result, data_root, runs_root)
+    missing = [
+        tag for _, _, (tag, run_dir, _, _, _) in plans if not (run_dir / "train.ok").is_file()
     ]
+    if missing and args.records.exists():
+        raise ValueError(
+            "existing records require completed fits; restore the original runs: "
+            + ", ".join(missing)
+        )
+    if missing and not train:
+        raise ValueError(
+            "completed fits are required; run reproduce or restore runs: " + ", ".join(missing)
+        )
+    if missing:
+        source = source_revision()
+        if source["revision"] is None or source["dirty"] is not False:
+            raise ValueError(
+                "training requires a clean, verifiable Git checkout; commit changes or use a clean checkout"
+            )
     checked = {}
-    for cell in result.cells:
-        for seed in seeds_for(config, result, cell, runner):
-            _, _, _, train_args, _ = runner.plan(config, cell, seed, False, extra)
-            train_cfg = runner.config("train", train_args)
-            for name, path in dataset_files(train_cfg.data, train_cfg.paths.data):
-                if name not in result.training_inputs:
-                    raise ValueError(f"unregistered training input: {name}")
-                path = path.resolve()
-                if path not in checked:
-                    checked[path] = digest(path)
-                actual = checked[path]
-                if actual != result.training_inputs[name]:
-                    raise ValueError(f"training input hash mismatch: {name} ({path})")
+    for _, _, (_, _, _, train_args, _) in plans:
+        train_cfg = runner.config("train", train_args)
+        for name, path in dataset_files(train_cfg.data, train_cfg.paths.data):
+            if name not in result.training_inputs:
+                raise ValueError(f"unregistered training input: {name}")
+            path = path.resolve()
+            if path not in checked:
+                checked[path] = digest(path)
+            actual = checked[path]
+            if actual != result.training_inputs[name]:
+                raise ValueError(f"training input hash mismatch: {name} ({path})")
     dependencies = measurement_dependencies(runner.ROOT)
     folder = args.records.resolve()
     existing = None
     if folder.exists():
-        envelope, existing = read_records(config, result, folder, runner)
+        envelope, existing = read_records(config, result, folder)
         if envelope.get("measurement_dependencies") != dependencies:
             raise ValueError(
                 "existing measurements were produced with different source or dependencies"
@@ -238,112 +264,102 @@ def produce(config, result, args, train, runner, activity=None):
     stage = None if existing else Path(tempfile.mkdtemp(prefix=".result-", dir=folder.parent))
     manifest = {}
     try:
-        for cell in result.cells:
-            for seed in seeds_for(config, result, cell, runner):
-                tag, run_dir, weights, train_args, measure_args = runner.plan(
-                    config, cell, seed, False, extra
+        for cell, seed, (tag, run_dir, weights, train_args, measure_args) in plans:
+            with runner.locked(tag, run_dir):
+                completed_before = (run_dir / "train.ok").exists()
+                weights = runner.finish(
+                    tag,
+                    run_dir,
+                    weights,
+                    train_args,
+                    measure_args,
+                    require_trained=not train or existing is not None,
+                    training_only=True,
+                    log_to_stderr=True,
                 )
-                lock = run_dir.with_name(f"{tag}.lock")
-                lock.parent.mkdir(parents=True, exist_ok=True)
-                with lock.open("w") as handle:
-                    try:
-                        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    except BlockingIOError as exc:
-                        raise ValueError(f"run is locked: {tag}") from exc
-                    completed_before = (run_dir / "train.ok").exists()
-                    weights = runner.finish(
-                        tag,
-                        run_dir,
-                        weights,
-                        train_args,
-                        measure_args,
-                        require_trained=not train,
-                        training_only=True,
-                        log_to_stderr=True,
-                    )
-                    activity.append(
-                        {
-                            "cell": cell,
-                            "seed": seed,
-                            "fit": "verified reuse" if completed_before else "trained",
-                        }
-                    )
-                    files = {
-                        name: checkpoint_files(run_dir, selector, weights)
-                        for name, selector in result.checkpoints.items()
+                activity.append(
+                    {
+                        "cell": cell,
+                        "seed": seed,
+                        "fit": "verified reuse" if completed_before else "trained",
                     }
-                    checkpoint_proof = run_dir / "study_checkpoints.json"
-                    hashes = {
-                        str(path.relative_to(run_dir)): digest(path)
-                        for group in files.values()
-                        for path in group
+                )
+                files = {
+                    name: checkpoint_files(run_dir, selector, weights)
+                    for name, selector in result.checkpoints.items()
+                }
+                checkpoint_proof = run_dir / "study_checkpoints.json"
+                hashes = {
+                    str(path.relative_to(run_dir)): digest(path)
+                    for group in files.values()
+                    for path in group
+                }
+                if any(selector != "final" for selector in result.checkpoints.values()):
+                    if not checkpoint_proof.is_file():
+                        raise ValueError(f"missing checkpoint proof: {tag}")
+                    saved = json.loads(checkpoint_proof.read_text())
+                    if any(saved.get(path) != value for path, value in hashes.items()):
+                        raise ValueError(f"mismatched checkpoint proof: {tag}")
+                proof = json.loads((run_dir / "study_train.json").read_text())
+                revision = verified_revision(run_dir)
+                segments = [
+                    json.loads(line)
+                    for line in (run_dir / "provenance.jsonl").read_text().splitlines()
+                ]
+                trackers = [segment.get("tracker") for segment in segments]
+                for name, group in files.items():
+                    checkpoint = group[0]
+                    expected = {
+                        "weights_sha256": digest(checkpoint),
+                        "training_proof": proof,
+                        "revision": revision,
+                        "checkpoint_files": hashes,
                     }
-                    if any(selector != "final" for selector in result.checkpoints.values()):
-                        if not checkpoint_proof.is_file():
-                            raise ValueError(f"missing checkpoint proof: {tag}")
-                        saved = json.loads(checkpoint_proof.read_text())
-                        if any(saved.get(path) != value for path, value in hashes.items()):
-                            raise ValueError(f"mismatched checkpoint proof: {tag}")
-                    proof = json.loads((run_dir / "study_train.json").read_text())
-                    revision = verified_revision(run_dir)
-                    segments = [
-                        json.loads(line)
-                        for line in (run_dir / "provenance.jsonl").read_text().splitlines()
-                    ]
-                    trackers = [segment.get("tracker") for segment in segments]
-                    for name, group in files.items():
-                        checkpoint = group[0]
-                        expected = {
-                            "weights_sha256": digest(checkpoint),
-                            "training_proof": proof,
-                            "revision": revision,
-                            "checkpoint_files": hashes,
+                    if existing:
+                        entry = existing[cell][seed][name]
+                        if any(entry.get(k) != v for k, v in expected.items()):
+                            raise ValueError(
+                                f"existing record differs from verified run: {tag} {name}"
+                            )
+                        continue
+                    output = stage / cell / str(seed) / name
+                    output.mkdir(parents=True)
+                    entry = measurement(
+                        run_dir=run_dir,
+                        checkpoint=checkpoint,
+                        data_root=data_root,
+                        output_dir=output,
+                    )
+                    artifacts = {}
+                    for key, relative in entry["artifacts"].items():
+                        path = safe_file(output, relative)
+                        artifacts[key] = {
+                            "path": str(path.relative_to(stage)),
+                            "sha256": digest(path),
                         }
-                        if existing:
-                            entry = existing[cell][seed][name]
-                            if any(entry.get(k) != v for k, v in expected.items()):
-                                raise ValueError(
-                                    f"existing record differs from verified run: {tag} {name}"
-                                )
-                            continue
-                        output = stage / cell / str(seed) / name
-                        output.mkdir(parents=True)
-                        entry = measurement(
-                            run_dir=run_dir,
-                            checkpoint=checkpoint,
-                            data_root=data_root,
-                            output_dir=output,
-                        )
-                        artifacts = {}
-                        for key, relative in entry["artifacts"].items():
-                            path = safe_file(output, relative)
-                            artifacts[key] = {
-                                "path": str(path.relative_to(stage)),
-                                "sha256": digest(path),
-                            }
-                        if not artifacts:
-                            raise ValueError("measurement returned no artifacts")
-                        manifest.setdefault(cell, {}).setdefault(str(seed), {})[name] = {
-                            **entry,
-                            **expected,
-                            "tracker": trackers[-1] if trackers else None,
-                            "artifacts": artifacts,
-                        }
+                    if not artifacts:
+                        raise ValueError("measurement returned no artifacts")
+                    manifest.setdefault(cell, {}).setdefault(str(seed), {})[name] = {
+                        **entry,
+                        **expected,
+                        "tracker": trackers[-1] if trackers else None,
+                        "artifacts": artifacts,
+                    }
         if existing:
             activity.append({"measurements": "verified reuse"})
             return existing
         envelope = {
-            "identity": identity(config, result, runner),
+            "identity": identity(config, result),
             "measurement_source_sha256": dependencies["source_sha256"],
             "measurement_dependencies": dependencies,
             "records": manifest,
         }
         (stage / "manifest.json").write_text(json.dumps(envelope, indent=2, allow_nan=False) + "\n")
-        read_records(config, result, stage, runner)
+        read_records(config, result, stage)
         stage.rename(folder)
         activity.append({"measurements": "created"})
         stage = None
-        return read_records(config, result, folder, runner)[1]
+        return read_records(config, result, folder)[1]
     finally:
         if stage is not None:
             shutil.rmtree(stage)
@@ -396,22 +412,31 @@ def preview_fit(run_dir, result, fallback_weights):
     return "missing " + ", ".join(missing) if missing else "candidate, unverified"
 
 
-def preview(command, config, name, result, args, runner):
+def preview(command, config, name, result, args):
     defaults = runner.config("train", []).paths
     data_root = args.data_root or (Path(defaults.data) if defaults.data else None)
     runs_root = args.runs_root or (Path(defaults.runs) if defaults.runs else None)
     print(f"{command} {name}: preview only; candidates are not verified")
     print(f"checkpoints: {dict(result.checkpoints)}")
+    plans = plans_for(config, result, data_root, runs_root) if command != "analyze" else []
     if command != "analyze":
         print("training inputs (sha256):")
+        paths = {}
+        if data_root:
+            for _, _, (_, _, _, train_args, _) in plans:
+                cfg = runner.config("train", train_args)
+                for file, path in dataset_files(cfg.data, cfg.paths.data):
+                    paths.setdefault(file, set()).add(path)
         for file, sha in result.training_inputs.items():
-            state = "root not configured"
-            if data_root:
-                state = (
-                    "present, unverified"
-                    if (data_root / "datasets" / file).is_file()
-                    else "missing"
+            candidates = paths.get(file, set())
+            state = (
+                ", ".join(
+                    f"{path}: present, unverified" if path.is_file() else f"{path}: missing"
+                    for path in sorted(candidates)
                 )
+                if candidates
+                else "root not configured"
+            )
             print(f"  {file}: {sha} ({state})")
         if result.get("preflight"):
             print("measurement inputs:")
@@ -423,19 +448,15 @@ def preview(command, config, name, result, args, runner):
                     else "root not configured"
                 )
                 print(f"  {path.relative_to(root)}: {state}")
-    for cell in result.cells:
-        for seed in seeds_for(config, result, cell, runner):
+    if command == "analyze":
+        for cell in result.cells:
+            for seed in seeds_for(config, result, cell):
+                print(f"  {cell}, seed {seed}: not required for analysis")
+    else:
+        for cell, seed, (_, run_dir, weights, _, _) in plans:
             state = (
-                "not required for analysis" if command == "analyze" else "runs root not configured"
+                preview_fit(run_dir, result, weights) if runs_root else "runs root not configured"
             )
-            if runs_root and command != "analyze":
-                tag, train_args = runner.training_args(
-                    config, cell, seed, False, list(result.get("train_overrides", []))
-                )
-                run_dir = runs_root / "checkpoints" / tag
-                cfg = runner.config("train", train_args)
-                weights = runner.filename(cell, cfg.trainer.max_epochs, cfg.trainer.max_epochs)
-                state = preview_fit(run_dir, result, weights)
             print(f"  {cell}, seed {seed}: {state}")
     folder = args.archive or args.records
     if folder and folder.is_dir():
@@ -537,7 +558,7 @@ def existing_provenance(path, expected):
         raise ValueError(f"invalid existing provenance: {path}") from exc
 
 
-def provenance(command, name, result, args, envelope, records, activity, runner):
+def provenance(command, name, result, args, envelope, records, activity):
     source = args.archive if args.archive else args.records
     digest_manifest = digest(source / "manifest.json")
     invocation = f"uv run scripts/study.py {command} {name}"
@@ -589,7 +610,7 @@ def provenance(command, name, result, args, envelope, records, activity, runner)
     }
 
 
-def main(command, args, runner):
+def main(command, args):
     config, name, result = select(args.name, args.result, runner.ROOT)
     if args.archive is not None and args.records is not None:
         raise ValueError("select only one of --archive or --records")
@@ -605,7 +626,7 @@ def main(command, args, runner):
     if command != "analyze" and args.archive:
         raise ValueError("archived inputs are only for analyze")
     if args.dry_run:
-        preview(command, config, name, result, args, runner)
+        preview(command, config, name, result, args)
         return
     args.output = args.output.resolve()
     args.output.parent.mkdir(parents=True, exist_ok=True)
@@ -615,16 +636,12 @@ def main(command, args, runner):
             pin = args.archive_sha256 or result.get("archive_sha256")
             if not pin or digest(args.archive / "manifest.json") != pin:
                 raise ValueError("missing or mismatched archive manifest checksum")
-            envelope, records = read_records(
-                config, result, args.archive, runner, allow_archive=True
-            )
+            envelope, records = read_records(config, result, args.archive, allow_archive=True)
         else:
-            envelope, records = read_records(config, result, args.records, runner)
+            envelope, records = read_records(config, result, args.records)
     else:
         with redirect_stdout(sys.stderr):
-            records = produce(
-                config, result, args, train=command == "reproduce", runner=runner, activity=activity
-            )
+            records = produce(config, result, args, train=command == "reproduce", activity=activity)
         envelope = json.loads((args.records / "manifest.json").read_text())
     analysis = instantiate(result.analysis)(records=records)
     with tempfile.TemporaryDirectory(prefix=".insight-output-", dir=args.output.parent) as staging:
@@ -632,10 +649,12 @@ def main(command, args, runner):
         (output / "analysis.json").write_text(
             json.dumps(analysis, indent=2, allow_nan=False) + "\n"
         )
-        from insight.analysis.tables import write_tables
+        from importlib import import_module
 
-        write_tables(name, analysis, output)
-        info = provenance(command, name, result, args, envelope, records, activity, runner)
+        tables = import_module(result.analysis._target_.rsplit(".", 1)[0]).write_tables
+
+        tables(name, analysis, output)
+        info = provenance(command, name, result, args, envelope, records, activity)
         invocation = info["invocation"]["command"]
         (output / "provenance.json").write_text(json.dumps(info, indent=2) + "\n")
         output_reused = args.output.exists()
@@ -657,12 +676,17 @@ def main(command, args, runner):
         else:
             output.rename(args.output)
     print(json.dumps(analysis, indent=2, allow_nan=False))
-    print("Output:", "existing, verified" if output_reused else "created", file=sys.stderr)
+    print(
+        "Output:",
+        args.output,
+        "(verified existing)" if output_reused else "(created)",
+        file=sys.stderr,
+    )
     print("Invocation:", invocation, file=sys.stderr)
     print("Generating command:", info["invocation"]["command"], file=sys.stderr)
-    print("Work:", json.dumps(activity), file=sys.stderr)
     print("Records manifest SHA-256:", info["records_manifest_sha256"], file=sys.stderr)
-    print("Recipe:", info["recipe"], "Analysis source:", info["analysis_source"], file=sys.stderr)
+    print("Recipe:", info["recipe"], file=sys.stderr)
+    print("Analysis source:", info["analysis_source"]["revision"] or "unavailable", file=sys.stderr)
     print(
         "Measurement source SHA-256:",
         info["measurement_source_sha256"] or "unavailable",

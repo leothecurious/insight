@@ -24,15 +24,15 @@ uv sync --frozen
 
 ## Reproduce a finding
 
-To check a reported number on CPU, check out the revision listed with the result and use its attached records. For example, extract `dino_idm_gain.zip` under `results/` so that `results/dino_idm_gain/manifest.json` exists, then run
+To check a reported number on CPU, check out the revision listed with the result and obtain its verified records separately. For example, extract the `dino_idm_gain` records to a directory, then run
 
 ```bash
 uv run scripts/study.py analyze dino_idm_gain --archive results/dino_idm_gain
 ```
 
-This verifies the records and writes analysis.json, descriptive CSV tables and provenance.json to `results/dino_idm_gain/archive/`. The records are separate from the code. Records must be provided separately. W&B is optional for offline replay; live research runs use the project tracker.
+This verifies the records and writes analysis.json, descriptive CSV tables and provenance.json to `results/dino_idm_gain/archive/`. The records are separate from the code. W&B is optional for offline replay; live research runs use the project tracker.
 
-With the [required datasets and paths](docs/study_checks.md#named-result-replay) configured, choose one GPU command for the same comparison.
+From a clean Git checkout, with the [required datasets and paths](docs/study_checks.md#named-result-replay) configured, choose one GPU command for the same comparison.
 
 - `uv run scripts/study.py measure dino_idm_gain` scores existing verified checkpoints.
 - `uv run scripts/study.py reproduce dino_idm_gain` trains any missing fits first (up to 12 fits, about 16 GPU-hours total for training).

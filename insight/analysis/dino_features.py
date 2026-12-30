@@ -70,3 +70,26 @@ def analyze(*, records, random_cell, random_seed=1008):
     if random_cell not in records:
         raise ValueError("random reference cell is missing")
     return {"cells": results, "exclusions": []}
+
+
+def write_tables(name, analysis, output):
+    from insight.analysis.tables import write as _write
+
+    rows = []
+    for cell, record in sorted(analysis["cells"].items()):
+        for layer, probes in sorted(record["scores"].items()):
+            for probe, metrics in sorted(probes.items()):
+                rows.append(
+                    {
+                        "cell": cell,
+                        "seed": record["seed"],
+                        "layer": layer,
+                        "probe": probe,
+                        "dino_y_r2": metrics["dino_y"],
+                        "cactus_x_r2": metrics["cactus_x"],
+                        "ceiling_r2": metrics["ceiling"],
+                        "cloud_height_r2": metrics["cloud_height"],
+                        "cloud_position_mean_cosine": metrics["cloud_position_mean"],
+                    }
+                )
+    _write(output / "feature-readouts.csv", list(rows[0]), rows)

@@ -54,12 +54,18 @@ def test_training_preflight_checks_composed_cache_before_fit(tmp_path):
     args = argparse.Namespace(
         data_root=requested, runs_root=tmp_path / "runs", records=tmp_path / "records"
     )
-    with pytest.raises(ValueError, match="training input hash mismatch"):
-        results.produce(None, result, args, train=True, runner=Runner)
+    (tmp_path / "run").mkdir()
+    (tmp_path / "run" / "train.ok").touch()
+    with (
+        patch.object(results, "runner", Runner),
+        pytest.raises(ValueError, match="training input hash mismatch"),
+    ):
+        results.produce(None, result, args, train=True)
     assert not args.records.exists()
     (alternate / "datasets" / "val.h5").write_text("good")
     args.records.mkdir()
     with (
+        patch.object(results, "runner", Runner),
         patch.object(
             results,
             "read_records",
@@ -68,7 +74,7 @@ def test_training_preflight_checks_composed_cache_before_fit(tmp_path):
         patch.object(results, "measurement_dependencies", return_value={"lock_sha256": "new"}),
         pytest.raises(ValueError, match="different source or dependencies"),
     ):
-        results.produce(None, result, args, train=False, runner=Runner)
+        results.produce(None, result, args, train=False)
 
 
 def test_decision_original_forecast_cannot_be_supplied_by_sensitivity(tmp_path):
@@ -140,7 +146,7 @@ def test_decision_original_forecast_cannot_be_supplied_by_sensitivity(tmp_path):
 def test_height_table_preserves_conditional_interval_and_sensitivity_label(tmp_path):
     import csv
 
-    from insight.analysis.tables import write_tables
+    from insight.analysis.dino_idm_gain import write_tables
 
     write_tables(
         "sigreg_sensitivity",
@@ -169,14 +175,14 @@ def test_height_table_preserves_conditional_interval_and_sensitivity_label(tmp_p
 def test_result_preview_does_not_create_checkpoint_directories(tmp_path, capsys):
     from scripts import study
 
-    config, name, result = results.select("pilot", None, study.ROOT)
+    config, name, result = results.select("dino_tag_pilot", None, study.ROOT)
     args = argparse.Namespace(
         data_root=tmp_path / "data",
         runs_root=tmp_path / "runs",
         archive=None,
         records=tmp_path / "records",
     )
-    results.preview("reproduce", config, name, result, args, study)
+    results.preview("reproduce", config, name, result, args)
     output = capsys.readouterr().out
     assert "datasets/dino_probe.h5: missing" in output
     assert "motion_dino_tagpilot_dynamic, seed 1: missing run" in output
@@ -281,12 +287,43 @@ def test_preview_requires_completion_weights_for_step_checkpoints(tmp_path):
 def test_preview_requires_records_manifest(tmp_path, capsys):
     from scripts import study
 
-    config, name, result = results.select("pilot", None, study.ROOT)
+    config, name, result = results.select("dino_tag_pilot", None, study.ROOT)
     folder = tmp_path / "records"
     folder.mkdir()
     args = argparse.Namespace(data_root=None, runs_root=None, archive=None, records=folder)
-    results.preview("analyze", config, name, result, args, study)
+    results.preview("analyze", config, name, result, args)
     assert "records: missing manifest.json" in capsys.readouterr().out
     (folder / "manifest.json").touch()
-    results.preview("analyze", config, name, result, args, study)
+    results.preview("analyze", config, name, result, args)
     assert "records: candidate, unverified" in capsys.readouterr().out
+
+
+def test_missing_fit_never_trains_with_dirty_source_or_existing_records(tmp_path):
+    class Runner:
+        @staticmethod
+        def config(name, overrides):
+            return OmegaConf.create({"paths": {"data": None, "runs": None}})
+
+        @staticmethod
+        def plan(*args):
+            return "arm_1", tmp_path / "run", "final.pt", [], {}
+
+    result = OmegaConf.create(
+        {
+            "cells": ["arm"],
+            "seeds": [1],
+            "measurement": {"_target_": "builtins.dict", "_partial_": True},
+        }
+    )
+    args = argparse.Namespace(data_root=tmp_path, runs_root=tmp_path, records=tmp_path / "records")
+    with (
+        patch.object(results, "runner", Runner),
+        patch.object(
+            results, "source_revision", return_value={"revision": "a" * 40, "dirty": True}
+        ),
+    ):
+        with pytest.raises(ValueError, match="clean, verifiable Git checkout"):
+            results.produce(None, result, args, train=True)
+        args.records.mkdir()
+        with pytest.raises(ValueError, match="existing records require completed fits"):
+            results.produce(None, result, args, train=True)
