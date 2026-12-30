@@ -25,7 +25,7 @@ metrics:
       Sky: [sky_tint]
 data:
   measure:
-    files: [dino_probe.h5, dino_test.h5]
+    files: [dino_probe.h5, dino_val.h5]
     columns: [{column: state, dim: 14}]
     targets:
       - {name: cloud0_scroll, column: state, index: 0}
