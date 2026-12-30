@@ -9,7 +9,7 @@ recipe: &motion
   - +trainer.val_check_interval=5000
   - +trainer.limit_val_batches=8
   - num_workers=4
-  - measure.val=dino/measure_tag_pilot
+  - measure.val=dino/measure_tag
 
 cells:
   motion_dino_tagpilot_absent:

@@ -1,4 +1,0 @@
-# @package _global_
-# Ordinary native-display probe; pilot activation and swaps use the result adapter.
-defaults:
-  - measure_tag
