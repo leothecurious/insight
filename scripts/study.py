@@ -379,7 +379,10 @@ def finish(
             {"recipe": recipe, "revision": revision, "texture_sha256": texture}
         )
         try:
-            call("train.py", train, log_to_stderr=log_to_stderr)
+            if log_to_stderr:
+                call("train.py", train, log_to_stderr=True)
+            else:
+                call("train.py", train)
         finally:
             del os.environ["INSIGHT_STUDY_LAUNCH"]
         weights = final_checkpoint.read_text().strip()
@@ -457,7 +460,10 @@ def finish(
                 raise SystemExit(f"{tag}: move existing {latents} before measurement")
             result.touch(exist_ok=False)
             try:
-                call("measure.py", [*args, f"results={result.name}"], log_to_stderr=log_to_stderr)
+                if log_to_stderr:
+                    call("measure.py", [*args, f"results={result.name}"], log_to_stderr=True)
+                else:
+                    call("measure.py", [*args, f"results={result.name}"])
                 record = json.loads(result.read_text())
                 if not valid_measurement(record, weights, settings):
                     raise ValueError("missing weights or metrics")
