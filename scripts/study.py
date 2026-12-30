@@ -175,12 +175,14 @@ def config(name, overrides):
 
 def training_inputs(run_dir, cfg):
     records = (run_dir / "provenance.jsonl").read_text().splitlines()
-    recorded = json.loads(records[0])["inputs"]
+    recorded = [json.loads(line)["inputs"] for line in records]
+    if not recorded:
+        raise ValueError("missing training provenance")
     current = dataset_hashes(cfg.data, cfg.paths.data)
     # The configured names and their roles are in the recipe; paths may move.
-    if list(recorded.values()) != list(current.values()):
+    if any(list(segment.values()) != list(current.values()) for segment in recorded):
         raise ValueError("training data differs from recorded provenance")
-    return list(recorded.values())
+    return list(recorded[0].values())
 
 
 def measurement_identity(cfg, train, run_dir, weights_digest):
@@ -201,7 +203,7 @@ def measurement_identity(cfg, train, run_dir, weights_digest):
     )
     # Export-only paths are always rerun; in particular choice-only exports must not
     # hash held sections of the bank.
-    if export_only:
+    if export_only or cfg.latents_path:
         return {"settings": settings, "weights_sha256": weights_digest}, False
     extraction = measurement.cache_identity(cfg, train, run_dir)
     extraction["inputs"] = list(extraction["inputs"].values())
@@ -252,7 +254,6 @@ def finish(tag, run_dir, weights, train, measure):
     else:
         from measure import texture_digest
 
-    texture = texture_digest(OmegaConf.to_container(train_cfg.data, resolve=True))
     if recipe.get("resume"):
         raise SystemExit("study runs cannot use resume=true")
     evidence = run_dir / "study_train.json"
@@ -300,11 +301,30 @@ def finish(tag, run_dir, weights, train, measure):
                 raise SystemExit(
                     f"{tag}: missing or invalid {evidence}; inspect and move the run aside"
                 ) from exc
+        if not recovering and recorded.get("recipe") != recipe:
+            raise SystemExit(f"{tag}: training recipe differs from {evidence}")
+        if __package__:
+            from .measure import check_saved_validation
+        else:
+            from measure import check_saved_validation
+        for args in measure.values():
+            measure_cfg = config("measure", args)
+            saved_train = load_config(
+                measure_cfg.paths.runs, measure_cfg.run, measure_cfg.paths.data
+            )
+            check_saved_validation(measure_cfg, saved_train)
+        texture = texture_digest(OmegaConf.to_container(train_cfg.data, resolve=True))
         try:
             inputs = training_inputs(run_dir, train_cfg)
         except (OSError, ValueError, KeyError, IndexError, TypeError) as exc:
             raise SystemExit(f"{tag}: invalid or changed training inputs: {exc}") from exc
-        if recovering and launch.get("texture_sha256") != texture:
+        wood = (recipe["data"]["frames"].get("nuisance") or {}).get("wood")
+        pinned_texture = bool(wood and wood.get("sha256") == texture)
+        if (
+            recovering
+            and launch.get("texture_sha256") != texture
+            and not ("texture_sha256" not in launch and pinned_texture)
+        ):
             raise SystemExit(f"{tag}: recovery training texture differs from launch")
         proof = training_proof(run_dir, recipe, weights_digest, inputs, texture)
         if recovering:
@@ -315,10 +335,11 @@ def finish(tag, run_dir, weights, train, measure):
                 key: proof[key]
                 for key in ("recipe", "weights_sha256", "config_sha256", "model_config_sha256")
             }
-            if texture is not None or recorded != legacy:
+            if (texture is not None and not pinned_texture) or recorded != legacy:
                 raise SystemExit(f"{tag}: training recipe or weights differ from {evidence}")
             evidence.write_text(json.dumps(proof))
     if not finished:
+        texture = texture_digest(OmegaConf.to_container(train_cfg.data, resolve=True))
         if run_dir.exists():
             # train.py refuses an existing directory.
             aside = run_dir.parents[1] / "interrupted" / f"{tag}-{int(time.time())}"
