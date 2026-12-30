@@ -44,8 +44,7 @@ from hydra import compose, initialize_config_dir
 from omegaconf import OmegaConf
 
 from insight.checkpoints import filename, load_config
-from insight.checkpoints import run_dir as checkpoint_dir
-from insight.provenance import dataset_hashes, digest, input_hash
+from insight.provenance import cache_path, dataset_hashes, digest, input_hash
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -145,7 +144,7 @@ def plan(study, name, seed, trial, extra):
             raise SystemExit(
                 f"experiment {cell.experiment} names no val measure config for --trial"
             )
-    run_dir = checkpoint_dir(cfg.paths.runs, run)
+    run_dir = (cache_path(cfg.paths.runs, "checkpoints") / run).resolve()
     epochs = cfg.trainer.max_epochs
     weights = filename(name, epochs, epochs)
     measure = {

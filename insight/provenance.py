@@ -1,6 +1,7 @@
 """Small, content-based records for reproducible measurements."""
 
 import hashlib
+import os
 import subprocess
 from pathlib import Path
 
@@ -55,10 +56,14 @@ def revision():
         return {"revision": None, "dirty": None}
 
 
+def cache_path(root, folder):
+    from stable_worldmodel.utils import DEFAULT_CACHE_DIR
+
+    return Path(root or os.getenv("STABLEWM_HOME", str(DEFAULT_CACHE_DIR))) / folder
+
+
 def dataset_files(data, cache_dir, files=()):
     """Resolve the training, split and extra dataset paths used by the data pipeline."""
-    from stable_worldmodel.data.utils import get_cache_dir
-
     dataset = data["dataset"]
     cache_dir = dataset.get("cache_dir", cache_dir)
     names = [(dataset["name"], cache_dir)]
@@ -66,7 +71,7 @@ def dataset_files(data, cache_dir, files=()):
         val = data["split"]["val"]
         names.append((val.get("name", dataset["name"]), val.get("cache_dir", cache_dir)))
     names.extend((name, cache_dir) for name in files)
-    return [(name, Path(get_cache_dir(root, "datasets")) / name) for name, root in names]
+    return [(name, cache_path(root, "datasets") / name) for name, root in names]
 
 
 def dataset_hashes(data, cache_dir, files=(), hash_file=digest):
