@@ -65,6 +65,7 @@ def _summarize(items, templates, draws):
 def analyze(*, records):
     """Use verified per-model records; keep original and post hoc rules separate."""
     from insight.metrics.reversals import margin
+    from insight.provenance import digest
 
     eligible, sensitivity, gates = {}, {}, {}
     reference = None
@@ -74,11 +75,18 @@ def analyze(*, records):
                 record = records[cell][seed]["final"]
                 paths = record["artifacts"]
                 meta = json.loads(Path(paths["receipt"]).read_text())
+                if digest(paths["predictions"]) != meta["raw"]:
+                    raise ValueError("decision prediction hash does not match receipt")
                 with np.load(paths["predictions"], allow_pickle=False) as data:
                     fields = {
                         k: data[k].copy()
-                        for k in ("index", "family", "template", "kind", "hits", "real", "model")
+                        for k in ("index", "family", "template", "kind", "hits", "real")
                     }
+                    if "model" in data:
+                        fields["model"] = data["model"].copy()
+                if "sensitivity" in paths:
+                    with np.load(paths["sensitivity"], allow_pickle=False) as data:
+                        fields["model"] = data["model"].copy()
             except (KeyError, FileNotFoundError) as exc:
                 raise ValueError(f"missing decision record for {cell} seed {seed}") from exc
             if (
@@ -94,10 +102,10 @@ def analyze(*, records):
             ):
                 raise ValueError("decision model identity does not match its cell and seed")
             if fields["hits"].shape != (255, 4, 2) or any(
-                fields[k].shape != (255, 4, 2) for k in ("real", "model")
+                fields[k].shape != (255, 4, 2) for k in fields.keys() & {"real", "model"}
             ):
                 raise ValueError("invalid decision risk shape")
-            if not np.isfinite(fields["real"]).all() or not np.isfinite(fields["model"]).all():
+            if any(not np.isfinite(fields[k]).all() for k in fields.keys() & {"real", "model"}):
                 raise ValueError("nonfinite decision risks")
             crossed = fields["kind"] == 0
             hits, real = fields["hits"].astype(bool), fields["real"]
@@ -118,6 +126,8 @@ def analyze(*, records):
             passed = meta["r2"] >= 0.5 and min(recall) >= 0.9
             if passed != meta["passes"]:
                 raise ValueError("recorded eligibility does not match the original rule")
+            if passed and "model" not in fields:
+                raise ValueError("eligible decision record lacks forecast predictions")
             gap = margin(real[crossed], hits[crossed])
             rank_passed = meta["r2"] >= 0.5 and bool((gap > 1e-6).all())
             name = f"{prefix}{seed}"
@@ -126,13 +136,14 @@ def analyze(*, records):
                 "recall": recall,
                 "eligible": passed,
                 "ranking_eligible": rank_passed,
+                "sensitivity_predictions_available": "model" in fields,
                 "minimum_real_margin": float(gap.min()),
                 "exploratory_seed": seed == 4,
             }
             fields = {k: v[crossed] for k, v in fields.items()}
             if passed:
                 eligible[name] = fields
-            if rank_passed:
+            if rank_passed and "model" in fields:
                 sensitivity[name] = fields
     templates = reference["template"][reference["kind"] == 0]
     draws = np.random.default_rng(20261229).integers(0, 39, size=(10000, 39))

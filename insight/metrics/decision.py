@@ -25,6 +25,75 @@ DATA_HASHES = (
 )
 
 
+def prepare_projector(run_dir, checkpoint, data_root, *, batch_size=8, device="cpu"):
+    """Fit the registered lamp-off projector readouts."""
+    files = [data_root / "datasets" / f"{name}_off.h5" for name in ("fit", "held")]
+    if tuple(map(digest, files)) != DATA_HASHES:
+        raise ValueError("incorrect calibration inputs")
+    cfg = OmegaConf.load(run_dir / "config.yaml")
+    kwargs = cfg.data.frames.kwargs
+    if (
+        kwargs.lamp is not None
+        or cfg.wm.history_size != 3
+        or cfg.data.frames.size != 112
+        or cfg.data.frames.get("nuisance")
+        or kwargs.get("decoy")
+        or not np.allclose(kwargs.ceiling_levels, [0.8, 0.86, 0.95, 0.995])
+    ):
+        raise ValueError("checkpoint does not use the registered capped lamp-off configuration")
+    cfg.data.dataset.cache_dir = str(data_root)
+    train, val = build(cfg.data, cfg.seed, [str(p) for p in files])
+    columns = frame_columns(cfg.data.frames, cfg.data.ids, cfg.data.frames.get("nuisance"))
+    windows = OmegaConf.create(
+        {
+            "frames": 4,
+            "min_frames": 4,
+            "n_train": 5000,
+            "n_val": 1000,
+            "start": "any_start",
+            "precision": "fp32",
+            "shuffled": True,
+            "rollout": False,
+            "batch_size": batch_size,
+            "num_workers": 0,
+        }
+    )
+    loader, target, episode, is_train = data.windows_loader(
+        train, val, columns, cfg.data.measure, windows, 0
+    )
+    window_hash = hashlib.sha256(
+        json.dumps([d.windows for d in loader.dataset.datasets]).encode()
+    ).hexdigest()
+    if window_hash != WINDOW_HASH:
+        raise ValueError("decision calibration windows do not match")
+    model = (
+        swm.wm.utils.load_pretrained(
+            f"{run_dir.name}/{checkpoint.name}", cache_dir=str(run_dir.parent.parent)
+        )
+        .to(device)
+        .eval()
+        .requires_grad_(False)
+    )
+    ds = data.side(train)[0]
+    roller = reversals.Roller(
+        model, ds.gpu_transform, ds.transform, OmegaConf.to_container(cfg.data.ids), device, 16
+    ).for_condition("off")
+    features = extract(model, loader, roller.transform, "fp32", embedding="projector")
+    names = [t.name for t in cfg.data.measure.targets]
+    lat = Latents(
+        **features,
+        target=torch.from_numpy(target),
+        episode=torch.from_numpy(episode),
+        train=torch.from_numpy(is_train),
+        target_names=names,
+        target_angle=[False] * len(names),
+        target_group=[None] * len(names),
+        embedding="projector",
+    )
+    heads, r2 = reversals.fit_readouts(lat, 2000, seed=0)
+    return roller, heads, r2
+
+
 def measure(*, run_dir, checkpoint, data_root, output_dir):
     """Fit the fixed readout and save risks on the development cases only."""
     run_dir, checkpoint, data_root, output_dir = map(
@@ -44,69 +113,10 @@ def measure(*, run_dir, checkpoint, data_root, output_dir):
         or not (part["split"] == 0).all()
     ):
         raise ValueError("invalid development decision bank")
-    cfg = OmegaConf.load(run_dir / "config.yaml")
-    kwargs = cfg.data.frames.kwargs
-    if (
-        kwargs.lamp is not None
-        or cfg.wm.history_size != 3
-        or cfg.data.frames.size != 112
-        or cfg.data.frames.get("nuisance")
-        or kwargs.get("decoy")
-        or not np.allclose(kwargs.ceiling_levels, [0.8, 0.86, 0.95, 0.995])
-    ):
-        raise ValueError("checkpoint does not use the registered capped lamp-off configuration")
     if not np.all(part["ctx"][crossed, :, -1, dino.CEILING] == np.float32(0.95)):
         raise ValueError("unexpected crossed-family ceilings")
-    output_dir.mkdir(parents=True, exist_ok=True)
-    cfg.data.dataset.cache_dir = str(data_root)
-    train, val = build(cfg.data, cfg.seed, [str(p) for p in files])
-    columns = frame_columns(cfg.data.frames, cfg.data.ids, cfg.data.frames.get("nuisance"))
-    windows = OmegaConf.create(
-        {
-            "frames": 4,
-            "min_frames": 4,
-            "n_train": 5000,
-            "n_val": 1000,
-            "start": "any_start",
-            "precision": "fp32",
-            "shuffled": True,
-            "rollout": False,
-            "batch_size": 8,
-            "num_workers": 0,
-        }
-    )
-    loader, target, episode, is_train = data.windows_loader(
-        train, val, columns, cfg.data.measure, windows, 0
-    )
-    window_hash = hashlib.sha256(
-        json.dumps([d.windows for d in loader.dataset.datasets]).encode()
-    ).hexdigest()
-    if window_hash != WINDOW_HASH:
-        raise ValueError("decision calibration windows do not match")
-    model = (
-        swm.wm.utils.load_pretrained(
-            f"{run_dir.name}/{checkpoint.name}", cache_dir=str(run_dir.parent.parent)
-        )
-        .eval()
-        .requires_grad_(False)
-    )
-    ds = data.side(train)[0]
-    roller = reversals.Roller(
-        model, ds.gpu_transform, ds.transform, OmegaConf.to_container(cfg.data.ids), "cpu", 16
-    ).for_condition("off")
-    features = extract(model, loader, roller.transform, "fp32", embedding="projector")
-    names = [t.name for t in cfg.data.measure.targets]
-    lat = Latents(
-        **features,
-        target=torch.from_numpy(target),
-        episode=torch.from_numpy(episode),
-        train=torch.from_numpy(is_train),
-        target_names=names,
-        target_angle=[False] * len(names),
-        target_group=[None] * len(names),
-        embedding="projector",
-    )
-    heads, r2 = reversals.fit_readouts(lat, 2000, seed=0)
+    roller, heads, r2 = prepare_projector(run_dir, checkpoint, data_root)
+    window_hash = WINDOW_HASH
     head = heads["classifier"]
     start = bank.hearts_of(torch.tensor(part["ctx"][:, :, -1])).numpy()[..., None]
     hits = part["first_hit"] > 0
@@ -155,8 +165,27 @@ def measure(*, run_dir, checkpoint, data_root, output_dir):
         **{k: part[k] for k in ("index", "family", "template", "kind")},
         hits=hits,
         real=real,
-        model=model_risk,
+        **({"model": model_risk} if passed else {}),
+    )
+    np.savez_compressed(output_dir / "sensitivity.npz", model=model_risk)
+    np.savez_compressed(output_dir / "endpoints.npz", end=end, start_hearts=start)
+    np.savez_compressed(
+        output_dir / "classifier.npz",
+        mean=head[0].mean_,
+        scale=head[0].scale_,
+        coef=head[-1].coef_,
+        intercept=head[-1].intercept_,
+        classes=head[-1].classes_,
+        identity=reversals.head_identity(head),
     )
     receipt["raw"] = digest(path)
     (output_dir / "receipt.json").write_text(json.dumps(receipt, indent=2, allow_nan=False) + "\n")
-    return {"artifacts": {"predictions": path.name, "receipt": "receipt.json"}}
+    return {
+        "artifacts": {
+            "predictions": path.name,
+            "receipt": "receipt.json",
+            "sensitivity": "sensitivity.npz",
+            "endpoints": "endpoints.npz",
+            "classifier": "classifier.npz",
+        }
+    }
