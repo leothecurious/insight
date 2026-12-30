@@ -153,11 +153,13 @@ def checkpoint_files(run_dir, selector, final):
     return files
 
 
-def verified_revision(run_dir):
+def verified_revision(run_dir, segments=None):
     revision = (run_dir / "revision").read_text().strip()
-    segments = [
-        json.loads(line) for line in (run_dir / "provenance.jsonl").read_text().splitlines()
-    ]
+    segments = (
+        segments
+        if segments is not None
+        else [json.loads(line) for line in (run_dir / "provenance.jsonl").read_text().splitlines()]
+    )
     if (
         len(revision) != 40
         or not segments
@@ -301,11 +303,11 @@ def produce(config, result, args, train, activity=None):
                     if any(saved.get(path) != value for path, value in hashes.items()):
                         raise ValueError(f"mismatched checkpoint proof: {tag}")
                 proof = json.loads((run_dir / "study_train.json").read_text())
-                revision = verified_revision(run_dir)
                 segments = [
                     json.loads(line)
                     for line in (run_dir / "provenance.jsonl").read_text().splitlines()
                 ]
+                revision = verified_revision(run_dir, segments)
                 trackers = [segment.get("tracker") for segment in segments]
                 for name, group in files.items():
                     checkpoint = group[0]
