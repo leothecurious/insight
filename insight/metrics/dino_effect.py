@@ -63,11 +63,13 @@ def measure(*, run_dir, checkpoint, data_root, output_dir, device="cpu"):
     }
 
 
-def preflight(data_root, **_):
+def preflight(data_root, *, preview=False, **_):
     """Verify the effect cases and lamp-off calibration files."""
     from insight.metrics.decision import DATA_HASHES
 
     files = [data_root / "datasets" / f"{name}_off.h5" for name in ("fit", "held")]
+    if preview:
+        return [data_root / "e5" / "cases.npz", data_root / "e5" / "folds.txt", *files]
     if (
         digest(data_root / "e5" / "cases.npz") != CASE_HASH
         or digest(data_root / "e5" / "folds.txt") != FOLDS_HASH

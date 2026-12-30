@@ -374,7 +374,15 @@ def preview(command, config, name, result, args, runner):
             )
         print(f"  {file}: {sha} ({state})")
     if result.get("preflight"):
-        print(f"measurement prerequisites: {result.preflight._target_}")
+        print("measurement inputs:")
+        root = data_root or Path(".")
+        for path in instantiate(result.preflight)(data_root=root, preview=True):
+            state = (
+                ("present, unverified" if path.is_file() else "missing")
+                if data_root
+                else "root not configured"
+            )
+            print(f"  {path.relative_to(root)}: {state}")
     for cell in result.cells:
         for seed in seeds_for(config, result, cell, runner):
             state = "runs root not configured"
@@ -487,8 +495,10 @@ def main(command, args, runner):
 
         write_tables(name, analysis, output)
         info = provenance(command, name, result, args, envelope, records, activity, runner)
+        invocation = info["invocation"]["command"]
         (output / "provenance.json").write_text(json.dumps(info, indent=2) + "\n")
-        if args.output.exists():
+        output_reused = args.output.exists()
+        if output_reused:
             old_provenance = args.output / "provenance.json"
             if (
                 not args.output.is_dir()
@@ -506,10 +516,13 @@ def main(command, args, runner):
                 )
             ):
                 raise ValueError(f"output already exists and differs: {args.output}")
+            info = json.loads(old_provenance.read_text())
         else:
             output.rename(args.output)
     print(json.dumps(analysis, indent=2, allow_nan=False))
-    print("Command:", info["invocation"]["command"], file=sys.stderr)
+    print("Output:", "existing, verified" if output_reused else "created", file=sys.stderr)
+    print("Invocation:", invocation, file=sys.stderr)
+    print("Generating command:", info["invocation"]["command"], file=sys.stderr)
     print("Work:", json.dumps(activity), file=sys.stderr)
     print("Records manifest SHA-256:", info["records_manifest_sha256"], file=sys.stderr)
     print("Recipe:", info["recipe"], "Analysis source:", info["analysis_source"], file=sys.stderr)

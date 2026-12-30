@@ -148,8 +148,10 @@ def measure(*, run_dir, checkpoint, data_root, output_dir):
     }
 
 
-def preflight(data_root, **_):
+def preflight(data_root, *, preview=False, **_):
     """Verify the development cases and lamp-off calibration files."""
     files = [data_root / "datasets" / f"{name}_off.h5" for name in ("fit", "held")]
+    if preview:
+        return [data_root / "dev.npz", *files]
     if digest(data_root / "dev.npz") != CASE_HASH or tuple(map(digest, files)) != DATA_HASHES:
         raise ValueError("decision development inputs do not match their registered hashes")

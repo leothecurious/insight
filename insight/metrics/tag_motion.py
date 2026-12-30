@@ -325,8 +325,10 @@ def measure(*, run_dir, checkpoint, data_root, output_dir):
     return {"artifacts": {"score": path.name}}
 
 
-def preflight(data_root, **_):
+def preflight(data_root, *, preview=False, **_):
     """Verify the pilot's development datasets."""
+    if preview:
+        return [data_root / "datasets" / name for name in ("dino_probe.h5", "dino_val.h5")]
     for name, expected in (
         ("dino_probe.h5", "b001a54f890d73d6c57786d207999ffac0ff982904811bbe9ee06ddb706ffbf0"),
         ("dino_val.h5", "93a2eaa8a10d80c4d906ec242be0ef4d0182a99b168d5b68d6faab472a81a5ec"),

@@ -172,12 +172,14 @@ def measure(*, run_dir, checkpoint, data_root, output_dir, random_cell, random_s
     }
 
 
-def preflight(data_root, **_):
+def preflight(data_root, *, preview=False, **_):
     """Verify the panel's lamp-off development datasets."""
     files = [data_root / "datasets" / f"{name}_off.h5" for name in ("fit", "held")]
     expected = (
         "5c29977adcae67daaaacad937b75990d7c2e408425b408644402b87b7b937fef",
         "e7cad088f637faf09ee3ebb9b41ccd39e50c6af326b6c124b3b8506e7344e0a8",
     )
+    if preview:
+        return files
     if tuple(map(digest, files)) != expected:
         raise ValueError("incorrect panel development inputs")

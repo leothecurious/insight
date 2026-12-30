@@ -79,8 +79,14 @@ def measure(
     }
 
 
-def preflight(data_root, *, inputs, **_):
+def preflight(data_root, *, inputs, preview=False, **_):
     """Verify every native-display development file used by this result."""
+    if preview:
+        return [
+            data_root / "datasets" / f"{side}_{display}.h5"
+            for display, checksums in inputs.items()
+            for side in checksums
+        ]
     for display, checksums in inputs.items():
         for side, expected in checksums.items():
             path = data_root / "datasets" / f"{side}_{display}.h5"
