@@ -5,6 +5,7 @@ objective and its training-only modules from the ``loss`` group.
 """
 
 from pathlib import Path
+from shutil import copyfile
 
 import hydra
 import lightning as pl
@@ -35,10 +36,12 @@ class SaveWeights(Callback):
         super().__init__()
         self.run, self.series, self.configs = run, series, configs
         self.epochs, self.final_epoch, self.cache_dir = epochs, final_epoch, cache_dir
-        self.steps = set(steps or ())
+        self.steps = set(steps or ()) - {0}
+        self.initial = 0 in (steps or ())
         self.fresh = fresh
         self.last_export = None
         self.last_batch = -1
+        self.batches = 0
 
     def save(self, pl_module, filename):
         for name, config in self.configs.items():
@@ -52,15 +55,15 @@ class SaveWeights(Callback):
 
     def export(self, trainer, pl_module, filename):
         self.save(pl_module, filename)
-        self.last_export = (trainer.global_step, filename)
+        self.last_export = (self.batches, filename)
 
     def on_train_start(self, trainer, pl_module):
-        if self.fresh and trainer.global_step == 0 and 0 in self.steps and trainer.is_global_zero:
-            self.steps.discard(0)
+        if self.fresh and trainer.global_step == 0 and self.initial and trainer.is_global_zero:
             self.export(trainer, pl_module, f"{self.series}_step_0.pt")
 
     def on_train_batch_end(self, trainer, pl_module, outputs, batch, batch_idx):
         self.last_batch = batch_idx
+        self.batches += 1
         if trainer.global_step in self.steps and trainer.is_global_zero:
             self.steps.discard(trainer.global_step)
             self.export(trainer, pl_module, f"{self.series}_step_{trainer.global_step}.pt")
@@ -72,13 +75,24 @@ class SaveWeights(Callback):
             return
         if self.last_batch + 1 < trainer.num_training_batches:
             return
-        self.export(trainer, pl_module, checkpoint_filename(self.series, epoch, self.final_epoch))
+        filename = checkpoint_filename(self.series, epoch, self.final_epoch)
+        if self.last_export is not None and self.last_export[0] == self.batches:
+            directory = checkpoint_dir(self.cache_dir, self.run)
+            for name in self.configs:
+                component = directory if name == "model" else directory / name
+                copyfile(component / self.last_export[1], component / filename)
+            self.last_export = (self.batches, filename)
+        else:
+            self.export(trainer, pl_module, filename)
 
     def on_train_end(self, trainer, pl_module):
         if not trainer.is_global_zero:
             return
-        if self.last_export is None or self.last_export[0] != trainer.global_step:
-            self.export(trainer, pl_module, f"{self.series}_step_{trainer.global_step}.pt")
+        if self.last_export is None or self.last_export[0] != self.batches:
+            filename = f"{self.series}_step_{trainer.global_step}.pt"
+            if self.last_export is not None and self.last_export[1] == filename:
+                filename = f"{self.series}_step_{trainer.global_step}_final.pt"
+            self.export(trainer, pl_module, filename)
         (checkpoint_dir(self.cache_dir, self.run) / "final_checkpoint.txt").write_text(
             self.last_export[1] + "\n"
         )

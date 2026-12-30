@@ -206,8 +206,6 @@ def finish(tag, run_dir, weights, train, measure):
     final_checkpoint = run_dir / "final_checkpoint.txt"
     if final_checkpoint.exists():
         weights = final_checkpoint.read_text().strip()
-    elif finished and recipe["trainer"].get("max_steps", -1) != -1:
-        raise SystemExit(f"{tag}: missing {final_checkpoint}; inspect the completed run")
     has_weights = (run_dir / weights).exists()
     if finished and not has_weights:
         raise SystemExit(f"skipped {tag}: {run_dir} has train.ok but not {weights}")
