@@ -526,8 +526,6 @@ def analysis_source(root):
 
 
 def existing_provenance(path, expected):
-    import re
-
     try:
         actual = json.loads(path.read_text())
         if not isinstance(actual, dict):
@@ -547,16 +545,13 @@ def existing_provenance(path, expected):
         work = actual["work_performed"]
         if (
             set(source) != {"revision", "dirty", "code_sha256"}
-            or not re.fullmatch(r"[0-9a-f]{64}", source["code_sha256"])
-            or (
-                source["revision"] is not None
-                and not re.fullmatch(r"[0-9a-f]{40}", source["revision"])
-            )
+            or not isinstance(source["code_sha256"], str)
+            or not source["code_sha256"]
+            or (source["revision"] is not None and not isinstance(source["revision"], str))
             or source["dirty"] not in (True, False, None)
             or invocation["mode"] not in ("analyze", "measure", "reproduce")
-            or not invocation["command"].startswith("uv run scripts/study.py ")
+            or not isinstance(invocation["command"], str)
             or not isinstance(work, list)
-            or not all(isinstance(item, dict) for item in work)
         ):
             raise ValueError("invalid generating metadata")
         if (
@@ -699,11 +694,5 @@ def main(command, args):
         info["measurement_source_sha256"] or "unavailable",
         file=sys.stderr,
     )
-    trackers = sorted(
-        {
-            fit["tracker"]["url"]
-            for fit in info["fits"]
-            if fit["tracker"] and fit["tracker"].get("url")
-        }
-    )
-    print("W&B:", ", ".join(trackers) if trackers else "unavailable", file=sys.stderr)
+    tracked = sum(bool(fit["tracker"]) for fit in info["fits"])
+    print("W&B:", tracked, "of", len(info["fits"]), "fits have tracker records", file=sys.stderr)

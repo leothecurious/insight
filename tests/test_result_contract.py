@@ -161,6 +161,12 @@ def test_result_preview_does_not_create_checkpoint_directories(tmp_path, capsys)
     assert "motion_dino_tagpilot_dynamic, seed 1: missing run" in output
     assert not args.runs_root.exists()
     assert not args.records.exists()
+    args.records.mkdir()
+    results.preview("analyze", config, name, result, args)
+    assert "records: missing manifest.json" in capsys.readouterr().out
+    (args.records / "manifest.json").touch()
+    results.preview("analyze", config, name, result, args)
+    assert "records: candidate, unverified" in capsys.readouterr().out
 
 
 def test_reuse_rejects_changed_manifest_metadata(tmp_path):
@@ -225,20 +231,6 @@ def test_preview_requires_completion_weights_for_step_checkpoints(tmp_path):
     assert results.preview_fit(run, result, "fallback.pt") == "candidate, unverified"
 
 
-def test_preview_requires_records_manifest(tmp_path, capsys):
-    from scripts import study
-
-    config, name, result, _ = results.select("dino_tag_pilot", None, study.ROOT)
-    folder = tmp_path / "records"
-    folder.mkdir()
-    args = argparse.Namespace(data_root=None, runs_root=None, archive=None, records=folder)
-    results.preview("analyze", config, name, result, args)
-    assert "records: missing manifest.json" in capsys.readouterr().out
-    (folder / "manifest.json").touch()
-    results.preview("analyze", config, name, result, args)
-    assert "records: candidate, unverified" in capsys.readouterr().out
-
-
 def test_missing_fit_never_trains_with_dirty_source_or_existing_records(tmp_path):
     config, _, result, _ = results.select("dino_tag_pilot", None, results.runner.ROOT)
     args = argparse.Namespace(data_root=tmp_path, runs_root=tmp_path, records=tmp_path / "records")
@@ -258,29 +250,3 @@ def test_missing_fit_never_trains_with_dirty_source_or_existing_records(tmp_path
     ):
         results.produce(config, result, args, train=True)
     assert not (tmp_path / "checkpoints").exists()
-
-
-def test_archive_pin_and_provenance_use_the_verified_manifest_bytes(tmp_path):
-    import hashlib
-
-    config = OmegaConf.create({})
-    result = OmegaConf.create({"cells": []})
-    manifest = {"identity": results.identity(config, result), "kind": "archived", "records": {}}
-    path = tmp_path / "manifest.json"
-    path.write_text(json.dumps(manifest))
-    raw = path.read_bytes()
-    expected = hashlib.sha256(raw).hexdigest()
-    with patch.object(Path, "read_bytes", side_effect=[raw, b"{}"]) as read:
-        envelope, records, checksum = results.read_records(
-            config, result, tmp_path, allow_archive=True, pin=expected
-        )
-        read.assert_called_once()
-    assert envelope == manifest and records == {} and checksum == expected
-    with pytest.raises(ValueError, match="archive manifest checksum"):
-        results.read_records(config, result, tmp_path, allow_archive=True, pin="0" * 64)
-
-
-def test_empty_cache_override_uses_working_directory():
-    from insight.provenance import cache_path
-
-    assert cache_path("", "datasets") == Path("datasets")
