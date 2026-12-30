@@ -1,6 +1,6 @@
 # Study completion and recipe preview
 
-A study run records its resolved training recipe, saved config and weights when training completes. Repeating a run skips training only when that evidence still matches. Local paths and W&B settings do not change the recipe; data is identified by content so it may be relocated. Training data and any wood texture must match the recorded evidence. A changed recipe, modified weights or modified saved config stops the run for inspection; choose a new run name or move the existing run aside before training again.
+A study run records its resolved training recipe, saved config and weights when training completes. Repeating a run skips training only when that evidence still matches. Local paths and W&B settings do not change the recipe. Data is identified by content so it may be relocated. Training data and any wood texture must match the recorded evidence. A changed recipe, modified weights or modified saved config stops the run for inspection; choose a new run name or move the existing run aside before training again.
 
 An interrupted run without final weights moves to `interrupted/` on the next launch. If final weights exist without `train.ok`, inspect them first. For a run started by this version, adding `train.ok` by hand records recovery evidence from the recipe saved at launch. An older run without that evidence cannot be verified automatically: retain it for inspection and move it aside before launching again. Full-state checkpoints are removed after successful training; study runs do not support `resume=true`.
 
