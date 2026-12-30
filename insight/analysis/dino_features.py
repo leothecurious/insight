@@ -33,7 +33,7 @@ def score(labels, predictions):
     return result
 
 
-def analyze(*, records):
+def analyze(*, records, random_cell, random_seed=1008):
     results, reference = {}, None
     for cell, seeds in records.items():
         if len(seeds) != 1:
@@ -41,29 +41,37 @@ def analyze(*, records):
         seed, checkpoints = next(iter(seeds.items()))
         if set(checkpoints) != {"final"}:
             raise ValueError(f"expected final checkpoint for {cell}")
-        with np.load(
-            checkpoints["final"]["artifacts"]["predictions"], allow_pickle=False
-        ) as values:
-            cases = tuple(values[name] for name in ("episode", "step", "labels"))
-            if reference is None:
-                reference = cases
-            elif any(not np.array_equal(a, b) for a, b in zip(reference, cases, strict=True)):
-                raise ValueError(f"unmatched panel cases: {cell}")
-            if (
-                cases[0].shape != (1000, 4)
-                or cases[1].shape != (1000, 4)
-                or cases[2].shape != (1000, 4, 10)
-            ):
-                raise ValueError(f"invalid panel case dimensions: {cell}")
-            results[cell] = {
-                "seed": seed,
-                "scores": {
-                    layer: {probe: score(cases[2], values[f"{layer}_{probe}"]) for probe in PROBES}
-                    for layer in LAYERS
-                },
-            }
-    if not results:
-        raise ValueError("empty panel")
+        record = checkpoints["final"]
+        artifacts = record["artifacts"]
+        selected = [(cell, seed, artifacts["predictions"])]
+        if cell == random_cell:
+            if seed != 1 or record.get("random_seed") != random_seed:
+                raise ValueError("random reference provenance differs")
+            selected.append((cell + "_random", random_seed, artifacts["random_predictions"]))
+        for name, result_seed, path in selected:
+            with np.load(path, allow_pickle=False) as values:
+                cases = tuple(values[key] for key in ("episode", "step", "labels"))
+                if reference is None:
+                    reference = cases
+                elif any(not np.array_equal(a, b) for a, b in zip(reference, cases, strict=True)):
+                    raise ValueError(f"unmatched panel cases: {name}")
+                if (
+                    cases[0].shape != (1000, 4)
+                    or cases[1].shape != (1000, 4)
+                    or cases[2].shape != (1000, 4, 10)
+                ):
+                    raise ValueError(f"invalid panel case dimensions: {name}")
+                results[name] = {
+                    "seed": result_seed,
+                    "scores": {
+                        layer: {
+                            probe: score(cases[2], values[f"{layer}_{probe}"]) for probe in PROBES
+                        }
+                        for layer in LAYERS
+                    },
+                }
+    if random_cell not in records:
+        raise ValueError("random reference cell is missing")
     return {"cells": results, "exclusions": []}
 
 
@@ -89,7 +97,7 @@ def render(*, analysis, output_dir):
             [analysis["cells"][cell]["scores"][layer]["linear"][name] for name in FEATURES]
             for cell in cells
         ]
-        image = ax.imshow(values, aspect="auto", vmin=0, vmax=1, cmap="viridis")
+        image = ax.imshow(values, aspect="auto", cmap="viridis")
         ax.set_xticks(range(len(FEATURES)), FEATURES, rotation=45, ha="right")
         ax.set_yticks(range(len(cells)), cells)
         ax.set_title(layer)
