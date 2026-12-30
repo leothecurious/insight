@@ -38,6 +38,7 @@ def test_study_reuse_tracks_input_content(tmp_path, monkeypatch):
             )
             weights = study.plan(study_cfg, cell, 0, False, extra)[2]
             (run_dir / weights).write_text("weights")
+            (run_dir / "final_checkpoint.txt").write_text(weights + "\n")
         else:
             record = {
                 "weights": cfg.weights,
