@@ -12,7 +12,7 @@ from pathlib import Path
 from hydra.utils import instantiate
 from omegaconf import OmegaConf
 
-from insight.provenance import dataset_files, digest, source_digest
+from insight.provenance import dataset_files, digest, hash_sources, source_digest
 from insight.provenance import revision as source_revision
 from scripts import study as runner
 
@@ -497,12 +497,7 @@ def analysis_source(root):
         root / "pyproject.toml",
         root / "uv.lock",
     ]
-    h = hashlib.sha256()
-    for path in sorted(files):
-        h.update(str(path.relative_to(root)).encode())
-        h.update(b"\0")
-        h.update(path.read_bytes())
-    return {**revision(), "code_sha256": h.hexdigest()}
+    return {**revision(), "code_sha256": hash_sources(root, files)}
 
 
 def existing_provenance(path, expected):

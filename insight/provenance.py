@@ -23,6 +23,15 @@ def digest(path):
     return h.hexdigest()
 
 
+def hash_sources(root, files):
+    h = hashlib.sha256()
+    for file in sorted(files):
+        h.update(str(file.relative_to(root)).encode())
+        h.update(b"\0")
+        h.update(file.read_bytes())
+    return h.hexdigest()
+
+
 def source_digest():
     """Identify the extraction code independently of repository checkout metadata."""
     root = Path(__file__).resolve().parents[1]
@@ -34,12 +43,7 @@ def source_digest():
         ),
         root / "scripts" / "measure.py",
     ]
-    h = hashlib.sha256()
-    for file in files:
-        h.update(str(file.relative_to(root)).encode())
-        h.update(b"\0")
-        h.update(file.read_bytes())
-    return h.hexdigest()
+    return hash_sources(root, files)
 
 
 def revision():
