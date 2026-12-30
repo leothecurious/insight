@@ -82,18 +82,20 @@ def package_versions():
     return versions
 
 
-def cache_identity(cfg, train, run_dir):
+def cache_identity(cfg, train, run_dir, hash_file=digest):
     """Identify extraction inputs; probe choices do not change the extracted tensors."""
     data_cfg = OmegaConf.to_container(train.data, resolve=True)
     data_cfg["measure"] = OmegaConf.to_container(measure_config(cfg, train), resolve=True)
     data_cfg["dataset"].pop("cache_dir", None)
-    inputs = dataset_hashes(data_cfg, cfg.paths.data, data_cfg["measure"].get("files") or [])
+    inputs = dataset_hashes(
+        data_cfg, cfg.paths.data, data_cfg["measure"].get("files") or [], hash_file=hash_file
+    )
     weights = (
         {"random_model": OmegaConf.to_container(train.model, resolve=True), "seed": cfg.seed}
         if cfg.weights == "random"
         else {
-            "sha256": digest(run_dir / cfg.weights),
-            "model_config": digest(run_dir / "config.json"),
+            "sha256": hash_file(run_dir / cfg.weights),
+            "model_config": hash_file(run_dir / "config.json"),
         }
     )
     return {
@@ -106,7 +108,7 @@ def cache_identity(cfg, train, run_dir):
         "windows": OmegaConf.to_container(cfg.windows, resolve=True),
         "embedding": cfg.embedding,
         "source_sha256": source_digest(),
-        "lock_sha256": digest(Path(__file__).resolve().parents[1] / "uv.lock"),
+        "lock_sha256": hash_file(Path(__file__).resolve().parents[1] / "uv.lock"),
         "texture_sha256": texture_digest(data_cfg),
         "device": cfg.device,
         "versions": package_versions(),
