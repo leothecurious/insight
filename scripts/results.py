@@ -365,28 +365,33 @@ def preview(command, config, name, result, args, runner):
     runs_root = args.runs_root or (Path(defaults.runs) if defaults.runs else None)
     print(f"{command} {name}: preview only; candidates are not verified")
     print(f"checkpoints: {dict(result.checkpoints)}")
-    print("training inputs (sha256):")
-    for file, sha in result.training_inputs.items():
-        state = "root not configured"
-        if data_root:
-            state = (
-                "present, unverified" if (data_root / "datasets" / file).is_file() else "missing"
-            )
-        print(f"  {file}: {sha} ({state})")
-    if result.get("preflight"):
-        print("measurement inputs:")
-        root = data_root or Path(".")
-        for path in instantiate(result.preflight)(data_root=root, preview=True):
-            state = (
-                ("present, unverified" if path.is_file() else "missing")
-                if data_root
-                else "root not configured"
-            )
-            print(f"  {path.relative_to(root)}: {state}")
+    if command != "analyze":
+        print("training inputs (sha256):")
+        for file, sha in result.training_inputs.items():
+            state = "root not configured"
+            if data_root:
+                state = (
+                    "present, unverified"
+                    if (data_root / "datasets" / file).is_file()
+                    else "missing"
+                )
+            print(f"  {file}: {sha} ({state})")
+        if result.get("preflight"):
+            print("measurement inputs:")
+            root = data_root or Path(".")
+            for path in instantiate(result.preflight)(data_root=root, preview=True):
+                state = (
+                    ("present, unverified" if path.is_file() else "missing")
+                    if data_root
+                    else "root not configured"
+                )
+                print(f"  {path.relative_to(root)}: {state}")
     for cell in result.cells:
         for seed in seeds_for(config, result, cell, runner):
-            state = "runs root not configured"
-            if runs_root:
+            state = (
+                "not required for analysis" if command == "analyze" else "runs root not configured"
+            )
+            if runs_root and command != "analyze":
                 extra = [*result.get("train_overrides", []), f"paths.runs={runs_root}"]
                 _, run_dir, _, _, _ = runner.plan(config, cell, seed, False, extra)
                 state = "candidate, unverified" if run_dir.exists() else "missing"
