@@ -1,0 +1,53 @@
+seeds: [1]
+
+recipe: &motion
+  - loss=motionjepa
+  - loss.modules.diff_projector.output_dim=192
+  - loss.modules.diff_predictor.diff_dim=192
+  - checkpoint.steps=[0,5000]
+  - +trainer.max_steps=5000
+  - +trainer.val_check_interval=5000
+  - +trainer.limit_val_batches=8
+  - num_workers=4
+  - measure.val=dino/measure_tag_pilot
+
+cells:
+  motion_dino_tagpilot_absent:
+    experiment: dino/base
+    recipe: *motion
+    overrides: []
+    comparator: motion_dino_tagpilot_static
+    intent: Remove the episode-specific colour tag.
+  motion_dino_tagpilot_static:
+    experiment: dino/base
+    recipe: *motion
+    overrides: [+nuisance=tag_static, data.frames.nuisance.tag.seed=417]
+    comparator: motion_dino_tagpilot_absent
+    intent: Add a stationary episode-specific colour tag.
+  motion_dino_tagpilot_dynamic:
+    experiment: dino/base
+    recipe: *motion
+    overrides: [+nuisance=tag_dynamic, data.frames.nuisance.tag.seed=417]
+    comparator: motion_dino_tagpilot_static
+    intent: Alternate the same tag between adjacent positions.
+  motion_dino_tagpilot_dynamic_ablated:
+    experiment: dino/base
+    recipe: *motion
+    overrides: [+nuisance=tag_dynamic, data.frames.nuisance.tag.seed=417, loss.forward.mask_tag_diff=true]
+    comparator: motion_dino_tagpilot_dynamic
+    intent: Remove tag motion only from the difference encoder input.
+
+results:
+  pilot:
+    cells: [motion_dino_tagpilot_absent, motion_dino_tagpilot_static, motion_dino_tagpilot_dynamic, motion_dino_tagpilot_dynamic_ablated]
+    seeds: [1]
+    checkpoints: {initial: step_0, final: step_5000}
+    measurement:
+      _target_: insight.metrics.tag_motion.measure
+      _partial_: true
+    analysis:
+      _target_: insight.analysis.tag_motion.analyze
+      _partial_: true
+    render:
+      _target_: insight.analysis.tag_motion.render
+      _partial_: true
