@@ -15,6 +15,8 @@ A study is one sweep. Rerun failed cells with `study.py run`, or start a new swe
 
 Run a cell by hand without W&B: `uv run scripts/study.py run sobal_dot cell=msl_dot_chg15 seed=0`. Hyperparameter tuning uses a native W&B sweep running `study.py run ... --trial` for one cell, scored on a validation metric such as `measure/val/rollout_probe.r`. Change the cell in the sweep file to tune another: `wandb sweep -e <entity> -p <project> configs/sweep/sobal_lr.yaml`. Trial names are `<cell>_<W&B run id>`.
 
+For MotionJEPA on scrolling terrain, add `+nuisance=terrain_scrolling +loss.forward.mask_terrain_diff=true` to mask terrain differences; omit the loss override to retain them.
+
 ## Dino · Does tag motion change which physical features remain readable?
 
 `dino_tag_motion` compares LeWM, LeWM with inverse dynamics and MotionJEPA on the same ordinary Dino recordings. Each recipe sees either no tag, a stationary tag or a moving tag. A fourth MotionJEPA cell keeps the moving tag visible and removes its contribution to the signed image difference. Preview that contrast first:
