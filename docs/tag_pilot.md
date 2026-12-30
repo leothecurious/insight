@@ -7,4 +7,4 @@ uv run scripts/study.py measure dino_tag_pilot
 uv run scripts/study.py reproduce dino_tag_pilot
 ```
 
-The result contains native-display physical and RGB readouts and intervention sensitivities. Tagged conditions also use the same moving display; the absent condition has no tag. An identity swap changes RGB while preserving phase, and a scene swap changes states while retaining the original RGB and phase. These measurements differ from the ordinary colour probe. Analyze requires verified score records; no published bundle is configured. Fresh fits require a GPU and are not covered by the CPU replay check.
+The result contains native-display physical and RGB readouts and intervention sensitivities. Tagged conditions also use the same moving display; the absent condition has no tag. An identity swap changes RGB while preserving phase, and a scene swap changes states while retaining the original RGB and phase. These measurements differ from the ordinary colour probe. Analyze requires verified score records. Fresh fits require a GPU and are not covered by the CPU replay check.
