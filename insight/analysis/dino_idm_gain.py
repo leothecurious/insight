@@ -2,6 +2,8 @@
 
 import numpy as np
 
+from insight.analysis.paired import r2 as paired_r2
+
 
 def analyze(
     *, records, roles, seeds, draws=10000, bootstrap_seed=0, threshold=0.1, registered_rule=True
@@ -10,59 +12,11 @@ def analyze(
     arms = [roles[name] for name in ("plain_replay", "idm_replay", "plain_coupled", "idm_coupled")]
     if len(set(arms)) != 4:
         raise ValueError("contrast roles must identify four distinct cells")
-    cases = None
-    predictions = []
-    for seed in seeds:
-        for arm in arms:
-            path = records[arm][seed]["final"]["artifacts"]["predictions"]
-            with np.load(path, allow_pickle=False) as record:
-                key = tuple(record[k] for k in ("episode", "step", "label", "window", "frame"))
-                if cases is None:
-                    cases = key
-                elif any(not np.array_equal(a, b) for a, b in zip(cases, key, strict=True)):
-                    raise ValueError(f"unmatched cases: {arm}, seed {seed}")
-                prediction = np.asarray(record["predicted"], dtype=float)
-            if prediction.shape != cases[0].shape or not np.isfinite(prediction).all():
-                raise ValueError(f"invalid predictions: {arm}, seed {seed}")
-            predictions.append(prediction)
-    episode, _, label, _, _ = cases
-    label = label.astype(float)
-    groups = np.unique(episode)
-    if len(label) != 4000 or len(groups) != 1000 or not np.isfinite(label).all():
-        raise ValueError("expected 4000 finite cases from 1000 episodes")
-    centered = label - label.mean()
-    residual = (np.asarray(predictions) - label) ** 2
-    sums = np.array(
-        [
-            np.r_[
-                mask.sum(),
-                centered[mask].sum(),
-                np.square(centered[mask]).sum(),
-                residual[:, mask].sum(axis=1),
-            ]
-            for group in groups
-            for mask in [episode == group]
-        ]
-    )
-
-    def estimates(totals):
-        n, total, squared = np.moveaxis(totals[..., :3], -1, 0)
-        variance = squared - total**2 / n
-        if np.any(variance <= 0):
-            raise ValueError("zero target variance")
-        r2 = (1 - totals[..., 3:] / variance[..., None]).reshape(
-            *totals.shape[:-1], len(seeds), len(arms)
-        )
-        replay = r2[..., 1] - r2[..., 0]
-        coupled = r2[..., 3] - r2[..., 2]
-        return r2, replay, coupled, replay - coupled
-
-    r2, replay, coupled, contrast = estimates(sums.sum(axis=0))
-    rng = np.random.default_rng(bootstrap_seed)
-    means = []
-    for start in range(0, draws, 100):
-        samples = rng.integers(len(groups), size=(min(100, draws - start), len(groups)))
-        means.extend(estimates(sums[samples].sum(axis=1))[-1].mean(axis=1))
+    r2, boot = paired_r2(records, arms, seeds, draws, bootstrap_seed)
+    replay = r2[:, 1] - r2[:, 0]
+    coupled = r2[:, 3] - r2[:, 2]
+    contrast = replay - coupled
+    means = ((boot[:, :, 1] - boot[:, :, 0]) - (boot[:, :, 3] - boot[:, :, 2])).mean(axis=1)
     low, high = np.percentile(means, [2.5, 97.5])
     verdict = "Inconclusive"
     if np.all(contrast > 0) and np.all(replay > 0) and low > threshold:
@@ -114,3 +68,27 @@ def render(*, analysis, output_dir):
     fig.savefig(output_dir / "comparison.png", dpi=160)
     plt.close(fig)
     return {"table": "comparison.csv", "figure": "comparison.png"}
+
+
+def import_archive(*, folder, names, hashes, seeds):
+    """Verify the registered packet's prediction files and map them to result records."""
+    from pathlib import Path
+
+    from insight.provenance import digest
+
+    folder = Path(folder).resolve()
+    records = {}
+    for cell, arm in names.items():
+        for seed in seeds:
+            name = f"primary/s{seed}/{arm}.npz"
+            path = (folder / name).resolve()
+            if (
+                not path.is_relative_to(folder)
+                or not path.is_file()
+                or digest(path) != hashes[name]
+            ):
+                raise ValueError(f"missing or mismatched archived prediction: {name}")
+            records.setdefault(cell, {}).setdefault(seed, {})["final"] = {
+                "artifacts": {"predictions": path}
+            }
+    return records

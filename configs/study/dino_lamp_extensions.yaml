@@ -80,6 +80,7 @@ results:
     cells: [lewm_dino_regplainreplaysig2, lewm_dino_regidmreplaysig2, lewm_dino_regplaincoupledsig2, lewm_dino_regidmcoupledsig2]
     seeds: [2, 3, 4]
     checkpoints: {final: final}
+    train_overrides: [num_workers=4]
     training_inputs: &training_inputs
       train_replay.h5: 9c270f0574c668807938da6a1fd7a1fe1226b3875ccb2c232afac770eff9d23d
       val_replay.h5: 69a1cc2da003d1a01bc1bf3fbddc487eca16c8dece0ac32c28add5231665a4e3
@@ -98,7 +99,6 @@ results:
       _partial_: true
       roles: {plain_replay: lewm_dino_regplainreplaysig2, idm_replay: lewm_dino_regidmreplaysig2, plain_coupled: lewm_dino_regplaincoupledsig2, idm_coupled: lewm_dino_regidmcoupledsig2}
       seeds: [2, 3, 4]
-      registered_rule: false
     render: &render
       _target_: insight.analysis.dino_idm_gain.render
       _partial_: true
@@ -106,6 +106,7 @@ results:
     cells: [lewm_dino_idm025_replay, lewm_dino_idm025_coupled, lewm_dino_gidevreplayidm025, lewm_dino_gidevcoupledidm025]
     seeds: [2, 3, 4]
     checkpoints: {final: final}
+    train_overrides: [num_workers=4]
     training_inputs: *training_inputs
     measurement: *measurement
     analysis:

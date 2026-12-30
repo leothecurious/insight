@@ -1,13 +1,20 @@
-"""Run the selected study result from its verified records or checkpoints."""
+"""Run named study results from verified records or checkpoints."""
 
 import fcntl
+import hashlib
 import json
+import os
+import shutil
+import tempfile
+import zipfile
 from pathlib import Path
+from urllib.parse import urlparse
+from urllib.request import urlopen
 
 from hydra.utils import instantiate
 from omegaconf import OmegaConf
 
-from insight.provenance import digest
+from insight.provenance import digest, source_digest
 
 
 def select(name, result_name, root):
@@ -21,13 +28,15 @@ def select(name, result_name, root):
         chosen = result_name if direct.is_file() else name
         if chosen is None and len(results) == 1:
             chosen = next(iter(results))
-        if chosen in results:
+        if chosen is not None and chosen in results:
             matches.append((config, chosen, results[chosen]))
     if len(matches) != 1:
-        raise ValueError(
-            f"result selection {name!r} is missing or ambiguous; specify a study and --result"
-        )
+        raise ValueError(f"result {name!r} is missing or ambiguous; specify a study and --result")
     return matches[0]
+
+
+def seeds_for(config, result, cell, runner):
+    return list(result.seeds) if "seeds" in result else list(runner.cell_seeds(config, cell))
 
 
 def safe_file(root, name):
@@ -38,27 +47,87 @@ def safe_file(root, name):
     return path
 
 
-def archived(result, folder):
-    records = {}
-    for cell in result.cells:
-        for seed in result.seeds:
-            name = f"primary/s{seed}/{result.archive_names[cell]}.npz"
-            path = safe_file(folder, name)
-            if digest(path) != result.archive_inputs[name]:
-                raise ValueError(f"archive hash mismatch: {name}")
-            records.setdefault(cell, {}).setdefault(seed, {})["final"] = {
-                "artifacts": {"predictions": path}
-            }
-    return records
+def recipe(config, result, cell, seed, runner):
+    spec = config.cells[cell]
+    overrides = [
+        f"run={cell}_{seed}",
+        f"seed={seed}",
+        f"+experiment={spec.experiment}",
+        *spec.overrides,
+        *spec.recipe,
+        *result.get("train_overrides", []),
+    ]
+    return runner.resolved("train", overrides)
 
 
-def read_records(result, folder):
+def identity(config, result, runner):
+    keys = ("cells", "seeds", "checkpoints", "training_inputs", "train_overrides", "measurement")
+    data = {
+        key: OmegaConf.to_container(result[key], resolve=True)
+        if OmegaConf.is_config(result[key])
+        else result[key]
+        for key in keys
+        if key in result
+    }
+    data["recipes"] = {
+        cell: {
+            str(seed): recipe(config, result, cell, seed, runner)
+            for seed in seeds_for(config, result, cell, runner)
+        }
+        for cell in result.cells
+    }
+    return hashlib.sha256(
+        json.dumps(data, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+
+
+def read_records(config, result, folder, runner, *, allow_archive=False):
     manifest = json.loads((folder / "manifest.json").read_text())
+    if manifest["identity"] != identity(config, result, runner):
+        raise ValueError("record manifest does not match the selected result")
+    archived = manifest.get("kind") == "archived"
+    if archived and not allow_archive:
+        raise ValueError("archived evidence cannot be used for checkpoint reuse")
+    if not archived and not manifest.get("measurement_source_sha256"):
+        raise ValueError("missing measurement source identity")
+    entries = manifest["records"]
+    if set(entries) != set(result.cells):
+        raise ValueError("record cells do not match the selected result")
     records = {}
     for cell in result.cells:
-        for seed in result.seeds:
+        seeds = seeds_for(config, result, cell, runner)
+        if set(entries[cell]) != {str(seed) for seed in seeds}:
+            raise ValueError(f"record seeds do not match: {cell}")
+        for seed in seeds:
+            if set(entries[cell][str(seed)]) != set(result.checkpoints):
+                raise ValueError(f"record checkpoints do not match: {cell} {seed}")
             for checkpoint in result.checkpoints:
-                entry = manifest[cell][str(seed)][checkpoint]
+                entry = entries[cell][str(seed)][checkpoint]
+                if not entry["artifacts"] or not entry.get("weights_sha256"):
+                    raise ValueError("missing artifact or checkpoint identity")
+                if len(entry["revision"]) != 40:
+                    raise ValueError("missing training revision")
+                if archived:
+                    if len(entry["config_sha256"]) != 64 or len(entry["weights_sha256"]) != 64:
+                        raise ValueError("missing historical config or weights digest")
+                else:
+                    proof = entry["training_proof"]
+                    expected_recipe = recipe(config, result, cell, seed, runner)
+                    if proof["recipe"] != expected_recipe:
+                        raise ValueError(f"training recipe mismatch: {cell} {seed}")
+                    names = (
+                        expected_recipe["data"]["dataset"]["name"],
+                        expected_recipe["data"]["split"]["val"]["name"],
+                    )
+                    if proof["inputs"] != [result.training_inputs[name] for name in names]:
+                        raise ValueError(f"training inputs mismatch: {cell} {seed}")
+                    if (
+                        result.checkpoints[checkpoint] == "final"
+                        and proof["weights_sha256"] != entry["weights_sha256"]
+                    ):
+                        raise ValueError(f"training weights mismatch: {cell} {seed}")
+                    if not entry["checkpoint_files"]:
+                        raise ValueError("missing checkpoint files")
                 artifacts = {}
                 for name, artifact in entry["artifacts"].items():
                     path = safe_file(folder, artifact["path"])
@@ -69,69 +138,151 @@ def read_records(result, folder):
                     **entry,
                     "artifacts": artifacts,
                 }
-    return records
+    return manifest, records
+
+
+def checkpoint_files(run_dir, selector, final):
+    if selector == "final":
+        name = final
+    elif selector in ("step_0", "step_5000"):
+        cfg = OmegaConf.load(run_dir / "config.yaml")
+        name = f"{cfg.series}_{selector}.pt"
+    else:
+        raise ValueError(f"unsupported checkpoint selector: {selector}")
+    files = [run_dir / name, run_dir / "config.json"]
+    if selector != "final":
+        cfg = OmegaConf.load(run_dir / "config.yaml")
+        for module in cfg.loss.get("modules", {}):
+            files.extend((run_dir / module / name, run_dir / module / "config.json"))
+    if any(not p.is_file() for p in files):
+        raise ValueError(f"missing checkpoint or sidecar: {name}")
+    return files
 
 
 def produce(config, result, args, train, runner):
-    if not args.data_root or not args.runs_root:
-        raise ValueError("--data-root and --runs-root are required")
-    data_root, runs_root = args.data_root.resolve(), args.runs_root.resolve()
+    defaults = runner.config("train", []).paths
+    data_root = args.data_root or (Path(defaults.data) if defaults.data else None)
+    runs_root = args.runs_root or (Path(defaults.runs) if defaults.runs else None)
+    if not data_root or not runs_root:
+        raise ValueError(
+            "configure paths.data and paths.runs, or provide --data-root and --runs-root"
+        )
+    data_root, runs_root = data_root.resolve(), runs_root.resolve()
     for name, expected in result.training_inputs.items():
-        path = safe_file(data_root / "datasets", name)
-        if digest(path) != expected:
+        if digest(safe_file(data_root / "datasets", name)) != expected:
             raise ValueError(f"training input hash mismatch: {name}")
     folder = args.records.resolve()
+    existing = None
     if folder.exists():
-        raise ValueError(f"records directory already exists: {folder}")
-    folder.mkdir(parents=True)
+        envelope, existing = read_records(config, result, folder, runner)
+        if envelope["measurement_source_sha256"] != source_digest():
+            raise ValueError("existing measurements were produced by different source")
+    else:
+        folder.parent.mkdir(parents=True, exist_ok=True)
+    stage = None if existing else Path(tempfile.mkdtemp(prefix=".result-", dir=folder.parent))
     manifest = {}
     measurement = instantiate(result.measurement)
-    extra = [f"paths.data={data_root}", f"paths.runs={runs_root}"]
-    for cell in result.cells:
-        for seed in result.seeds:
-            tag, run_dir, weights, train_args, measure_args = runner.plan(
-                config, cell, seed, False, extra
-            )
-            lock = run_dir.with_name(f"{tag}.lock")
-            lock.parent.mkdir(parents=True, exist_ok=True)
-            with lock.open("w") as handle:
-                try:
-                    fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                except BlockingIOError as exc:
-                    raise ValueError(f"run is locked: {tag}") from exc
-                weights = runner.finish(
-                    tag,
-                    run_dir,
-                    weights,
-                    train_args,
-                    measure_args,
-                    require_trained=not train,
-                    training_only=True,
+    extra = [
+        *result.get("train_overrides", []),
+        f"paths.data={data_root}",
+        f"paths.runs={runs_root}",
+    ]
+    try:
+        for cell in result.cells:
+            for seed in seeds_for(config, result, cell, runner):
+                tag, run_dir, weights, train_args, measure_args = runner.plan(
+                    config, cell, seed, False, extra
                 )
-                for name, selector in result.checkpoints.items():
-                    if selector != "final":
-                        raise ValueError(f"unsupported checkpoint selector: {selector}")
-                    checkpoint = run_dir / weights
-                    output = folder / cell / str(seed) / name
-                    output.mkdir(parents=True)
-                    entry = measurement(
-                        run_dir=run_dir,
-                        checkpoint=checkpoint,
-                        data_root=data_root,
-                        output_dir=output,
+                lock = run_dir.with_name(f"{tag}.lock")
+                lock.parent.mkdir(parents=True, exist_ok=True)
+                with lock.open("w") as handle:
+                    try:
+                        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    except BlockingIOError as exc:
+                        raise ValueError(f"run is locked: {tag}") from exc
+                    was_finished = (run_dir / "train.ok").exists()
+                    weights = runner.finish(
+                        tag,
+                        run_dir,
+                        weights,
+                        train_args,
+                        measure_args,
+                        require_trained=not train,
+                        training_only=True,
                     )
-                    artifacts = {}
-                    for key, relative in entry["artifacts"].items():
-                        path = safe_file(output, relative)
-                        artifacts[key] = {
-                            "path": str(path.relative_to(folder)),
-                            "sha256": digest(path),
+                    files = {
+                        name: checkpoint_files(run_dir, selector, weights)
+                        for name, selector in result.checkpoints.items()
+                    }
+                    checkpoint_proof = run_dir / "study_checkpoints.json"
+                    hashes = {
+                        str(path.relative_to(run_dir)): digest(path)
+                        for group in files.values()
+                        for path in group
+                    }
+                    if any(selector != "final" for selector in result.checkpoints.values()):
+                        if was_finished:
+                            if (
+                                not checkpoint_proof.is_file()
+                                or json.loads(checkpoint_proof.read_text()) != hashes
+                            ):
+                                raise ValueError(f"missing or mismatched checkpoint proof: {tag}")
+                        else:
+                            checkpoint_proof.write_text(json.dumps(hashes, sort_keys=True) + "\n")
+                    proof = json.loads((run_dir / "study_train.json").read_text())
+                    revision = (run_dir / "revision").read_text().strip()
+                    for name, group in files.items():
+                        checkpoint = group[0]
+                        expected = {
+                            "weights_sha256": digest(checkpoint),
+                            "training_proof": proof,
+                            "revision": revision,
+                            "checkpoint_files": hashes,
                         }
-                    entry["artifacts"] = artifacts
-                    entry["weights_sha256"] = digest(checkpoint)
-                    manifest.setdefault(cell, {}).setdefault(str(seed), {})[name] = entry
-    (folder / "manifest.json").write_text(json.dumps(manifest, indent=2, allow_nan=False) + "\n")
-    return read_records(result, folder)
+                        if existing:
+                            entry = existing[cell][seed][name]
+                            if any(entry.get(k) != v for k, v in expected.items()):
+                                raise ValueError(
+                                    f"existing record differs from verified run: {tag} {name}"
+                                )
+                            continue
+                        output = stage / cell / str(seed) / name
+                        output.mkdir(parents=True)
+                        entry = measurement(
+                            run_dir=run_dir,
+                            checkpoint=checkpoint,
+                            data_root=data_root,
+                            output_dir=output,
+                        )
+                        artifacts = {}
+                        for key, relative in entry["artifacts"].items():
+                            path = safe_file(output, relative)
+                            artifacts[key] = {
+                                "path": str(path.relative_to(stage)),
+                                "sha256": digest(path),
+                            }
+                        if not artifacts:
+                            raise ValueError("measurement returned no artifacts")
+                        manifest.setdefault(cell, {}).setdefault(str(seed), {})[name] = {
+                            **entry,
+                            **expected,
+                            "artifacts": artifacts,
+                        }
+        if existing:
+            return existing
+        envelope = {
+            "identity": identity(config, result, runner),
+            "measurement_source_sha256": source_digest(),
+            "records": manifest,
+        }
+        (stage / "manifest.json").write_text(json.dumps(envelope, indent=2, allow_nan=False) + "\n")
+        read_records(config, result, stage, runner)
+        stage.rename(folder)
+        stage = None
+        return read_records(config, result, folder, runner)[1]
+    finally:
+        if stage is not None:
+            shutil.rmtree(stage)
 
 
 def add_arguments(parser):
@@ -139,33 +290,101 @@ def add_arguments(parser):
     parser.add_argument("--result")
     parser.add_argument("--records", type=Path)
     parser.add_argument("--archive", type=Path)
+    parser.add_argument("--archive-sha256")
     parser.add_argument("--published", action="store_true")
+    parser.add_argument("--bundle", type=Path)
     parser.add_argument("--data-root", type=Path)
     parser.add_argument("--runs-root", type=Path)
     parser.add_argument("--output", type=Path)
 
 
+def unpack_bundle(result, name, args, target):
+    published = result.get("published")
+    if not published or not published.get("sha256"):
+        raise ValueError(f"no published bundle is configured for {name}")
+    bundle = args.bundle or Path.home() / ".cache" / "insight" / "results" / f"{name}.zip"
+    if not bundle.is_file():
+        url = published.get("url")
+        if not url or urlparse(url).scheme != "https":
+            raise ValueError(f"missing cached bundle and pinned HTTPS URL: {name}")
+        bundle.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(
+            dir=bundle.parent, prefix=".download-", delete=False
+        ) as target_file:
+            temporary = Path(target_file.name)
+            try:
+                with urlopen(url, timeout=30) as response:
+                    if urlparse(response.geturl()).scheme != "https":
+                        raise ValueError("bundle redirect must use HTTPS")
+                    size = 0
+                    while chunk := response.read(1024 * 1024):
+                        size += len(chunk)
+                        if size > 1024**3:
+                            raise ValueError("bundle exceeds download limit")
+                        target_file.write(chunk)
+                target_file.flush()
+                if digest(temporary) != published.sha256:
+                    raise ValueError("downloaded bundle checksum mismatch")
+                os.replace(temporary, bundle)
+            finally:
+                temporary.unlink(missing_ok=True)
+    if digest(bundle) != published.sha256:
+        raise ValueError(f"mismatched cached bundle: {bundle}")
+    with zipfile.ZipFile(bundle) as archive:
+        entries = archive.infolist()
+        if len(entries) > 10000 or sum(item.file_size for item in entries) > 1024**3:
+            raise ValueError("bundle exceeds extraction limits")
+        for item in entries:
+            path = (target / item.filename).resolve()
+            if (
+                not path.is_relative_to(target.resolve())
+                or item.is_dir()
+                or (item.external_attr >> 16) & 0o170000 == 0o120000
+            ):
+                raise ValueError(f"unsafe bundle entry: {item.filename}")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with archive.open(item) as source, path.open("xb") as dest:
+                shutil.copyfileobj(source, dest)
+
+
 def main(command, args, runner):
     config, name, result = select(args.name, args.result, runner.ROOT)
-    args.records = args.records or Path("results") / name / "records"
-    args.output = args.output or Path("results") / name / "analysis"
-    if args.published:
-        raise ValueError(f"no published bundle is configured for {name}")
-    if command == "analyze":
-        if (args.archive is None) == (args.records is None):
-            raise ValueError("select exactly one of --archive or --records")
-        records = (
-            archived(result, args.archive) if args.archive else read_records(result, args.records)
+    if sum((args.archive is not None, args.records is not None, args.published)) > 1:
+        raise ValueError("select only one of --archive, --records, or --published")
+    if args.bundle and not args.published:
+        raise ValueError("--bundle requires --published")
+    if args.archive_sha256 and args.archive is None:
+        raise ValueError("--archive-sha256 requires --archive")
+    if args.result and not (runner.ROOT / "configs" / "study" / f"{args.name}.yaml").is_file():
+        raise ValueError("--result requires a study name")
+    if args.archive is None:
+        args.records = args.records or Path("results") / name / "records"
+    mode = "published" if args.published else "archive" if args.archive else "fresh"
+    args.output = args.output or Path("results") / name / mode
+    if command != "analyze" and (args.published or args.archive):
+        raise ValueError("published and archived inputs are only for analyze")
+    with tempfile.TemporaryDirectory(prefix="insight-bundle-") as temporary:
+        if args.published:
+            unpack_bundle(result, name, args, Path(temporary))
+            records = read_records(config, result, Path(temporary), runner, allow_archive=True)[1]
+        elif command == "analyze":
+            if args.archive and args.archive_sha256:
+                if digest(args.archive / "manifest.json") != args.archive_sha256:
+                    raise ValueError("archive manifest checksum mismatch")
+                records = read_records(config, result, args.archive, runner, allow_archive=True)[1]
+            elif args.archive:
+                if not result.get("archive"):
+                    raise ValueError("--archive requires --archive-sha256")
+                records = instantiate(result.archive)(folder=args.archive)
+            else:
+                records = read_records(config, result, args.records, runner)[1]
+        else:
+            records = produce(config, result, args, train=command == "reproduce", runner=runner)
+        analysis = instantiate(result.analysis)(records=records)
+        args.output.mkdir(parents=True, exist_ok=True)
+        (args.output / "analysis.json").write_text(
+            json.dumps(analysis, indent=2, allow_nan=False) + "\n"
         )
-    else:
-        if args.records is None or args.archive is not None:
-            raise ValueError("provide a new --records directory")
-        records = produce(config, result, args, train=command == "reproduce", runner=runner)
-    analysis = instantiate(result.analysis)(records=records)
-    args.output.mkdir(parents=True, exist_ok=True)
-    (args.output / "analysis.json").write_text(
-        json.dumps(analysis, indent=2, allow_nan=False) + "\n"
-    )
-    if result.get("render"):
-        instantiate(result.render)(analysis=analysis, output_dir=args.output)
-    print(json.dumps(analysis, indent=2, allow_nan=False))
+        if result.get("render"):
+            instantiate(result.render)(analysis=analysis, output_dir=args.output)
+        print(json.dumps(analysis, indent=2, allow_nan=False))
