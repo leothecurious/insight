@@ -545,12 +545,19 @@ def existing_provenance(path, expected):
         work = actual["work_performed"]
         if (
             set(source) != {"revision", "dirty", "code_sha256"}
-            or not isinstance(source["code_sha256"], str)
-            or not source["code_sha256"]
-            or (source["revision"] is not None and not isinstance(source["revision"], str))
+            or len(source["code_sha256"]) != 64
+            or bytes.fromhex(source["code_sha256"]).hex() != source["code_sha256"]
+            or (
+                source["revision"] is not None
+                and (
+                    len(source["revision"]) != 40
+                    or bytes.fromhex(source["revision"]).hex() != source["revision"]
+                )
+            )
             or source["dirty"] not in (True, False, None)
             or invocation["mode"] not in ("analyze", "measure", "reproduce")
             or not isinstance(invocation["command"], str)
+            or not invocation["command"]
             or not isinstance(work, list)
         ):
             raise ValueError("invalid generating metadata")
@@ -681,7 +688,7 @@ def main(command, args):
         file=sys.stderr,
     )
     print("Invocation:", invocation, file=sys.stderr)
-    print("Generating command:", info["invocation"]["command"], file=sys.stderr)
+    print("Generating mode:", info["invocation"]["mode"], file=sys.stderr)
     print("Records manifest SHA-256:", info["records_manifest_sha256"], file=sys.stderr)
     print("Recipe:", info["recipe"], file=sys.stderr)
     source = info["analysis_source"]

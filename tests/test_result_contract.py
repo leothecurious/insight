@@ -189,6 +189,12 @@ def test_reuse_rejects_changed_manifest_metadata(tmp_path):
     path.write_text(json.dumps(changed))
     with pytest.raises(ValueError, match="invalid existing provenance"):
         results.existing_provenance(path, info)
+    for field, value in (("revision", "invalid"), ("code_sha256", "invalid")):
+        changed = json.loads(json.dumps(info))
+        changed["analysis_source"][field] = value
+        path.write_text(json.dumps(changed))
+        with pytest.raises(ValueError, match="invalid existing provenance"):
+            results.existing_provenance(path, info)
     path.write_text("[]")
     with pytest.raises(ValueError, match="invalid existing provenance"):
         results.existing_provenance(path, info)
@@ -216,8 +222,6 @@ def test_preview_requires_completion_weights_for_step_checkpoints(tmp_path):
         "revision",
         "config.json",
         "study_train.json",
-        "example_step_0.pt",
-        "example_step_5000.pt",
     ):
         (run / name).touch()
     (run / "config.yaml").write_text("series: example\nloss:\n  modules: {}\n")
@@ -225,7 +229,11 @@ def test_preview_requires_completion_weights_for_step_checkpoints(tmp_path):
     result = OmegaConf.create({"checkpoints": {"initial": "step_0", "final": "step_5000"}})
     status = results.preview_fit(run, result, "fallback.pt")
     assert "completion checkpoint" in status
+    assert "initial checkpoint or sidecars" in status
+    assert "final checkpoint or sidecars" in status
     assert "study_checkpoints.json" in status
+    (run / "example_step_0.pt").touch()
+    (run / "example_step_5000.pt").touch()
     (run / "study_checkpoints.json").touch()
     (run / "completed.pt").touch()
     assert results.preview_fit(run, result, "fallback.pt") == "candidate, unverified"
