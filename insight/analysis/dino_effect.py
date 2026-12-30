@@ -170,8 +170,18 @@ def analyze(*, records):
             key: value[graded if key in ("ids", "truth", "real", "forecast") else binary]
             for key, value in model.items()
         }
+    registered = _analyze(cases, models)
+    comparison = registered["middle_fourth_step"]
+    estimates = np.asarray(comparison["estimate"])[:, 0]
+    lo, hi = comparison["lo"][2][0], comparison["hi"][2][0]
+    directional = bool(
+        comparison["all_eligible"]
+        and ((np.all(estimates[:2] > 0) and lo > 0) or (np.all(estimates[:2] < 0) and hi < 0))
+    )
     return {
-        "registered": _analyze(cases, models),
+        "registered": registered,
+        "directional_rule_passed": directional,
+        "command_baseline_parity": "Unresolved difference from the archived auxiliary baseline; the registered GroupKFold recipe is retained.",
         "unchanged_observed_hearts_post_hoc": _analyze(filtered_cases, filtered_models),
         "bootstrap": {"draws": 10000, "seed": 0},
     }
