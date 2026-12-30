@@ -182,3 +182,75 @@ def test_result_preview_does_not_create_checkpoint_directories(tmp_path, capsys)
     assert "motion_dino_tagpilot_dynamic, seed 1: missing run" in output
     assert not args.runs_root.exists()
     assert not args.records.exists()
+
+
+def test_reuse_rejects_changed_manifest_metadata(tmp_path):
+    info = {
+        "result": "example",
+        "recipe": "configs/study/example.yaml",
+        "records_manifest_sha256": "a" * 64,
+        "measurement_source_sha256": "b" * 64,
+        "analysis_parameters": {"target": "example", "arguments": {}},
+        "fits": [{"cell": "arm", "seed": 2, "tracker": None}],
+        "analysis_source": {"revision": "c" * 40, "dirty": False, "code_sha256": "d" * 64},
+        "invocation": {"mode": "analyze", "command": "uv run scripts/study.py analyze example"},
+        "work_performed": [{"records": "verified"}],
+    }
+    path = tmp_path / "provenance.json"
+    path.write_text(json.dumps(info))
+    assert results.existing_provenance(path, info) == info
+    changed = json.loads(path.read_text())
+    changed["fits"][0]["tracker"] = {"id": "wrong"}
+    path.write_text(json.dumps(changed))
+    with pytest.raises(ValueError, match="invalid existing provenance"):
+        results.existing_provenance(path, info)
+    path.write_text("[]")
+    with pytest.raises(ValueError, match="invalid existing provenance"):
+        results.existing_provenance(path, info)
+
+
+def test_analysis_settings_and_dirty_source_are_identifiable(tmp_path):
+    from scripts import study
+
+    _, _, result = results.select("dino_idm_gain", None, study.ROOT)
+    settings = results.analysis_settings(result)["arguments"]
+    assert (settings["draws"], settings["bootstrap_seed"], settings["threshold"]) == (10000, 0, 0.1)
+    (tmp_path / "insight").mkdir()
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "configs").mkdir()
+    (tmp_path / "pyproject.toml").write_text("")
+    (tmp_path / "uv.lock").write_text("")
+    module = tmp_path / "insight" / "analysis.py"
+    module.write_text("first")
+    before = results.analysis_source(tmp_path)["code_sha256"]
+    module.write_text("second")
+    assert results.analysis_source(tmp_path)["code_sha256"] != before
+
+
+def test_preview_rejects_empty_run_and_missing_step_proof(tmp_path):
+    run = tmp_path / "run"
+    run.mkdir()
+    result = OmegaConf.create({"checkpoints": {"initial": "step_0", "final": "step_5000"}})
+    status = results.preview_fit(run, result, "final.pt")
+    assert "train.ok" in status
+    assert "initial checkpoint or sidecars" in status
+    assert "final checkpoint or sidecars" in status
+    assert "study_checkpoints.json" in status
+    assert "candidate" not in status
+
+
+def test_named_result_child_logs_do_not_pollute_stdout(tmp_path, monkeypatch, capfd):
+    from scripts import study
+
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    (scripts / "child.py").write_text('print("child log")\n')
+    monkeypatch.setattr(study, "ROOT", tmp_path)
+    study.call("child.py", [], log_to_stderr=True)
+    captured = capfd.readouterr()
+    assert captured.out == ""
+    assert captured.err == "child log\n"
+    study.call("child.py", [])
+    captured = capfd.readouterr()
+    assert captured.out == "child log\n"
+    assert captured.err == ""
