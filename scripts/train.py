@@ -29,11 +29,16 @@ ROOT = Path(__file__).resolve().parents[1]
 class SaveWeights(Callback):
     """Save portable weights at configured optimizer steps and epochs."""
 
-    def __init__(self, run, series, configs, epochs, final_epoch, cache_dir, steps=None):
+    def __init__(
+        self, run, series, configs, epochs, final_epoch, cache_dir, steps=None, fresh=True
+    ):
         super().__init__()
         self.run, self.series, self.configs = run, series, configs
         self.epochs, self.final_epoch, self.cache_dir = epochs, final_epoch, cache_dir
         self.steps = set(steps or ())
+        self.fresh = fresh
+        self.last_export = None
+        self.last_batch = -1
 
     def save(self, pl_module, filename):
         for name, config in self.configs.items():
@@ -45,17 +50,38 @@ class SaveWeights(Callback):
                 cache_dir=self.cache_dir,
             )
 
+    def export(self, trainer, pl_module, filename):
+        self.save(pl_module, filename)
+        self.last_export = (trainer.global_step, filename)
+
+    def on_train_start(self, trainer, pl_module):
+        if self.fresh and trainer.global_step == 0 and 0 in self.steps and trainer.is_global_zero:
+            self.steps.discard(0)
+            self.export(trainer, pl_module, f"{self.series}_step_0.pt")
+
     def on_train_batch_end(self, trainer, pl_module, outputs, batch, batch_idx):
+        self.last_batch = batch_idx
         if trainer.global_step in self.steps and trainer.is_global_zero:
             self.steps.discard(trainer.global_step)
-            self.save(pl_module, f"{self.series}_step_{trainer.global_step}.pt")
+            self.export(trainer, pl_module, f"{self.series}_step_{trainer.global_step}.pt")
 
     def on_train_epoch_end(self, trainer, pl_module):
         epoch = trainer.current_epoch + 1
         keep = self.epochs is None or epoch in self.epochs or epoch == trainer.max_epochs
         if not (keep and trainer.is_global_zero):
             return
-        self.save(pl_module, checkpoint_filename(self.series, epoch, self.final_epoch))
+        if self.last_batch + 1 < trainer.num_training_batches:
+            return
+        self.export(trainer, pl_module, checkpoint_filename(self.series, epoch, self.final_epoch))
+
+    def on_train_end(self, trainer, pl_module):
+        if not trainer.is_global_zero:
+            return
+        if self.last_export is None or self.last_export[0] != trainer.global_step:
+            self.export(trainer, pl_module, f"{self.series}_step_{trainer.global_step}.pt")
+        (checkpoint_dir(self.cache_dir, self.run) / "final_checkpoint.txt").write_text(
+            self.last_export[1] + "\n"
+        )
 
 
 def _resume_config(cfg):
@@ -203,6 +229,7 @@ def run(cfg):
             cfg.trainer.max_epochs,
             cache_dir=cfg.paths.runs,
             steps=cfg.checkpoint.steps,
+            fresh=not resume,
         ),
     ]
     if cfg.pairs:
@@ -249,10 +276,10 @@ def run(cfg):
     )
     manager()
 
-    if cfg.wandb.enabled:
-        weights = run_dir / checkpoint_filename(
-            cfg.series, cfg.trainer.max_epochs, cfg.trainer.max_epochs
-        )
+    if cfg.wandb.enabled and trainer.is_global_zero:
+        weights = run_dir / (run_dir / "final_checkpoint.txt").read_text().strip()
+        wandb_logger.experiment.summary["checkpoint/file"] = weights.name
+        wandb_logger.experiment.summary["checkpoint/step"] = trainer.global_step
         wandb_logger.experiment.summary["checkpoint/sha256"] = digest(weights)
 
 

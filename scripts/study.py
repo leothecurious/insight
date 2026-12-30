@@ -203,6 +203,11 @@ def finish(tag, run_dir, weights, train, measure):
     evidence = run_dir / "study_train.json"
     pending = run_dir / "study_launch.json"
     finished = (run_dir / "train.ok").exists()
+    final_checkpoint = run_dir / "final_checkpoint.txt"
+    if final_checkpoint.exists():
+        weights = final_checkpoint.read_text().strip()
+    elif finished and recipe["trainer"].get("max_steps", -1) != -1:
+        raise SystemExit(f"{tag}: missing {final_checkpoint}; inspect the completed run")
     has_weights = (run_dir / weights).exists()
     if finished and not has_weights:
         raise SystemExit(f"skipped {tag}: {run_dir} has train.ok but not {weights}")
@@ -264,6 +269,7 @@ def finish(tag, run_dir, weights, train, measure):
             call("train.py", train)
         finally:
             del os.environ["INSIGHT_STUDY_LAUNCH"]
+        weights = final_checkpoint.read_text().strip()
         weights_digest = digest(run_dir / weights)
         (run_dir / "weights.sha256").write_text(f"{weights_digest}  {run_dir / weights}\n")
         (run_dir / "revision").write_text(revision)
@@ -274,6 +280,7 @@ def finish(tag, run_dir, weights, train, measure):
         for checkpoints in run_dir.glob("spt/runs/*/*/*/checkpoints"):
             shutil.rmtree(checkpoints)
     for split, args in measure.items():
+        args = [f"weights={weights}" if arg.startswith("weights=") else arg for arg in args]
         settings = resolved("measure", args)
         identity = {"settings": settings, "weights_sha256": weights_digest}
         candidates = [
