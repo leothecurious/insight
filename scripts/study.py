@@ -279,8 +279,11 @@ def finish(tag, run_dir, weights, train, measure):
         # The full-state checkpoints only serve resuming a training by hand.
         for checkpoints in run_dir.glob("spt/runs/*/*/*/checkpoints"):
             shutil.rmtree(checkpoints)
+    measure = {
+        split: [f"weights={weights}" if arg.startswith("weights=") else arg for arg in args]
+        for split, args in measure.items()
+    }
     for split, args in measure.items():
-        args = [f"weights={weights}" if arg.startswith("weights=") else arg for arg in args]
         settings = resolved("measure", args)
         identity = {"settings": settings, "weights_sha256": weights_digest}
         candidates = [
