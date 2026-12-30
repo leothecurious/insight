@@ -32,3 +32,18 @@ def test_result_rejects_misaligned_prediction_cases(tmp_path):
     np.savez_compressed(path, **values)
     with pytest.raises(ValueError, match="unmatched cases"):
         r2(records, ["a", "b"], [1], draws=10, bootstrap_seed=0)
+
+
+def test_result_rejects_uncorroborated_training_revision(tmp_path):
+    import json
+
+    from scripts.results import verified_revision
+
+    revision = "a" * 40
+    (tmp_path / "revision").write_text(revision)
+    provenance = tmp_path / "provenance.jsonl"
+    provenance.write_text(json.dumps({"source": {"revision": revision, "dirty": False}}) + "\n")
+    assert verified_revision(tmp_path) == revision
+    provenance.write_text(json.dumps({"source": {"revision": "b" * 40, "dirty": False}}) + "\n")
+    with pytest.raises(ValueError, match="unverifiable training revision"):
+        verified_revision(tmp_path)

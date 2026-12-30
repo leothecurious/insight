@@ -153,6 +153,24 @@ def checkpoint_files(run_dir, selector, final):
     return files
 
 
+def verified_revision(run_dir):
+    revision = (run_dir / "revision").read_text().strip()
+    segments = [
+        json.loads(line) for line in (run_dir / "provenance.jsonl").read_text().splitlines()
+    ]
+    if (
+        len(revision) != 40
+        or not segments
+        or any(
+            segment.get("source", {}).get("revision") != revision
+            or segment.get("source", {}).get("dirty") is not False
+            for segment in segments
+        )
+    ):
+        raise ValueError(f"unverifiable training revision: {run_dir.name}")
+    return revision
+
+
 def produce(config, result, args, train, runner):
     defaults = runner.config("train", []).paths
     data_root = args.data_root or (Path(defaults.data) if defaults.data else None)
@@ -196,7 +214,6 @@ def produce(config, result, args, train, runner):
                         fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
                     except BlockingIOError as exc:
                         raise ValueError(f"run is locked: {tag}") from exc
-                    was_finished = (run_dir / "train.ok").exists()
                     weights = runner.finish(
                         tag,
                         run_dir,
@@ -217,16 +234,13 @@ def produce(config, result, args, train, runner):
                         for path in group
                     }
                     if any(selector != "final" for selector in result.checkpoints.values()):
-                        if was_finished:
-                            if (
-                                not checkpoint_proof.is_file()
-                                or json.loads(checkpoint_proof.read_text()) != hashes
-                            ):
-                                raise ValueError(f"missing or mismatched checkpoint proof: {tag}")
-                        else:
-                            checkpoint_proof.write_text(json.dumps(hashes, sort_keys=True) + "\n")
+                        if not checkpoint_proof.is_file():
+                            raise ValueError(f"missing checkpoint proof: {tag}")
+                        saved = json.loads(checkpoint_proof.read_text())
+                        if any(saved.get(path) != value for path, value in hashes.items()):
+                            raise ValueError(f"mismatched checkpoint proof: {tag}")
                     proof = json.loads((run_dir / "study_train.json").read_text())
-                    revision = (run_dir / "revision").read_text().strip()
+                    revision = verified_revision(run_dir)
                     for name, group in files.items():
                         checkpoint = group[0]
                         expected = {

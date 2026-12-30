@@ -40,6 +40,13 @@ def test_study_reuse_tracks_input_content(tmp_path, monkeypatch):
                 json.dumps({"inputs": dataset_hashes(cfg.data, cfg.paths.data)}) + "\n"
             )
             (run_dir / weights).write_text("weights")
+            step = f"{cfg.series}_step_0.pt"
+            (run_dir / step).write_text("initial")
+            for name in cfg.loss.get("modules", {}):
+                component = run_dir / name
+                component.mkdir()
+                (component / "config.json").write_text("{}")
+                (component / step).write_text("initial component")
             (run_dir / "final_checkpoint.txt").write_text(weights + "\n")
         else:
             record = {
@@ -57,6 +64,8 @@ def test_study_reuse_tracks_input_content(tmp_path, monkeypatch):
     launch()
     initial = list(calls)
     assert initial.count("train.py") == 1 and "measure.py" in initial
+    step_proof = json.loads((run_dir / "study_checkpoints.json").read_text())
+    assert step_proof[f"{cell}_step_0.pt"] == study.digest(run_dir / f"{cell}_step_0.pt")
     launch()
     assert calls == initial
 

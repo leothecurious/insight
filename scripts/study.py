@@ -378,6 +378,20 @@ def finish(tag, run_dir, weights, train, measure, *, require_trained=False, trai
         evidence.write_text(
             json.dumps(training_proof(run_dir, recipe, weights_digest, inputs, texture))
         )
+        step_files = list(run_dir.glob(f"{train_cfg.series}_step_*.pt"))
+        if step_files:
+            paths = [*step_files, run_dir / "config.json"]
+            for module in train_cfg.loss.get("modules", {}):
+                paths.append(run_dir / module / "config.json")
+                paths.extend((run_dir / module / path.name) for path in step_files)
+            if any(not path.is_file() for path in paths):
+                raise SystemExit(f"{tag}: missing step checkpoint or sidecar")
+            (run_dir / "study_checkpoints.json").write_text(
+                json.dumps(
+                    {str(path.relative_to(run_dir)): digest(path) for path in paths}, sort_keys=True
+                )
+                + "\n"
+            )
         (run_dir / "train.ok").touch()
         pending.unlink()
         # The full-state checkpoints only serve resuming a training by hand.
