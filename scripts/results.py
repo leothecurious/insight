@@ -6,6 +6,7 @@ import json
 import shutil
 import sys
 import tempfile
+from contextlib import redirect_stdout
 from importlib.metadata import distribution
 from pathlib import Path
 
@@ -258,6 +259,7 @@ def produce(config, result, args, train, runner, activity=None):
                         measure_args,
                         require_trained=not train,
                         training_only=True,
+                        log_to_stderr=True,
                     )
                     activity.append(
                         {
@@ -486,9 +488,10 @@ def main(command, args, runner):
         else:
             envelope, records = read_records(config, result, args.records, runner)
     else:
-        records = produce(
-            config, result, args, train=command == "reproduce", runner=runner, activity=activity
-        )
+        with redirect_stdout(sys.stderr):
+            records = produce(
+                config, result, args, train=command == "reproduce", runner=runner, activity=activity
+            )
         envelope = json.loads((args.records / "manifest.json").read_text())
     analysis = instantiate(result.analysis)(records=records)
     with tempfile.TemporaryDirectory(prefix=".insight-output-", dir=args.output.parent) as staging:

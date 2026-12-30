@@ -160,8 +160,13 @@ def plan(study, name, seed, trial, extra):
     return run, run_dir, weights, train, measure
 
 
-def call(script, args):
-    subprocess.run([sys.executable, str(ROOT / "scripts" / script), *args], check=True, cwd=ROOT)
+def call(script, args, *, log_to_stderr=False):
+    subprocess.run(
+        [sys.executable, str(ROOT / "scripts" / script), *args],
+        check=True,
+        cwd=ROOT,
+        stdout=sys.stderr if log_to_stderr else None,
+    )
 
 
 def training_proof(run_dir, recipe, weights_digest, inputs, texture):
@@ -253,7 +258,17 @@ def run(study, name, seed, trial, extra):
         finish(tag, run_dir, weights, train, measure)
 
 
-def finish(tag, run_dir, weights, train, measure, *, require_trained=False, training_only=False):
+def finish(
+    tag,
+    run_dir,
+    weights,
+    train,
+    measure,
+    *,
+    require_trained=False,
+    training_only=False,
+    log_to_stderr=False,
+):
     hash_file = cache(digest)
     recipe = resolved("train", train)
     train_cfg = config("train", train)
@@ -364,7 +379,7 @@ def finish(tag, run_dir, weights, train, measure, *, require_trained=False, trai
             {"recipe": recipe, "revision": revision, "texture_sha256": texture}
         )
         try:
-            call("train.py", train)
+            call("train.py", train, log_to_stderr=log_to_stderr)
         finally:
             del os.environ["INSIGHT_STUDY_LAUNCH"]
         weights = final_checkpoint.read_text().strip()
@@ -442,7 +457,7 @@ def finish(tag, run_dir, weights, train, measure, *, require_trained=False, trai
                 raise SystemExit(f"{tag}: move existing {latents} before measurement")
             result.touch(exist_ok=False)
             try:
-                call("measure.py", [*args, f"results={result.name}"])
+                call("measure.py", [*args, f"results={result.name}"], log_to_stderr=log_to_stderr)
                 record = json.loads(result.read_text())
                 if not valid_measurement(record, weights, settings):
                     raise ValueError("missing weights or metrics")

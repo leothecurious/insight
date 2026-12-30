@@ -94,7 +94,7 @@ def _decision(analysis, output):
         gates.append(
             {
                 "model_seed": model,
-                "height_r2": gate["r2"],
+                "heart_count_r2": gate["r2"],
                 "positive_recall": gate["recall"][0],
                 "negative_recall": gate["recall"][1],
                 "original_eligible": gate["eligible"],
@@ -255,6 +255,8 @@ def _effect(analysis, output):
                         "subset": subset,
                         "seed": seed,
                         "metric": metric,
+                        "ceiling_pair_milliunits": "860-950",
+                        "forecast_step": 4,
                         "motion_minus_pldm_rmse_apex_fraction": comp["estimate"][i][j],
                         "history_bootstrap_ci95_lower_apex_fraction": comp["lo"][i][j],
                         "history_bootstrap_ci95_upper_apex_fraction": comp["hi"][i][j],
