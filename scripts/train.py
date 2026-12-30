@@ -90,7 +90,7 @@ class SaveWeights(Callback):
             return
         if self.last_export is None or self.last_export[0] != self.batches:
             filename = f"{self.series}_step_{trainer.global_step}.pt"
-            if self.last_export is not None and self.last_export[1] == filename:
+            if (checkpoint_dir(self.cache_dir, self.run) / filename).exists():
                 filename = f"{self.series}_step_{trainer.global_step}_final.pt"
             self.export(trainer, pl_module, filename)
         (checkpoint_dir(self.cache_dir, self.run) / "final_checkpoint.txt").write_text(
