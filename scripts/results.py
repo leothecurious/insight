@@ -523,14 +523,10 @@ def existing_provenance(path, expected):
         if (
             not isinstance(source, dict)
             or set(source) != {"revision", "dirty", "code_sha256"}
-            or not isinstance(source.get("code_sha256"), str)
             or not re.fullmatch(r"[0-9a-f]{64}", source["code_sha256"])
             or (
-                source.get("revision") is not None
-                and (
-                    not isinstance(source["revision"], str)
-                    or not re.fullmatch(r"[0-9a-f]{40}", source["revision"])
-                )
+                source["revision"] is not None
+                and not re.fullmatch(r"[0-9a-f]{40}", source["revision"])
             )
             or source.get("dirty") not in (True, False, None)
             or not isinstance(invocation, dict)

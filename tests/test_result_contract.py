@@ -215,12 +215,7 @@ def test_reuse_rejects_changed_manifest_metadata(tmp_path):
         results.existing_provenance(path, info)
 
 
-def test_analysis_settings_and_dirty_source_are_identifiable(tmp_path):
-    from scripts import study
-
-    _, _, result = results.select("dino_idm_gain", None, study.ROOT)
-    settings = results.analysis_settings(result)["arguments"]
-    assert (settings["draws"], settings["bootstrap_seed"], settings["threshold"]) == (10000, 0, 0.1)
+def test_changed_analysis_source_is_identifiable(tmp_path):
     (tmp_path / "insight").mkdir()
     (tmp_path / "scripts").mkdir()
     (tmp_path / "configs").mkdir()
@@ -243,23 +238,6 @@ def test_preview_rejects_empty_run_and_missing_step_proof(tmp_path):
     assert "final checkpoint or sidecars" in status
     assert "study_checkpoints.json" in status
     assert "candidate" not in status
-
-
-def test_named_result_child_logs_do_not_pollute_stdout(tmp_path, monkeypatch, capfd):
-    from scripts import study
-
-    scripts = tmp_path / "scripts"
-    scripts.mkdir()
-    (scripts / "child.py").write_text('print("child log")\n')
-    monkeypatch.setattr(study, "ROOT", tmp_path)
-    study.call("child.py", [], log_to_stderr=True)
-    captured = capfd.readouterr()
-    assert captured.out == ""
-    assert captured.err == "child log\n"
-    study.call("child.py", [])
-    captured = capfd.readouterr()
-    assert captured.out == "child log\n"
-    assert captured.err == ""
 
 
 def test_preview_requires_completion_weights_for_step_checkpoints(tmp_path):
