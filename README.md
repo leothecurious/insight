@@ -104,15 +104,14 @@ An objective is one function and one config. This one replaces LeWM's squared er
 ```python
 # insight/losses/smooth.py
 import torch.nn.functional as F
-from einops import rearrange
 
-from insight.losses.common import log_step, observed_predictions
+from insight.losses.common import log_step, observed_predictions, sigreg_embeddings
 
 
-def smooth(self, batch, stage, *, history_size, num_preds, sigreg_weight):
+def smooth(self, batch, stage, *, history_size, num_preds, sigreg_weight, sigreg_flat):
     output, emb, pred = observed_predictions(self.model, batch, history_size, num_preds)
     output["pred_loss"] = F.smooth_l1_loss(pred, emb[:, num_preds:])
-    output["sigreg_loss"] = self.sigreg(rearrange(emb, "b t d -> t b d"))
+    output["sigreg_loss"] = self.sigreg(sigreg_embeddings(emb, sigreg_flat))
     output["loss"] = output["pred_loss"] + sigreg_weight * output["sigreg_loss"]
     return log_step(self, stage, output, emb)
 ```
