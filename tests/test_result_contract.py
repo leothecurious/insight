@@ -1,0 +1,150 @@
+"""Result replay must reject mismatched inputs and preserve forecast provenance."""
+
+import argparse
+import json
+from pathlib import Path
+from unittest.mock import patch
+
+import numpy as np
+import pytest
+from omegaconf import OmegaConf
+
+from insight.analysis import decision
+from insight.provenance import digest
+from scripts import results
+
+
+def test_training_preflight_checks_composed_cache_before_fit(tmp_path):
+    requested, alternate = tmp_path / "requested", tmp_path / "alternate"
+    for root in (requested, alternate):
+        (root / "datasets").mkdir(parents=True)
+        (root / "datasets" / "train.h5").write_text("good")
+        (root / "datasets" / "val.h5").write_text("good")
+    (alternate / "datasets" / "val.h5").write_text("wrong")
+    expected = digest(requested / "datasets" / "train.h5")
+    cfg = OmegaConf.create(
+        {
+            "data": {
+                "dataset": {"name": "train.h5", "cache_dir": str(alternate)},
+                "split": {"val": {"name": "val.h5"}},
+            },
+            "paths": {"data": str(requested)},
+        }
+    )
+
+    class Runner:
+        ROOT = tmp_path
+
+        @staticmethod
+        def config(name, overrides):
+            return cfg if overrides else OmegaConf.create({"paths": {"data": None, "runs": None}})
+
+        @staticmethod
+        def plan(*args):
+            return "run", tmp_path / "run", "weights", ["composed"], {}
+
+    result = OmegaConf.create(
+        {
+            "cells": ["cell"],
+            "seeds": [1],
+            "measurement": {"_target_": "builtins.dict", "_partial_": True},
+            "training_inputs": {"train.h5": expected, "val.h5": expected},
+        }
+    )
+    args = argparse.Namespace(
+        data_root=requested, runs_root=tmp_path / "runs", records=tmp_path / "records"
+    )
+    with pytest.raises(ValueError, match="training input hash mismatch"):
+        results.produce(None, result, args, train=True, runner=Runner)
+    assert not args.records.exists()
+    (alternate / "datasets" / "val.h5").write_text("good")
+    args.records.mkdir()
+    with (
+        patch.object(
+            results,
+            "read_records",
+            return_value=({"measurement_dependencies": {"lock_sha256": "old"}}, {}),
+        ),
+        patch.object(results, "measurement_dependencies", return_value={"lock_sha256": "new"}),
+        pytest.raises(ValueError, match="different source or dependencies"),
+    ):
+        results.produce(None, result, args, train=False, runner=Runner)
+
+
+def test_explicit_missing_bundle_never_downloads(tmp_path):
+    result = OmegaConf.create(
+        {"published": {"url": "https://example.invalid/bundle.zip", "sha256": "a" * 64}}
+    )
+    args = argparse.Namespace(bundle=tmp_path / "missing.zip")
+    with (
+        patch.object(results, "urlopen") as download,
+        pytest.raises(ValueError, match="missing explicit bundle"),
+    ):
+        results.unpack_bundle(result, "example", args, tmp_path)
+    download.assert_not_called()
+
+
+def test_decision_original_forecast_cannot_be_supplied_by_sensitivity(tmp_path):
+    records = {}
+    kind = np.ones(255, dtype=int)
+    kind[:56] = 0
+    hits = np.zeros((255, 4, 2), dtype=bool)
+    hits[..., 0] = True
+    real = np.where(hits, 0.9, 0.1)
+    model = np.where(hits, 0.8, 0.2)
+    for cell, prefix in (("motion_dino_decision", "motion"), ("pldm_dino_decision", "pldm")):
+        records[cell] = {}
+        for seed in (2, 3, 4):
+            folder = tmp_path / f"{prefix}{seed}"
+            folder.mkdir()
+            prediction, sensitivity, receipt = (
+                folder / name for name in ("pred.npz", "sens.npz", "receipt.json")
+            )
+            fields = {
+                "index": np.arange(255),
+                "family": np.arange(255),
+                "template": np.arange(255) % 39,
+                "kind": kind,
+                "hits": hits,
+                "real": real,
+                "model": model,
+            }
+            np.savez_compressed(prediction, **fields)
+            np.savez_compressed(sensitivity, model=model)
+            receipt.write_text(
+                json.dumps(
+                    {
+                        "raw": digest(prediction),
+                        "sample": "dev",
+                        "cases": decision.CASE_HASH,
+                        "windows": decision.WINDOW_HASH,
+                        "model": f"{prefix}_example_{seed}",
+                        "recall": [1.0, 1.0],
+                        "r2": 0.9,
+                        "passes": True,
+                    }
+                )
+            )
+            records[cell][seed] = {
+                "final": {
+                    "artifacts": {
+                        "predictions": prediction,
+                        "sensitivity": sensitivity,
+                        "receipt": receipt,
+                    }
+                }
+            }
+    assert len(decision.analyze(records=records)["original"]["rows"]) == 6
+    paths = records["motion_dino_decision"][2]["final"]["artifacts"]
+    np.savez_compressed(paths["sensitivity"], model=1 - model)
+    with pytest.raises(ValueError, match="forecasts differ"):
+        decision.analyze(records=records)
+    np.savez_compressed(paths["sensitivity"], model=model)
+    with np.load(paths["predictions"], allow_pickle=False) as archive:
+        fields = {name: archive[name] for name in archive.files if name != "model"}
+    np.savez_compressed(paths["predictions"], **fields)
+    meta = json.loads(Path(paths["receipt"]).read_text())
+    meta["raw"] = digest(paths["predictions"])
+    Path(paths["receipt"]).write_text(json.dumps(meta))
+    with pytest.raises(ValueError, match="eligible decision record lacks forecast"):
+        decision.analyze(records=records)
