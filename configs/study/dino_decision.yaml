@@ -20,6 +20,8 @@ cells:
 
 results:
   decision:
+    archive_sha256: 2d142b671d7a407b2de58304021e3f7b378bdad9b3ac9508d7ef18481e4b2b8d
+    preflight: {_target_: insight.metrics.decision.preflight, _partial_: true}
     cells: [motion_dino_decision, pldm_dino_decision]
     seeds: [2, 3, 4]
     checkpoints: {final: final}
@@ -36,6 +38,7 @@ results:
       _target_: insight.analysis.decision.render
       _partial_: true
   e5_effect:
+    preflight: {_target_: insight.metrics.dino_effect.preflight, _partial_: true}
     cells: [motion_dino_decision, pldm_dino_decision]
     seeds: [2, 3]
     checkpoints: {final: final}

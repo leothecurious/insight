@@ -100,9 +100,7 @@ def measure(*, run_dir, checkpoint, data_root, output_dir):
         Path, (run_dir, checkpoint, data_root, output_dir)
     )
     case_path = data_root / "dev.npz"
-    files = [data_root / "datasets" / f"{name}_off.h5" for name in ("fit", "held")]
-    if digest(case_path) != CASE_HASH or tuple(map(digest, files)) != DATA_HASHES:
-        raise ValueError("decision development inputs do not match their registered hashes")
+    preflight(data_root)
     with np.load(case_path, allow_pickle=False) as archive:
         part = dict(archive)
     crossed = part["kind"] == 0
@@ -189,3 +187,10 @@ def measure(*, run_dir, checkpoint, data_root, output_dir):
             "classifier": "classifier.npz",
         }
     }
+
+
+def preflight(data_root, **_):
+    """Verify the development cases and lamp-off calibration files."""
+    files = [data_root / "datasets" / f"{name}_off.h5" for name in ("fit", "held")]
+    if digest(data_root / "dev.npz") != CASE_HASH or tuple(map(digest, files)) != DATA_HASHES:
+        raise ValueError("decision development inputs do not match their registered hashes")

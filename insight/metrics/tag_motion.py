@@ -252,14 +252,7 @@ def measure(*, run_dir, checkpoint, data_root, output_dir):
     config = OmegaConf.to_container(OmegaConf.load(config_path), resolve=True)
     data = config["data"]
     data["dataset"]["cache_dir"] = str(data_root)
-    for name, expected in (
-        ("dino_probe.h5", "b001a54f890d73d6c57786d207999ffac0ff982904811bbe9ee06ddb706ffbf0"),
-        ("dino_val.h5", "93a2eaa8a10d80c4d906ec242be0ef4d0182a99b168d5b68d6faab472a81a5ec"),
-    ):
-        check(
-            digest(data_root / "datasets" / name) == expected,
-            f"incorrect development dataset: {name}",
-        )
+    preflight(data_root)
     spec = dict(data["frames"])
     overlays = spec.pop("nuisance", None) or {}
     tag = overlays.get("tag")
@@ -330,3 +323,15 @@ def measure(*, run_dir, checkpoint, data_root, output_dir):
         json.dump(result, f, indent=2, allow_nan=False)
         f.write("\n")
     return {"artifacts": {"score": path.name}}
+
+
+def preflight(data_root, **_):
+    """Verify the pilot's development datasets."""
+    for name, expected in (
+        ("dino_probe.h5", "b001a54f890d73d6c57786d207999ffac0ff982904811bbe9ee06ddb706ffbf0"),
+        ("dino_val.h5", "93a2eaa8a10d80c4d906ec242be0ef4d0182a99b168d5b68d6faab472a81a5ec"),
+    ):
+        check(
+            digest(data_root / "datasets" / name) == expected,
+            f"incorrect development dataset: {name}",
+        )

@@ -48,15 +48,9 @@ def safe_file(root, name):
 
 
 def recipe(config, result, cell, seed, runner):
-    spec = config.cells[cell]
-    overrides = [
-        f"run={cell}_{seed}",
-        f"seed={seed}",
-        f"+experiment={spec.experiment}",
-        *spec.overrides,
-        *spec.recipe,
-        *result.get("train_overrides", []),
-    ]
+    _, overrides = runner.training_args(
+        config, cell, seed, False, list(result.get("train_overrides", []))
+    )
     return runner.resolved("train", overrides)
 
 
@@ -168,6 +162,9 @@ def produce(config, result, args, train, runner):
             "configure paths.data and paths.runs, or provide --data-root and --runs-root"
         )
     data_root, runs_root = data_root.resolve(), runs_root.resolve()
+    measurement = instantiate(result.measurement)
+    if result.get("preflight"):
+        instantiate(result.preflight)(data_root=data_root)
     for name, expected in result.training_inputs.items():
         if digest(safe_file(data_root / "datasets", name)) != expected:
             raise ValueError(f"training input hash mismatch: {name}")
@@ -181,7 +178,6 @@ def produce(config, result, args, train, runner):
         folder.parent.mkdir(parents=True, exist_ok=True)
     stage = None if existing else Path(tempfile.mkdtemp(prefix=".result-", dir=folder.parent))
     manifest = {}
-    measurement = instantiate(result.measurement)
     extra = [
         *result.get("train_overrides", []),
         f"paths.data={data_root}",

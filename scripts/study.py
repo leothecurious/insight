@@ -108,8 +108,7 @@ def cell_seeds(study, name):
     return study.cells[name].get("seeds", study.seeds)
 
 
-def plan(study, name, seed, trial, extra):
-    """Return the run's name and directory, the weights' file name, and the train and measure arguments."""
+def training_args(study, name, seed, trial, extra):
     cell = study.cells[name]
     if trial and "WANDB_RUN_ID" not in os.environ:
         raise SystemExit("--trial names the run by WANDB_RUN_ID: run it under a W&B sweep agent")
@@ -123,6 +122,13 @@ def plan(study, name, seed, trial, extra):
         *(["wandb.enabled=true"] if "WANDB_SWEEP_ID" in os.environ else []),
         *extra,
     ]
+    return run, train
+
+
+def plan(study, name, seed, trial, extra):
+    """Return the run name, directory, checkpoint, and train and measure arguments."""
+    cell = study.cells[name]
+    run, train = training_args(study, name, seed, trial, extra)
     with initialize_config_dir(str(ROOT / "configs"), version_base=None):
         cfg = compose("train", train)
     measures = OmegaConf.select(cfg, "measure")

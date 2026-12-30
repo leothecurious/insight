@@ -25,12 +25,7 @@ def measure(*, run_dir, checkpoint, data_root, output_dir, random_cell, random_s
     if cfg.data.frames.kwargs.lamp not in (None, "off") or "zscore_rows" in cfg.data:
         raise ValueError("panel requires lamp-off and ImageNet normalization")
     files = [data_root / "datasets" / f"{name}_off.h5" for name in ("fit", "held")]
-    expected = (
-        "5c29977adcae67daaaacad937b75990d7c2e408425b408644402b87b7b937fef",
-        "e7cad088f637faf09ee3ebb9b41ccd39e50c6af326b6c124b3b8506e7344e0a8",
-    )
-    if any(digest(path) != sha for path, sha in zip(files, expected, strict=True)):
-        raise ValueError("incorrect panel development input")
+    preflight(data_root)
     cfg.data.dataset.cache_dir = str(data_root)
     cfg.data.dataset.name = str(files[0])
     cfg.data.split.val.name = str(files[1])
@@ -175,3 +170,14 @@ def measure(*, run_dir, checkpoint, data_root, output_dir, random_cell, random_s
         "random_seed": random_seed if len(models) > 1 else None,
         "model_config_sha256": digest(run_dir / "config.json"),
     }
+
+
+def preflight(data_root, **_):
+    """Verify the panel's lamp-off development datasets."""
+    files = [data_root / "datasets" / f"{name}_off.h5" for name in ("fit", "held")]
+    expected = (
+        "5c29977adcae67daaaacad937b75990d7c2e408425b408644402b87b7b937fef",
+        "e7cad088f637faf09ee3ebb9b41ccd39e50c6af326b6c124b3b8506e7344e0a8",
+    )
+    if tuple(map(digest, files)) != expected:
+        raise ValueError("incorrect panel development inputs")

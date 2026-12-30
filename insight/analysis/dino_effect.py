@@ -4,15 +4,20 @@ from pathlib import Path
 
 import numpy as np
 from sklearn.metrics import roc_auc_score
-from sklearn.model_selection import GroupKFold
+from sklearn.model_selection import GroupKFold, PredefinedSplit
 
 from insight.envs.dino import CEILING
 
 
-def baseline(history, active, episodes):
+def baseline(history, active, episodes, folds=None):
     """Score each episode from frequencies fitted on the other four folds."""
     pred = np.empty(len(history), dtype=float)
-    for train, test in GroupKFold(5).split(history, groups=episodes):
+    split = (
+        GroupKFold(5).split(history, groups=episodes)
+        if folds is None
+        else PredefinedSplit(folds).split()
+    )
+    for train, test in split:
         count = np.bincount(history[train], minlength=4)
         positive = np.bincount(history[train], weights=active[train], minlength=4)
         pred[test] = ((positive + 0.5) / (count + 1))[history[test]]
@@ -32,7 +37,7 @@ def matched_auc(group, active, response):
     return {"auc": float(np.average(auc, weights=pairs)), "pairs": int(pairs.sum())}
 
 
-def _analyze(cases, records):
+def _analyze(cases, records, folds=None):
     ids = cases["grades_episode"]
     if len(set(ids)) != len(ids):
         raise ValueError("duplicate E5 graded histories")
@@ -44,7 +49,7 @@ def _analyze(cases, records):
     )
     if np.max(caps) >= 4:
         raise ValueError("unsupported E5 ceiling")
-    ref = baseline(history, active, cases["episode"])
+    ref = baseline(history, active, cases["episode"], folds)
     scores = {
         "command_auroc": float(roc_auc_score(active, ref)),
         "graded_histories": len(ids),
@@ -127,15 +132,26 @@ def _analyze(cases, records):
 
 
 def analyze(*, records):
-    from insight.metrics.dino_effect import CASE_HASH
+    from insight.metrics.dino_effect import CASE_HASH, FOLDS_HASH
     from insight.provenance import digest
 
-    cases, models = None, {}
+    cases, models, folds = None, {}, None
     for cell, arm in (("motion_dino_decision", "motion"), ("pldm_dino_decision", "pldm")):
         for seed in (2, 3):
             try:
                 paths = records[cell][seed]["final"]["artifacts"]
-                case_path, prediction_path = Path(paths["cases"]), Path(paths["predictions"])
+                case_path, prediction_path, folds_path = (
+                    Path(paths["cases"]),
+                    Path(paths["predictions"]),
+                    Path(paths["folds"]),
+                )
+                if digest(folds_path) != FOLDS_HASH:
+                    raise ValueError("incorrect E5 fold identity")
+                current_folds = np.loadtxt(folds_path, dtype=int)
+                if folds is None:
+                    folds = current_folds
+                elif not np.array_equal(folds, current_folds):
+                    raise ValueError("E5 folds do not align")
                 if digest(case_path) != CASE_HASH:
                     raise ValueError("incorrect E5 case identity")
                 if cases is None:
@@ -170,7 +186,12 @@ def analyze(*, records):
             key: value[graded if key in ("ids", "truth", "real", "forecast") else binary]
             for key, value in model.items()
         }
-    registered = _analyze(cases, models)
+    if folds.shape != cases["episode"].shape or set(folds) != set(range(5)):
+        raise ValueError("invalid registered E5 folds")
+    for episode in np.unique(cases["episode"]):
+        if len(np.unique(folds[cases["episode"] == episode])) != 1:
+            raise ValueError("an E5 episode crosses folds")
+    registered = _analyze(cases, models, folds)
     comparison = registered["middle_fourth_step"]
     estimates = np.asarray(comparison["estimate"])[:, 0]
     lo, hi = comparison["lo"][2][0], comparison["hi"][2][0]
@@ -181,7 +202,6 @@ def analyze(*, records):
     return {
         "registered": registered,
         "directional_rule_passed": directional,
-        "command_baseline_parity": "Unresolved difference from the archived auxiliary baseline; the registered GroupKFold recipe is retained.",
         "unchanged_observed_hearts_post_hoc": _analyze(filtered_cases, filtered_models),
         "bootstrap": {"draws": 10000, "seed": 0},
     }

@@ -10,6 +10,7 @@ from insight.metrics.decision import prepare_projector
 from insight.provenance import digest
 
 CASE_HASH = "05165470be27c0ba20263451fe8a2787850319fa1a2923533c97c3972f40ba87"
+FOLDS_HASH = "94c98f8f44856f7cabb7e91375ce3810c0a0a746634209fe284026e09d20d70d"
 
 
 def measure(*, run_dir, checkpoint, data_root, output_dir, device="cpu"):
@@ -17,8 +18,7 @@ def measure(*, run_dir, checkpoint, data_root, output_dir, device="cpu"):
         Path, (run_dir, checkpoint, data_root, output_dir)
     )
     path = data_root / "e5" / "cases.npz"
-    if digest(path) != CASE_HASH:
-        raise ValueError("E5 histories do not match the registered cases")
+    preflight(data_root)
     with np.load(path, allow_pickle=False) as archive:
         cases = dict(archive)
     roller, heads, _ = prepare_projector(
@@ -57,4 +57,20 @@ def measure(*, run_dir, checkpoint, data_root, output_dir, device="cpu"):
         episode=cases["episode"],
     )
     shutil.copyfile(path, output_dir / "cases.npz")
-    return {"artifacts": {"predictions": "predictions.npz", "cases": "cases.npz"}}
+    shutil.copyfile(data_root / "e5" / "folds.txt", output_dir / "folds.txt")
+    return {
+        "artifacts": {"predictions": "predictions.npz", "cases": "cases.npz", "folds": "folds.txt"}
+    }
+
+
+def preflight(data_root, **_):
+    """Verify the effect cases and lamp-off calibration files."""
+    from insight.metrics.decision import DATA_HASHES
+
+    files = [data_root / "datasets" / f"{name}_off.h5" for name in ("fit", "held")]
+    if (
+        digest(data_root / "e5" / "cases.npz") != CASE_HASH
+        or digest(data_root / "e5" / "folds.txt") != FOLDS_HASH
+        or tuple(map(digest, files)) != DATA_HASHES
+    ):
+        raise ValueError("effect development inputs do not match their registered hashes")

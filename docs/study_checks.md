@@ -16,11 +16,12 @@ This compares against `gmsl_dot_fixed15_beta45.6` and shows the latent predictio
 
 ## Named result replay
 
-`uv run scripts/study.py analyze dino_idm_gain --archive /path/to/e3-packet` verifies the
+`uv run scripts/study.py analyze dino_idm_gain --archive /path/to/e3-records` verifies the
 registered prediction hashes and writes the primary scores, comparison table and figure under
-`results/dino_idm_gain/analysis`. This covers the registered lamp-off height contrast, not the
+`results/dino_idm_gain/archive`. This covers the registered lamp-off height contrast, not the
 separate calibration or head-use diagnostics. `--published` reads only a checksum-pinned cached
-bundle when one is configured; no release is configured yet.
+bundle when one is configured; if absent from cache it downloads the pinned HTTPS bundle and
+verifies it. No release is configured yet.
 
 To measure verified completed fits, run `uv run scripts/study.py measure dino_idm_gain`.
 To train missing fits first, run `uv run scripts/study.py reproduce dino_idm_gain`. Set
@@ -28,11 +29,17 @@ To train missing fits first, run `uv run scripts/study.py reproduce dino_idm_gai
 `--runs-root`. The pinned training and native-display development inputs must be present under
 `datasets/`; the lamp is explicitly rendered off for measurement. This selects twelve fits,
 three training epochs each, and requires a GPU and sufficient space for the checkpoints and
-prediction records. Fresh estimates may differ from the frozen packet. Use `--records` and
+prediction records. The original twelve fits took about eight hours on two RTX 5080 GPUs; allow
+roughly 16 GPU-hours for training and additional time for measurement. Fresh estimates may differ from the frozen packet. Use `--records` and
 `--output` to choose separate locations. Result records contain checksummed predictions and their
 training and checkpoint identities. Historical intermediate checkpoints require a matching saved
 checkpoint proof. Existing matching records are reused after their runs and artifacts are verified.
 
 Use a study name with `--result <name>` when it contains several results. Run
-`uv run scripts/study.py --help` for the full command list. A local archived packet is explicitly
-selected with `--archive`; it is separate from a new measurement's records.
+`uv run scripts/study.py --help` for the full command list. Select a local archived manifest and
+its prediction files with `--archive`; its checksum must match the pinned result or an explicit
+`--archive-sha256`. They are separate from newly measured records.
+
+E5 uses frozen cross-validation folds for the registered command baseline, preserving group
+assignments when equal-sized groups are ordered differently across platforms. The post hoc subset
+refits its folds.

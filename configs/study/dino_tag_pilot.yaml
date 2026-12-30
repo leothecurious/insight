@@ -39,6 +39,7 @@ cells:
 
 results:
   pilot:
+    preflight: {_target_: insight.metrics.tag_motion.preflight, _partial_: true}
     cells: [motion_dino_tagpilot_absent, motion_dino_tagpilot_static, motion_dino_tagpilot_dynamic, motion_dino_tagpilot_dynamic_ablated]
     seeds: [1]
     checkpoints: {initial: step_0, final: step_5000}

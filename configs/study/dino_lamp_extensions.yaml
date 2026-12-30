@@ -77,10 +77,15 @@ cells:
 
 results:
   sigreg_sensitivity:
+    archive_sha256: 30845302d5b52621b09841ae7dc8e99549e33f0ff0b5729b1054b05d47585a28
     cells: [lewm_dino_regplainreplaysig2, lewm_dino_regidmreplaysig2, lewm_dino_regplaincoupledsig2, lewm_dino_regidmcoupledsig2]
     seeds: [2, 3, 4]
     checkpoints: {final: final}
     train_overrides: [num_workers=4]
+    preflight:
+      _target_: insight.metrics.dino_idm_gain.preflight
+      _partial_: true
+      inputs: ${..measurement.inputs}
     training_inputs: &training_inputs
       train_replay.h5: 9c270f0574c668807938da6a1fd7a1fe1226b3875ccb2c232afac770eff9d23d
       val_replay.h5: 69a1cc2da003d1a01bc1bf3fbddc487eca16c8dece0ac32c28add5231665a4e3
@@ -103,10 +108,15 @@ results:
       _target_: insight.analysis.dino_idm_gain.render
       _partial_: true
   grounded_gain:
+    archive_sha256: da2bc4a4ff0964556095c683b9ce4d83f834cabf46dcc269b426deeebcfb4d34
     cells: [lewm_dino_idm025_replay, lewm_dino_idm025_coupled, lewm_dino_gidevreplayidm025, lewm_dino_gidevcoupledidm025]
     seeds: [2, 3, 4]
     checkpoints: {final: final}
     train_overrides: [num_workers=4]
+    preflight:
+      _target_: insight.metrics.dino_idm_gain.preflight
+      _partial_: true
+      inputs: ${..measurement.inputs}
     training_inputs: *training_inputs
     measurement: *measurement
     analysis:

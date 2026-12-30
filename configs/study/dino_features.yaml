@@ -59,6 +59,8 @@ cells:
     seeds: [0]
 results:
   feature_panel:
+    archive_sha256: edef5b23418f64bb0807869092e8e7bf3f3c6d8b5296dbe0f6b0c1996a904c22
+    preflight: {_target_: insight.metrics.dino_features.preflight, _partial_: true}
     cells: [lewm_dino_capoff, lewm_dino_capoffreg2, motion_dino_capoff, lewm_dino_idm025offdev, lewm_dino_flatofffull, hp_h, hp_p, echo_off_000, echo_off_025]
     checkpoints: {final: final}
     training_inputs:

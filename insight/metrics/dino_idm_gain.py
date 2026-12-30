@@ -115,3 +115,12 @@ def measure(
         "display": "off",
         "inputs": {side: digest(path) for side, path in zip(("fit", "held"), files, strict=True)},
     }
+
+
+def preflight(data_root, *, inputs, **_):
+    """Verify every native-display development file used by this result."""
+    for display, checksums in inputs.items():
+        for side, expected in checksums.items():
+            path = data_root / "datasets" / f"{side}_{display}.h5"
+            if digest(path) != expected:
+                raise ValueError(f"incorrect development input: {path}")
