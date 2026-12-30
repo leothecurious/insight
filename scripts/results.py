@@ -338,10 +338,12 @@ def unpack_bundle(result, name, args, target):
             path = (target / item.filename).resolve()
             if (
                 not path.is_relative_to(target.resolve())
-                or item.is_dir()
                 or (item.external_attr >> 16) & 0o170000 == 0o120000
             ):
                 raise ValueError(f"unsafe bundle entry: {item.filename}")
+            if item.is_dir():
+                path.mkdir(parents=True, exist_ok=True)
+                continue
             path.parent.mkdir(parents=True, exist_ok=True)
             with archive.open(item) as source, path.open("xb") as dest:
                 shutil.copyfileobj(source, dest)
@@ -363,28 +365,37 @@ def main(command, args, runner):
     args.output = args.output or Path("results") / name / mode
     if command != "analyze" and (args.published or args.archive):
         raise ValueError("published and archived inputs are only for analyze")
-    with tempfile.TemporaryDirectory(prefix="insight-bundle-") as temporary:
+    args.output = args.output.resolve()
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(
+        prefix=".insight-bundle-", dir=args.output.parent
+    ) as temporary:
         if args.published:
             unpack_bundle(result, name, args, Path(temporary))
             records = read_records(config, result, Path(temporary), runner, allow_archive=True)[1]
         elif command == "analyze":
-            if args.archive and args.archive_sha256:
-                if digest(args.archive / "manifest.json") != args.archive_sha256:
-                    raise ValueError("archive manifest checksum mismatch")
+            if args.archive:
+                pin = args.archive_sha256 or result.get("archive_sha256")
+                if not pin or digest(args.archive / "manifest.json") != pin:
+                    raise ValueError("missing or mismatched archive manifest checksum")
                 records = read_records(config, result, args.archive, runner, allow_archive=True)[1]
-            elif args.archive:
-                if not result.get("archive"):
-                    raise ValueError("--archive requires --archive-sha256")
-                records = instantiate(result.archive)(folder=args.archive)
             else:
                 records = read_records(config, result, args.records, runner)[1]
         else:
             records = produce(config, result, args, train=command == "reproduce", runner=runner)
         analysis = instantiate(result.analysis)(records=records)
-        args.output.mkdir(parents=True, exist_ok=True)
-        (args.output / "analysis.json").write_text(
-            json.dumps(analysis, indent=2, allow_nan=False) + "\n"
-        )
-        if result.get("render"):
-            instantiate(result.render)(analysis=analysis, output_dir=args.output)
+        with tempfile.TemporaryDirectory(
+            prefix=".insight-output-", dir=args.output.parent
+        ) as staging:
+            output = Path(staging)
+            (output / "analysis.json").write_text(
+                json.dumps(analysis, indent=2, allow_nan=False) + "\n"
+            )
+            if result.get("render"):
+                instantiate(result.render)(analysis=analysis, output_dir=output)
+            if args.output.exists():
+                if not args.output.is_dir() or digest(output) != digest(args.output):
+                    raise ValueError(f"output already exists and differs: {args.output}")
+            else:
+                output.rename(args.output)
         print(json.dumps(analysis, indent=2, allow_nan=False))

@@ -121,21 +121,4 @@ results:
     render:
       _target_: insight.analysis.dino_idm_gain.render
       _partial_: true
-    archive:
-      _target_: insight.analysis.dino_idm_gain.import_archive
-      _partial_: true
-      seeds: [2, 3, 4]
-      names: {lewm_dino_replay: plain_replay, lewm_dino_idm025_replay: idm_replay, lewm_dino_coupled: plain_coupled, lewm_dino_idm025_coupled: idm_coupled}
-      hashes:
-        primary/s2/plain_replay.npz: 779d9e4543d2ecbfd43964491288cb3c80a6d1e14eba715e89ec347aaf263c28
-        primary/s2/idm_replay.npz: 603b0196d27174791a9307dfce5ac10b1d503d0a7317af26e2050489e9888328
-        primary/s2/plain_coupled.npz: 588ac45543d12b3ed4fd8512b56e285231d934f5b6c359a946194ea97662c4d8
-        primary/s2/idm_coupled.npz: 5d9a8534503c7e6867ec56759222811d2906a4923b53288df18c1ac36e3a5411
-        primary/s3/plain_replay.npz: 1f7aa51a887dc0184ba231a15218496f5b32e3ae3e206032b05645d54bc19cf7
-        primary/s3/idm_replay.npz: 91db9a87d61dfa3e18838ff23d5009fd0dbd2fbaf05d5dcf016714ab9d04969d
-        primary/s3/plain_coupled.npz: af76481b180afc6e18eca1a21d909dd8d9f7a6661026c0dcec7748f56d8b7151
-        primary/s3/idm_coupled.npz: 90cbc5541c869085970f79dbcc105f6ba613b99864577b3b45a02dd3abf5d2af
-        primary/s4/plain_replay.npz: 3b56daa706a140b61802bf6a57898a44583b25fc76c98fdd80993c59a60011c9
-        primary/s4/idm_replay.npz: eefe1f93eaadeabaa8f3e256da61bf32e4f46bf792e1e070d9a119a34cd9e79d
-        primary/s4/plain_coupled.npz: 3587149a39f3ce68857ac07c1a4d3b5f6a408a829aca4e0ec59f00d8c6d20678
-        primary/s4/idm_coupled.npz: 056f1681eacf7842be77002f4fd677bb7176b5830e3f37d274a3d4a365bc855c
+    archive_sha256: ae1f2a39c2d5bfe6717d71a229e61a2f54a069d4ef40804886a2cd6436ddc545

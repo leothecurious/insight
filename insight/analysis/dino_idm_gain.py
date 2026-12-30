@@ -68,27 +68,3 @@ def render(*, analysis, output_dir):
     fig.savefig(output_dir / "comparison.png", dpi=160)
     plt.close(fig)
     return {"table": "comparison.csv", "figure": "comparison.png"}
-
-
-def import_archive(*, folder, names, hashes, seeds):
-    """Verify the registered packet's prediction files and map them to result records."""
-    from pathlib import Path
-
-    from insight.provenance import digest
-
-    folder = Path(folder).resolve()
-    records = {}
-    for cell, arm in names.items():
-        for seed in seeds:
-            name = f"primary/s{seed}/{arm}.npz"
-            path = (folder / name).resolve()
-            if (
-                not path.is_relative_to(folder)
-                or not path.is_file()
-                or digest(path) != hashes[name]
-            ):
-                raise ValueError(f"missing or mismatched archived prediction: {name}")
-            records.setdefault(cell, {}).setdefault(seed, {})["final"] = {
-                "artifacts": {"predictions": path}
-            }
-    return records
