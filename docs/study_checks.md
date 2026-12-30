@@ -17,11 +17,9 @@ This compares against `gmsl_dot_fixed15_beta45.6` and shows the latent predictio
 ## Named result replay
 
 `uv run scripts/study.py analyze dino_idm_gain --archive /path/to/e3-records` verifies the
-registered prediction hashes and writes the primary scores, comparison table and figure under
-`results/dino_idm_gain/archive`. This covers the registered lamp-off height contrast, not the
-separate calibration or head-use diagnostics. `--published` reads only a checksum-pinned cached
-bundle when one is configured; if absent from cache it downloads the pinned HTTPS bundle and
-verifies it. No release is configured yet.
+registered prediction hashes and writes `analysis.json`, descriptive CSV tables and `provenance.json` under
+`results/dino_idm_gain/archive`. This covers the registered lamp-off height contrast; separate
+calibration and head-use diagnostics use other records. Offline analysis requires no W&B login.
 
 To measure verified completed fits, run `uv run scripts/study.py measure dino_idm_gain`.
 To train missing fits first, run `uv run scripts/study.py reproduce dino_idm_gain`. Set
@@ -76,4 +74,9 @@ below; allow additional time and storage for measurement and checkpoints.
   `datasets/dino_probe.h5` and `datasets/dino_val.h5`; see the [tag pilot](tag_pilot.md).
 
 Pinned local historical manifests are supported for the first six results. The pilot requires
-verified local records. No published bundle is configured for these results.
+verified local records. Preview any named result with `--dry-run`; candidates are not verified.
+Tables retain the analysis precision, identify units in their column names, and separate the
+registered comparisons from post hoc sensitivities. `provenance.json` identifies the input
+manifest, analysis and available training, measurement and W&B sources; missing historical
+metadata is null. Output is staged atomically. Existing matching output is reused without
+rewriting its provenance. Research training uses live W&B; offline replay does not.

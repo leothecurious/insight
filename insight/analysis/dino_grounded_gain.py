@@ -42,29 +42,3 @@ def analyze(*, records, roles, seeds, draws=10000, bootstrap_seed=0):
         "upper": upper.tolist(),
         "exclusions": [],
     }
-
-
-def render(*, analysis, output_dir):
-    import csv
-
-    import matplotlib.pyplot as plt
-
-    output_dir.mkdir(parents=True, exist_ok=True)
-    with (output_dir / "comparison.csv").open("w", newline="") as handle:
-        writer = csv.writer(handle)
-        writer.writerow(["seed", *analysis["columns"]])
-        writer.writerows(
-            [seed, *row]
-            for seed, row in zip([*analysis["seeds"], "mean"], analysis["point"], strict=True)
-        )
-    fig, ax = plt.subplots(figsize=(6, 4))
-    for seed, row in zip(analysis["seeds"], analysis["point"], strict=False):
-        ax.plot([0, 1], [row[5], row[4]], marker="o", label=f"Seed {seed}")
-    ax.set_xticks([0, 1], ["Command lamp", "Replay lamp"])
-    ax.set_ylabel("Grounded minus original height R²")
-    ax.axhline(0, color="0.7", linewidth=0.8)
-    ax.legend()
-    fig.tight_layout()
-    fig.savefig(output_dir / "comparison.png", dpi=160)
-    plt.close(fig)
-    return {"table": "comparison.csv", "figure": "comparison.png"}

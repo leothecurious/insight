@@ -71,19 +71,6 @@ def test_training_preflight_checks_composed_cache_before_fit(tmp_path):
         results.produce(None, result, args, train=False, runner=Runner)
 
 
-def test_explicit_missing_bundle_never_downloads(tmp_path):
-    result = OmegaConf.create(
-        {"published": {"url": "https://example.invalid/bundle.zip", "sha256": "a" * 64}}
-    )
-    args = argparse.Namespace(bundle=tmp_path / "missing.zip")
-    with (
-        patch.object(results, "urlopen") as download,
-        pytest.raises(ValueError, match="missing explicit bundle"),
-    ):
-        results.unpack_bundle(result, "example", args, tmp_path)
-    download.assert_not_called()
-
-
 def test_decision_original_forecast_cannot_be_supplied_by_sensitivity(tmp_path):
     records = {}
     kind = np.ones(255, dtype=int)
@@ -148,3 +135,32 @@ def test_decision_original_forecast_cannot_be_supplied_by_sensitivity(tmp_path):
     Path(paths["receipt"]).write_text(json.dumps(meta))
     with pytest.raises(ValueError, match="eligible decision record lacks forecast"):
         decision.analyze(records=records)
+
+
+def test_height_table_preserves_conditional_interval_and_sensitivity_label(tmp_path):
+    import csv
+
+    from insight.analysis.tables import write_tables
+
+    write_tables(
+        "sigreg_sensitivity",
+        {
+            "seeds": [2],
+            "r2": [[0.1, 0.2, 0.3, 0.4]],
+            "replay_gain": [0.1],
+            "coupled_gain": [0.1],
+            "contrasts": [0.0],
+            "mean": 0.0,
+            "span": [0.0, 0.0],
+            "conditional_interval": [-0.25, 0.375],
+            "e3_rule_applied_to_sensitivity": "Inconclusive",
+            "result": "SIGReg 2.0 sensitivity",
+        },
+        tmp_path,
+    )
+    with (tmp_path / "height-gain-summary.csv").open(newline="") as handle:
+        row = next(csv.DictReader(handle))
+    assert row["conditional_episode_bootstrap_ci95_lower_r2"] == "-0.25"
+    assert row["conditional_episode_bootstrap_ci95_upper_r2"] == "0.375"
+    assert row["rule"] == "e3_rule_applied_to_sensitivity"
+    assert row["rule_verdict"] == "Inconclusive"

@@ -1,8 +1,5 @@
 """Score aligned five-feature Dino panel predictions."""
 
-import csv
-from pathlib import Path
-
 import numpy as np
 from sklearn.metrics import r2_score
 
@@ -73,41 +70,3 @@ def analyze(*, records, random_cell, random_seed=1008):
     if random_cell not in records:
         raise ValueError("random reference cell is missing")
     return {"cells": results, "exclusions": []}
-
-
-def render(*, analysis, output_dir):
-    import matplotlib.pyplot as plt
-
-    output_dir = Path(output_dir)
-    output_dir.mkdir(parents=True, exist_ok=True)
-    with (output_dir / "features.csv").open("w", newline="") as handle:
-        writer = csv.writer(handle)
-        writer.writerow(["cell", "seed", "layer", "probe", *FEATURES])
-        for cell, result in analysis["cells"].items():
-            for layer in LAYERS:
-                for probe in PROBES:
-                    scores = result["scores"][layer][probe]
-                    writer.writerow(
-                        [cell, result["seed"], layer, probe, *(scores[name] for name in FEATURES)]
-                    )
-    cells = list(analysis["cells"])
-    fig, axes = plt.subplots(1, 2, figsize=(12, max(4, len(cells) * 0.45)), layout="constrained")
-    limits = [
-        analysis["cells"][cell]["scores"][layer]["linear"][name]
-        for cell in cells
-        for layer in LAYERS
-        for name in FEATURES
-    ]
-    for ax, layer in zip(axes, LAYERS, strict=True):
-        values = [
-            [analysis["cells"][cell]["scores"][layer]["linear"][name] for name in FEATURES]
-            for cell in cells
-        ]
-        image = ax.imshow(values, aspect="auto", vmin=min(limits), vmax=max(limits), cmap="viridis")
-        ax.set_xticks(range(len(FEATURES)), FEATURES, rotation=45, ha="right")
-        ax.set_yticks(range(len(cells)), cells)
-        ax.set_title(layer)
-    fig.colorbar(image, ax=axes, label="Linear readout")
-    fig.savefig(output_dir / "features.png", dpi=150)
-    plt.close(fig)
-    return {"table": "features.csv", "figure": "features.png"}

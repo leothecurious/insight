@@ -106,9 +106,6 @@ results:
       seeds: [2, 3, 4]
       result_label: SIGReg 2.0 sensitivity
       rule_label: e3_rule_applied_to_sensitivity
-    render: &render
-      _target_: insight.analysis.dino_idm_gain.render
-      _partial_: true
   grounded_gain:
     archive_sha256: da2bc4a4ff0964556095c683b9ce4d83f834cabf46dcc269b426deeebcfb4d34
     cells: [lewm_dino_idm025_replay, lewm_dino_idm025_coupled, lewm_dino_gidevreplayidm025, lewm_dino_gidevcoupledidm025]
@@ -126,6 +123,3 @@ results:
       _partial_: true
       roles: {original_replay: lewm_dino_idm025_replay, original_coupled: lewm_dino_idm025_coupled, grounded_replay: lewm_dino_gidevreplayidm025, grounded_coupled: lewm_dino_gidevcoupledidm025}
       seeds: [2, 3, 4]
-    render:
-      _target_: insight.analysis.dino_grounded_gain.render
-      _partial_: true

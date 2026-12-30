@@ -44,37 +44,3 @@ def analyze(
         **({"result": result_label} if result_label else {}),
         **({rule_label: verdict} if registered_rule else {}),
     }
-
-
-def render(*, analysis, output_dir):
-    """Plot the registered gains and write the values used for the figure."""
-    import csv
-
-    import matplotlib.pyplot as plt
-
-    output_dir.mkdir(parents=True, exist_ok=True)
-    with (output_dir / "comparison.csv").open("w", newline="") as handle:
-        writer = csv.writer(handle)
-        writer.writerow(["seed", "replay_gain", "coupled_gain", "contrast"])
-        writer.writerows(
-            zip(
-                analysis["seeds"],
-                analysis["replay_gain"],
-                analysis["coupled_gain"],
-                analysis["contrasts"],
-                strict=True,
-            )
-        )
-    fig, ax = plt.subplots(figsize=(6, 4))
-    for seed, replay, coupled in zip(
-        analysis["seeds"], analysis["replay_gain"], analysis["coupled_gain"], strict=True
-    ):
-        ax.plot([0, 1], [coupled, replay], marker="o", label=f"Seed {seed}")
-    ax.set_xticks([0, 1], ["Command lamp", "Replay lamp"])
-    ax.set_ylabel("IDM gain in lamp-off height R²")
-    ax.axhline(0, color="0.7", linewidth=0.8)
-    ax.legend()
-    fig.tight_layout()
-    fig.savefig(output_dir / "comparison.png", dpi=160)
-    plt.close(fig)
-    return {"table": "comparison.csv", "figure": "comparison.png"}

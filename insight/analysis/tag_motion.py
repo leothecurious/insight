@@ -3,8 +3,6 @@
 import json
 from pathlib import Path
 
-import matplotlib.pyplot as plt
-
 CELLS = {
     "absent": "motion_dino_tagpilot_absent",
     "static": "motion_dino_tagpilot_static",
@@ -64,27 +62,3 @@ def analyze(*, records):
         },
         "exclusions": [],
     }
-
-
-def render(*, analysis, output_dir):
-    """Plot initial and final native and common-moving readouts."""
-    output_dir = Path(output_dir)
-    output_dir.mkdir(parents=True, exist_ok=True)
-    fig, axes = plt.subplots(1, 2, figsize=(10, 4), layout="constrained")
-    for arm in ARMS:
-        displays = analysis["scores"][arm]
-        display = "native" if arm == "absent" else "common_moving"
-        for ax, label in zip(axes, ("dino_y", "cactus_x"), strict=True):
-            ax.plot(
-                CHECKPOINTS,
-                [displays[step][display]["r2"]["projector"][label] for step in CHECKPOINTS],
-                marker="o",
-                label=arm,
-            )
-            ax.set_title(label.replace("_", " "))
-            ax.set_ylabel("Projector linear R²")
-    fig.legend(*axes[0].get_legend_handles_labels(), loc="outside upper center", ncols=4)
-    path = output_dir / "tag_motion.png"
-    fig.savefig(path, dpi=150)
-    plt.close(fig)
-    return {"figure": path.name}

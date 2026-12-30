@@ -34,9 +34,6 @@ results:
     analysis:
       _target_: insight.analysis.decision.analyze
       _partial_: true
-    render:
-      _target_: insight.analysis.decision.render
-      _partial_: true
   e5_effect:
     archive_sha256: 576e12cbede04cb7a3d608a3f645208dddfab12a68008eb5bbff2203f01449e5
     preflight: {_target_: insight.metrics.dino_effect.preflight, _partial_: true}
@@ -51,7 +48,4 @@ results:
       _partial_: true
     analysis:
       _target_: insight.analysis.dino_effect.analyze
-      _partial_: true
-    render:
-      _target_: insight.analysis.dino_effect.render
       _partial_: true

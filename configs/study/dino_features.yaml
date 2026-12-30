@@ -76,6 +76,3 @@ results:
       _partial_: true
       random_cell: lewm_dino_capoff
       random_seed: 1008
-    render:
-      _target_: insight.analysis.dino_features.render
-      _partial_: true

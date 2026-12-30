@@ -205,39 +205,3 @@ def analyze(*, records):
         "unchanged_observed_hearts_post_hoc": _analyze(filtered_cases, filtered_models),
         "bootstrap": {"draws": 10000, "seed": 0},
     }
-
-
-def render(*, analysis, output_dir):
-    import matplotlib.pyplot as plt
-
-    rows = analysis["registered"]["rows"]
-    fig, axes = plt.subplots(1, 2, figsize=(8, 3.5))
-    labels = []
-    for i, name in enumerate(("motion-2", "pldm-2", "motion-3", "pldm-3")):
-        row = rows[name]
-        labels.append(name)
-        axes[0].scatter(row["auroc"][0], i)
-        contrast = row["adjacent"]["860-950"]["mean"]
-        real, forecast = contrast["real"][3], contrast["forecast"][3]
-        axes[1].plot([real, forecast], [i, i], color="0.5")
-        axes[1].scatter(
-            real,
-            i,
-            facecolors="white",
-            edgecolors="black",
-            label="Real frame" if i == 0 else None,
-            zorder=3,
-        )
-        axes[1].scatter(forecast, i, color="black", label="Forecast" if i == 0 else None, zorder=3)
-    for ax in axes:
-        ax.set_yticks(range(4), labels)
-        ax.invert_yaxis()
-    axes[0].set_xlabel("Step 1 forecast AUROC")
-    axes[1].set_xlabel("Step 4 effect: real → forecast")
-    axes[1].legend(frameon=False)
-    fig.suptitle("Registered E5 histories")
-    fig.tight_layout()
-    path = Path(output_dir) / "e5.png"
-    fig.savefig(path, dpi=160)
-    plt.close(fig)
-    return {"figure": path.name}

@@ -3,14 +3,11 @@
 import fcntl
 import hashlib
 import json
-import os
 import shutil
+import sys
 import tempfile
-import zipfile
 from importlib.metadata import distribution
 from pathlib import Path
-from urllib.parse import urlparse
-from urllib.request import urlopen
 
 from hydra.utils import instantiate
 from omegaconf import OmegaConf
@@ -193,7 +190,9 @@ def measurement_dependencies(root):
     )
 
 
-def produce(config, result, args, train, runner):
+def produce(config, result, args, train, runner, activity=None):
+    if activity is None:
+        activity = []
     defaults = runner.config("train", []).paths
     data_root = args.data_root or (Path(defaults.data) if defaults.data else None)
     runs_root = args.runs_root or (Path(defaults.runs) if defaults.runs else None)
@@ -250,6 +249,7 @@ def produce(config, result, args, train, runner):
                         fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
                     except BlockingIOError as exc:
                         raise ValueError(f"run is locked: {tag}") from exc
+                    completed_before = (run_dir / "train.ok").exists()
                     weights = runner.finish(
                         tag,
                         run_dir,
@@ -258,6 +258,13 @@ def produce(config, result, args, train, runner):
                         measure_args,
                         require_trained=not train,
                         training_only=True,
+                    )
+                    activity.append(
+                        {
+                            "cell": cell,
+                            "seed": seed,
+                            "fit": "verified reuse" if completed_before else "trained",
+                        }
                     )
                     files = {
                         name: checkpoint_files(run_dir, selector, weights)
@@ -277,6 +284,11 @@ def produce(config, result, args, train, runner):
                             raise ValueError(f"mismatched checkpoint proof: {tag}")
                     proof = json.loads((run_dir / "study_train.json").read_text())
                     revision = verified_revision(run_dir)
+                    segments = [
+                        json.loads(line)
+                        for line in (run_dir / "provenance.jsonl").read_text().splitlines()
+                    ]
+                    trackers = [segment.get("tracker") for segment in segments]
                     for name, group in files.items():
                         checkpoint = group[0]
                         expected = {
@@ -312,9 +324,11 @@ def produce(config, result, args, train, runner):
                         manifest.setdefault(cell, {}).setdefault(str(seed), {})[name] = {
                             **entry,
                             **expected,
+                            "tracker": trackers[-1] if trackers else None,
                             "artifacts": artifacts,
                         }
         if existing:
+            activity.append({"measurements": "verified reuse"})
             return existing
         envelope = {
             "identity": identity(config, result, runner),
@@ -325,6 +339,7 @@ def produce(config, result, args, train, runner):
         (stage / "manifest.json").write_text(json.dumps(envelope, indent=2, allow_nan=False) + "\n")
         read_records(config, result, stage, runner)
         stage.rename(folder)
+        activity.append({"measurements": "created"})
         stage = None
         return read_records(config, result, folder, runner)[1]
     finally:
@@ -338,113 +353,176 @@ def add_arguments(parser):
     parser.add_argument("--records", type=Path)
     parser.add_argument("--archive", type=Path)
     parser.add_argument("--archive-sha256")
-    parser.add_argument("--published", action="store_true")
-    parser.add_argument("--bundle", type=Path)
+    parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--data-root", type=Path)
     parser.add_argument("--runs-root", type=Path)
     parser.add_argument("--output", type=Path)
 
 
-def unpack_bundle(result, name, args, target):
-    published = result.get("published")
-    if not published or not published.get("sha256"):
-        raise ValueError(f"no published bundle is configured for {name}")
-    bundle = args.bundle or Path.home() / ".cache" / "insight" / "results" / f"{name}.zip"
-    if not bundle.is_file():
-        if args.bundle is not None:
-            raise ValueError(f"missing explicit bundle: {bundle}")
-        url = published.get("url")
-        if not url or urlparse(url).scheme != "https":
-            raise ValueError(f"missing cached bundle and pinned HTTPS URL: {name}")
-        bundle.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(
-            dir=bundle.parent, prefix=".download-", delete=False
-        ) as target_file:
-            temporary = Path(target_file.name)
-            try:
-                with urlopen(url, timeout=30) as response:
-                    if urlparse(response.geturl()).scheme != "https":
-                        raise ValueError("bundle redirect must use HTTPS")
-                    size = 0
-                    while chunk := response.read(1024 * 1024):
-                        size += len(chunk)
-                        if size > 1024**3:
-                            raise ValueError("bundle exceeds download limit")
-                        target_file.write(chunk)
-                target_file.flush()
-                if digest(temporary) != published.sha256:
-                    raise ValueError("downloaded bundle checksum mismatch")
-                os.replace(temporary, bundle)
-            finally:
-                temporary.unlink(missing_ok=True)
-    if digest(bundle) != published.sha256:
-        raise ValueError(f"mismatched cached bundle: {bundle}")
-    with zipfile.ZipFile(bundle) as archive:
-        entries = archive.infolist()
-        if len(entries) > 10000 or sum(item.file_size for item in entries) > 1024**3:
-            raise ValueError("bundle exceeds extraction limits")
-        for item in entries:
-            path = (target / item.filename).resolve()
-            if (
-                not path.is_relative_to(target.resolve())
-                or (item.external_attr >> 16) & 0o170000 == 0o120000
-            ):
-                raise ValueError(f"unsafe bundle entry: {item.filename}")
-            if item.is_dir():
-                path.mkdir(parents=True, exist_ok=True)
-                continue
-            path.parent.mkdir(parents=True, exist_ok=True)
-            with archive.open(item) as source, path.open("xb") as dest:
-                shutil.copyfileobj(source, dest)
+def preview(command, config, name, result, args, runner):
+    defaults = runner.config("train", []).paths
+    data_root = args.data_root or (Path(defaults.data) if defaults.data else None)
+    runs_root = args.runs_root or (Path(defaults.runs) if defaults.runs else None)
+    print(f"{command} {name}: preview only; candidates are not verified")
+    print(f"checkpoints: {dict(result.checkpoints)}")
+    print("training inputs (sha256):")
+    for file, sha in result.training_inputs.items():
+        state = "root not configured"
+        if data_root:
+            state = (
+                "present, unverified" if (data_root / "datasets" / file).is_file() else "missing"
+            )
+        print(f"  {file}: {sha} ({state})")
+    if result.get("preflight"):
+        print(f"measurement prerequisites: {result.preflight._target_}")
+    for cell in result.cells:
+        for seed in seeds_for(config, result, cell, runner):
+            state = "runs root not configured"
+            if runs_root:
+                extra = [*result.get("train_overrides", []), f"paths.runs={runs_root}"]
+                _, run_dir, _, _, _ = runner.plan(config, cell, seed, False, extra)
+                state = "candidate, unverified" if run_dir.exists() else "missing"
+            print(f"  {cell}, seed {seed}: {state}")
+    folder = args.archive or args.records
+    print(f"records: {'candidate, unverified' if folder and folder.exists() else 'missing'}")
+
+
+def provenance(command, name, result, args, envelope, records, activity, runner):
+    from insight.provenance import revision
+
+    source = args.archive if args.archive else args.records
+    digest_manifest = digest(source / "manifest.json")
+    invocation = f"uv run scripts/study.py {command} {name}"
+    if args.archive:
+        invocation += ' --archive "$RECORDS"'
+        if args.archive_sha256:
+            invocation += f" --archive-sha256 {args.archive_sha256}"
+    elif command == "analyze":
+        invocation += ' --records "$RECORDS"'
+    else:
+        invocation += ' --data-root "$DATA_ROOT" --runs-root "$RUNS_ROOT"'
+        if args.custom_records:
+            invocation += ' --records "$RECORDS"'
+    fits = []
+    for cell, seeds in records.items():
+        for seed, checkpoints in seeds.items():
+            for checkpoint, record in checkpoints.items():
+                fits.append(
+                    {
+                        "cell": cell,
+                        "seed": seed,
+                        "checkpoint": checkpoint,
+                        "weights_sha256": record["weights_sha256"],
+                        "training_revision": record["revision"],
+                        "tracker": record.get("tracker"),
+                    }
+                )
+    folder = runner.ROOT / "configs" / "study"
+    direct = folder / f"{args.name}.yaml"
+    study = (
+        direct
+        if direct.is_file()
+        else next(
+            path
+            for path in sorted(folder.glob("*.yaml"))
+            if name in OmegaConf.load(path).get("results", {})
+        )
+    )
+    return {
+        "result": name,
+        "recipe": str(study.relative_to(runner.ROOT)),
+        "invocation": {"mode": command, "command": invocation},
+        "work_performed": activity,
+        "records_manifest_sha256": digest_manifest,
+        "measurement_source_sha256": envelope.get("measurement_source_sha256"),
+        "analysis_source": revision(),
+        "analysis_parameters": OmegaConf.to_container(result.analysis, resolve=True),
+        "fits": fits,
+    }
 
 
 def main(command, args, runner):
     config, name, result = select(args.name, args.result, runner.ROOT)
-    if sum((args.archive is not None, args.records is not None, args.published)) > 1:
-        raise ValueError("select only one of --archive, --records, or --published")
-    if args.bundle and not args.published:
-        raise ValueError("--bundle requires --published")
+    if args.archive is not None and args.records is not None:
+        raise ValueError("select only one of --archive or --records")
     if args.archive_sha256 and args.archive is None:
         raise ValueError("--archive-sha256 requires --archive")
     if args.result and not (runner.ROOT / "configs" / "study" / f"{args.name}.yaml").is_file():
         raise ValueError("--result requires a study name")
+    args.custom_records = args.records is not None
     if args.archive is None:
         args.records = args.records or Path("results") / name / "records"
-    mode = "published" if args.published else "archive" if args.archive else "fresh"
+    mode = "archive" if args.archive else "fresh"
     args.output = args.output or Path("results") / name / mode
-    if command != "analyze" and (args.published or args.archive):
-        raise ValueError("published and archived inputs are only for analyze")
+    if command != "analyze" and args.archive:
+        raise ValueError("archived inputs are only for analyze")
+    if args.dry_run:
+        preview(command, config, name, result, args, runner)
+        return
     args.output = args.output.resolve()
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(
-        prefix=".insight-bundle-", dir=args.output.parent
-    ) as temporary:
-        if args.published:
-            unpack_bundle(result, name, args, Path(temporary))
-            records = read_records(config, result, Path(temporary), runner, allow_archive=True)[1]
-        elif command == "analyze":
-            if args.archive:
-                pin = args.archive_sha256 or result.get("archive_sha256")
-                if not pin or digest(args.archive / "manifest.json") != pin:
-                    raise ValueError("missing or mismatched archive manifest checksum")
-                records = read_records(config, result, args.archive, runner, allow_archive=True)[1]
-            else:
-                records = read_records(config, result, args.records, runner)[1]
-        else:
-            records = produce(config, result, args, train=command == "reproduce", runner=runner)
-        analysis = instantiate(result.analysis)(records=records)
-        with tempfile.TemporaryDirectory(
-            prefix=".insight-output-", dir=args.output.parent
-        ) as staging:
-            output = Path(staging)
-            (output / "analysis.json").write_text(
-                json.dumps(analysis, indent=2, allow_nan=False) + "\n"
+    activity = [{"records": "verified"}] if command == "analyze" else []
+    if command == "analyze":
+        if args.archive:
+            pin = args.archive_sha256 or result.get("archive_sha256")
+            if not pin or digest(args.archive / "manifest.json") != pin:
+                raise ValueError("missing or mismatched archive manifest checksum")
+            envelope, records = read_records(
+                config, result, args.archive, runner, allow_archive=True
             )
-            if result.get("render"):
-                instantiate(result.render)(analysis=analysis, output_dir=output)
-            if args.output.exists():
-                if not args.output.is_dir() or digest(output) != digest(args.output):
-                    raise ValueError(f"output already exists and differs: {args.output}")
-            else:
-                output.rename(args.output)
-        print(json.dumps(analysis, indent=2, allow_nan=False))
+        else:
+            envelope, records = read_records(config, result, args.records, runner)
+    else:
+        records = produce(
+            config, result, args, train=command == "reproduce", runner=runner, activity=activity
+        )
+        envelope = json.loads((args.records / "manifest.json").read_text())
+    analysis = instantiate(result.analysis)(records=records)
+    with tempfile.TemporaryDirectory(prefix=".insight-output-", dir=args.output.parent) as staging:
+        output = Path(staging)
+        (output / "analysis.json").write_text(
+            json.dumps(analysis, indent=2, allow_nan=False) + "\n"
+        )
+        from insight.analysis.tables import write_tables
+
+        write_tables(name, analysis, output)
+        info = provenance(command, name, result, args, envelope, records, activity, runner)
+        (output / "provenance.json").write_text(json.dumps(info, indent=2) + "\n")
+        if args.output.exists():
+            old_provenance = args.output / "provenance.json"
+            if (
+                not args.output.is_dir()
+                or not old_provenance.is_file()
+                or {p.name for p in output.iterdir()} != {p.name for p in args.output.iterdir()}
+                or any(
+                    not (args.output / p.name).is_file()
+                    or digest(p) != digest(args.output / p.name)
+                    for p in output.iterdir()
+                    if p.name != "provenance.json"
+                )
+                or any(
+                    json.loads(old_provenance.read_text()).get(key) != info[key]
+                    for key in ("result", "records_manifest_sha256", "analysis_parameters")
+                )
+            ):
+                raise ValueError(f"output already exists and differs: {args.output}")
+        else:
+            output.rename(args.output)
+    print(json.dumps(analysis, indent=2, allow_nan=False))
+    print("Command:", info["invocation"]["command"], file=sys.stderr)
+    print("Work:", json.dumps(activity), file=sys.stderr)
+    print("Records manifest SHA-256:", info["records_manifest_sha256"], file=sys.stderr)
+    print("Recipe:", info["recipe"], "Analysis source:", info["analysis_source"], file=sys.stderr)
+    print(
+        "Measurement source SHA-256:",
+        info["measurement_source_sha256"] or "unavailable",
+        file=sys.stderr,
+    )
+    trackers = sorted(
+        {
+            fit["tracker"]["url"]
+            for fit in info["fits"]
+            if fit["tracker"] and fit["tracker"].get("url")
+        }
+    )
+    print("W&B:", ", ".join(trackers) if trackers else "unavailable", file=sys.stderr)

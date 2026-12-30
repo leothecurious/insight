@@ -69,7 +69,7 @@ and analysis.
 - [`feature_panel`](../configs/study/dino_features.yaml) — five feature readouts across objectives. Four scores are R² and cloud position is mean cosine similarity ([analysis](../insight/analysis/dino_features.py)). The archived `hp_h` and `hp_p` cell IDs identify pixel-plus-latent and pixel-only fits.
 - [`pilot`](../configs/study/dino_tag_pilot.yaml) — moving-tag, static-tag, absent-tag and difference-masked MotionJEPA comparisons at initialization and 5,000 steps ([analysis](../insight/analysis/tag_motion.py)).
 
-`--published` uses a pinned release when available. `measure` starts from verified weights;
+`measure` starts from verified weights;
 `reproduce` checks the fixed inputs before training missing fits and measuring them. Decision and
 E5 use separate development case banks; E5 also requires `e5/folds.txt` alongside its case file.
 Input locations, outputs, cost and exact commands are in [study checks](study_checks.md#named-result-replay).

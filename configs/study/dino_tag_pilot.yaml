@@ -52,6 +52,3 @@ results:
     analysis:
       _target_: insight.analysis.tag_motion.analyze
       _partial_: true
-    render:
-      _target_: insight.analysis.tag_motion.render
-      _partial_: true

@@ -163,36 +163,3 @@ def analyze(*, records):
         "bootstrap": {"seed": 20261229, "draws": 10000, "templates": 39},
         "seed_4": "exploratory extension",
     }
-
-
-def render(*, analysis, output_dir):
-    """Render original eligible scores from the saved analysis."""
-    import matplotlib.pyplot as plt
-
-    fig, ax = plt.subplots(figsize=(7, 3.5))
-    rows = analysis["original"]["rows"]
-    names = [f"{model}{seed}" for seed in (2, 3, 4) for model in ("motion", "pldm")]
-    for i, name in enumerate(names):
-        if name in rows:
-            ax.bar(
-                i, rows[name]["strict"], color="#4c78a8" if name.startswith("motion") else "#f58518"
-            )
-        else:
-            ax.text(i, 0.03, "withheld", rotation=90, ha="center", va="bottom")
-    labels = [
-        "Motion 2",
-        "PLDM 2",
-        "Motion 3",
-        "PLDM 3",
-        "Motion 4\n(exploratory)",
-        "PLDM 4\n(exploratory)",
-    ]
-    ax.set_xticks(range(len(names)), labels, rotation=30, ha="right")
-    ax.set_title("Original eligibility · development cases")
-    ax.set_ylabel("Strict families / 56")
-    ax.set_ylim(0, 1)
-    fig.tight_layout()
-    path = Path(output_dir) / "decision.png"
-    fig.savefig(path, dpi=160)
-    plt.close(fig)
-    return {"figure": path.name}

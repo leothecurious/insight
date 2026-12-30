@@ -122,7 +122,4 @@ results:
       _partial_: true
       roles: {plain_replay: lewm_dino_replay, idm_replay: lewm_dino_idm025_replay, plain_coupled: lewm_dino_coupled, idm_coupled: lewm_dino_idm025_coupled}
       seeds: [2, 3, 4]
-    render:
-      _target_: insight.analysis.dino_idm_gain.render
-      _partial_: true
     archive_sha256: ae1f2a39c2d5bfe6717d71a229e61a2f54a069d4ef40804886a2cd6436ddc545
