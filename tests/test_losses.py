@@ -6,10 +6,13 @@ import torch
 import torch.nn.functional as F
 from hydra import compose, initialize_config_dir
 from hydra.utils import instantiate
+from omegaconf import OmegaConf
+from stable_pretraining.data import dataset_stats, gpu_transforms
 from stable_worldmodel.wm.lewm import LeWM
 from stable_worldmodel.wm.lewm.module import MLP
 from stable_worldmodel.wm.loss import SIGReg
 
+from insight.data.frames import Frames
 from insight.losses.reconstruction import reconstruction
 
 B, T, D = 6, 5, 4
@@ -558,3 +561,40 @@ def test_flat_sigreg_pools_all_frames_for_plain_and_inverse_lewm():
             torch.manual_seed(42)
             expected = module.sigreg(expected_grouping)
             torch.testing.assert_close(output["sigreg_loss"], expected)
+
+
+def test_motionjepa_tag_ablation_masks_only_difference_encoder_input():
+    """Moving tag differences must not reach the difference encoder in the ablated arm."""
+    module, _, cfg, forward = loss_module(
+        "+experiment=dino/base",
+        "img_size=112",
+        "loss=motionjepa",
+        "+nuisance=tag_dynamic",
+        "loss.forward.mask_tag_diff=true",
+    )
+    spec = OmegaConf.to_container(cfg.data.frames, resolve=True)
+    ids = OmegaConf.to_container(cfg.data.ids, resolve=True)
+    clean_spec = {**spec, "nuisance": {}}
+    rows = {
+        "state": torch.zeros(2, 4, 14),
+        "episode_idx": torch.tensor([[4] * 4, [9] * 4]),
+        "step_idx": torch.arange(4).expand(2, -1),
+        "action": torch.randn(2, 4, 2),
+    }
+    normalize = gpu_transforms.GPUNormalize(
+        **dataset_stats.ImageNet, source="pixels", target="pixels"
+    )
+    clean = normalize(Frames(clean_spec, ids)({**rows}))["pixels"]
+    batch = normalize(Frames(spec, ids)({**rows}))
+    clean_diff = (clean[:, 1:] - clean[:, :-1]).flatten(0, 1)
+    tagged_diff = (batch["pixels"][:, 1:] - batch["pixels"][:, :-1]).flatten(0, 1)
+    assert (tagged_diff != clean_diff).any()
+    original = batch["pixels"].clone()
+    inputs = []
+    hook = module.diff_encoder.register_forward_pre_hook(
+        lambda _, args: inputs.append(args[0].clone())
+    )
+    forward(module, batch, "fit")
+    hook.remove()
+    torch.testing.assert_close(inputs[0], clean_diff, rtol=0, atol=0)
+    torch.testing.assert_close(batch["pixels"], original)

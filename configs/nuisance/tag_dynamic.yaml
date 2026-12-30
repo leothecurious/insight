@@ -1,0 +1,5 @@
+# @package data.frames.nuisance
+tag:
+  _target_: insight.data.nuisance.MovingTag
+  moving: true
+  seed: ${seed}

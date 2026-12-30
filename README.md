@@ -71,6 +71,8 @@ Measure either one as before, with its name in `run=` and `weights=`. The choice
 
 Nuisance variables are set the same way. `+nuisance=` adds noise, a coloured tag or a background texture, fixed for an episode or, for noise and tags, redrawn every frame. Dino has its own in `data.frames.kwargs`, such as a lamp that lights when the jump button is pressed, even if the press does nothing.
 
+For the 112-pixel ordinary Dino MotionJEPA tag comparison, use `+experiment=dino/base loss=motionjepa` with `loss.modules.diff_projector.output_dim=192 loss.modules.diff_predictor.diff_dim=192`. Add `+nuisance=tag_static` for an episode-fixed tag or `+nuisance=tag_dynamic` for the tag that alternates slots each step. For the difference-only ablation add `loss.forward.mask_tag_diff=true` to the dynamic arm. Omit the nuisance override for the absent arm.
+
 **Objectives**
 
 | Trained on | `loss=` |
