@@ -38,6 +38,8 @@ windows:
   batch_size: 16
   num_workers: 0
 
+# For matched successor readout transfer, set windows.rollout=true and select a predicted step:
+# metrics: [{name: transfer_probe, target: dino_y, horizon: 1}]
 metrics:
   - {name: state_probe, groups: [state], kinds: [linear, mlp], windows: [1]}
 
