@@ -48,7 +48,7 @@ def revision():
         return {"revision": None, "dirty": None}
 
 
-def dataset_hashes(data, cache_dir, files=()):
+def dataset_hashes(data, cache_dir, files=(), hash_file=digest):
     """Hash the training, split and extra datasets used to construct a data pipeline."""
     from stable_worldmodel.data.utils import get_cache_dir
 
@@ -60,7 +60,7 @@ def dataset_hashes(data, cache_dir, files=()):
         names.append((val.get("name", dataset["name"]), val.get("cache_dir", cache_dir)))
     names.extend((name, cache_dir) for name in files)
     paths = [Path(get_cache_dir(root, "datasets")) / name for name, root in names]
-    return {str(path): digest(path) for path in dict.fromkeys(paths)}
+    return {str(path): hash_file(path) for path in dict.fromkeys(paths)}
 
 
 def append_record(path, record):

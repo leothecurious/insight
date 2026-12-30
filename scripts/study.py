@@ -35,6 +35,7 @@ import shutil
 import subprocess
 import sys
 import time
+from functools import cache
 from pathlib import Path
 
 import wandb
@@ -173,19 +174,19 @@ def config(name, overrides):
         return compose(name, overrides)
 
 
-def training_inputs(run_dir, cfg):
+def training_inputs(run_dir, cfg, hash_file):
     records = (run_dir / "provenance.jsonl").read_text().splitlines()
     recorded = [json.loads(line)["inputs"] for line in records]
     if not recorded:
         raise ValueError("missing training provenance")
-    current = dataset_hashes(cfg.data, cfg.paths.data)
+    current = dataset_hashes(cfg.data, cfg.paths.data, hash_file=hash_file)
     # The configured names and their roles are in the recipe; paths may move.
     if any(list(segment.values()) != list(current.values()) for segment in recorded):
         raise ValueError("training data differs from recorded provenance")
     return list(recorded[0].values())
 
 
-def measurement_identity(cfg, train, run_dir, weights_digest):
+def measurement_identity(cfg, train, run_dir, weights_digest, hash_file, extraction=None):
     if __package__:
         from . import measure as measurement
     else:
@@ -205,7 +206,7 @@ def measurement_identity(cfg, train, run_dir, weights_digest):
     # hash held sections of the bank.
     if export_only or cfg.latents_path:
         return {"settings": settings, "weights_sha256": weights_digest}, False
-    extraction = measurement.cache_identity(cfg, train, run_dir)
+    extraction = extraction or measurement.cache_identity(cfg, train, run_dir, hash_file=hash_file)
     extraction["inputs"] = list(extraction["inputs"].values())
     banks = {}
     for key in ("reversals", "lamp", "decoded_feedback"):
@@ -247,6 +248,7 @@ def run(study, name, seed, trial, extra):
 
 
 def finish(tag, run_dir, weights, train, measure):
+    hash_file = cache(digest)
     recipe = resolved("train", train)
     train_cfg = config("train", train)
     if __package__:
@@ -268,7 +270,7 @@ def finish(tag, run_dir, weights, train, measure):
             " or move the directory away"
         )
     if finished:
-        weights_digest = digest(run_dir / weights)
+        weights_digest = hash_file(run_dir / weights)
         recovering = not evidence.exists() and pending.exists()
         if recovering:
             try:
@@ -315,7 +317,7 @@ def finish(tag, run_dir, weights, train, measure):
             check_saved_validation(measure_cfg, saved_train)
         texture = texture_digest(OmegaConf.to_container(train_cfg.data, resolve=True))
         try:
-            inputs = training_inputs(run_dir, train_cfg)
+            inputs = training_inputs(run_dir, train_cfg, hash_file)
         except (OSError, ValueError, KeyError, IndexError, TypeError) as exc:
             raise SystemExit(f"{tag}: invalid or changed training inputs: {exc}") from exc
         wood = (recipe["data"]["frames"].get("nuisance") or {}).get("wood")
@@ -354,11 +356,11 @@ def finish(tag, run_dir, weights, train, measure):
             call("train.py", train)
         finally:
             del os.environ["INSIGHT_STUDY_LAUNCH"]
-        weights_digest = digest(run_dir / weights)
+        weights_digest = hash_file(run_dir / weights)
         (run_dir / "weights.sha256").write_text(f"{weights_digest}  {run_dir / weights}\n")
         (run_dir / "revision").write_text(revision)
         try:
-            inputs = training_inputs(run_dir, train_cfg)
+            inputs = training_inputs(run_dir, train_cfg, hash_file)
         except (OSError, ValueError, KeyError, IndexError, TypeError) as exc:
             raise SystemExit(f"{tag}: invalid or changed training inputs: {exc}") from exc
         evidence.write_text(
@@ -372,12 +374,17 @@ def finish(tag, run_dir, weights, train, measure):
     for split, args in measure.items():
         measure_cfg = config("measure", args)
         saved_train = load_config(measure_cfg.paths.runs, measure_cfg.run, measure_cfg.paths.data)
-        identity, reusable = measurement_identity(measure_cfg, saved_train, run_dir, weights_digest)
-        settings = identity["settings"]
+        settings = normalized("measure", OmegaConf.to_container(measure_cfg, resolve=True))
         candidates = [
             run_dir / f"measure_{split}.jsonl",
             *sorted(run_dir.glob(f"measure_{split}_*.jsonl")),
         ]
+        identity = None
+        reusable = False
+        if any(result.with_suffix(".ok").exists() for result in candidates):
+            identity, reusable = measurement_identity(
+                measure_cfg, saved_train, run_dir, weights_digest, hash_file
+            )
         for result in candidates:
             try:
                 proof = json.loads(result.with_suffix(".ok").read_text())
@@ -411,9 +418,15 @@ def finish(tag, run_dir, weights, train, measure):
                 raise SystemExit(f"invalid measurement {result}: {exc}") from exc
             finally:
                 latents.unlink(missing_ok=True)
-            result.with_suffix(".ok").write_text(
-                json.dumps({**identity, "result_sha256": digest(result)})
-            )
+            if identity is None:
+                extraction = (record.get("provenance", {}).get("extraction") or {}).get("identity")
+                identity, reusable = measurement_identity(
+                    measure_cfg, saved_train, run_dir, weights_digest, hash_file, extraction
+                )
+            if reusable:
+                result.with_suffix(".ok").write_text(
+                    json.dumps({**identity, "result_sha256": digest(result)})
+                )
 
 
 def sweep(study_name, study, cells, seeds, extra):
