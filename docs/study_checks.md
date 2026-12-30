@@ -79,4 +79,5 @@ Tables retain the analysis precision, identify units in their column names, and 
 registered comparisons from post hoc sensitivities. E5 heights are fractions of the jump apex. `provenance.json` identifies the input
 manifest, analysis and available training, measurement and W&B sources; missing historical
 metadata is null. Output is staged atomically. Existing matching output is reused without
-rewriting its provenance. Research training uses live W&B; offline replay does not.
+rewriting its provenance. For live research training, set `wandb.enabled: true` and
+`wandb.config.group: <study>` in the local Hydra config; offline replay needs no tracker.
