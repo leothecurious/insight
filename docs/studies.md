@@ -15,7 +15,18 @@ A study is one sweep. Rerun failed cells with `study.py run`, or start a new swe
 
 Run a cell by hand without W&B: `uv run scripts/study.py run sobal_dot cell=msl_dot_chg15 seed=0`. Hyperparameter tuning uses a native W&B sweep running `study.py run ... --trial` for one cell, scored on a validation metric such as `measure/val/rollout_probe.r`. Change the cell in the sweep file to tune another: `wandb sweep -e <entity> -p <project> configs/sweep/sobal_lr.yaml`. Trial names are `<cell>_<W&B run id>`.
 
-## Dino lamp arms
+## Dino · Does tag motion change which physical features remain readable?
+
+`dino_tag_motion` compares LeWM, LeWM with inverse dynamics and MotionJEPA on the same ordinary Dino recordings. Each recipe sees either no tag, a stationary tag or a moving tag. A fourth MotionJEPA cell keeps the moving tag visible and removes its contribution to the signed image difference. Preview that contrast first:
+
+```bash
+uv run scripts/study.py run dino_tag_motion cell=motion_dino_tag_moving_masked --dry-run
+uv run scripts/study.py sweep dino_tag_motion --cells 'motion_dino_tag_*'
+```
+
+Omit the cell filter to include all ten cells. The example seeds are 2, 3 and 4. The tag seed is fixed across cells. Use ordinary 112 px `dino_train.h5`, `dino_probe.h5` and `dino_val.h5` in `<paths.data>/datasets/`. The shared measurement fits linear probes for runner height and cactus position on each model's native display. Comparing reliance on colour and scene content requires separate controlled swaps.
+
+## Dino · Does a visible command change the benefit of inverse dynamics?
 
 The `dino_lamp` study trains PLDM with and without inverse dynamics (seed 0) and LeWM (seed 1) under the lamp-off, coupled and replayed lamps; LeWM without inverse dynamics has no lamp-off arm. Each cell's lamp selects its training, validation and measurement files ([recording commands](experiments.md#capped-dino-files)). Measurement also needs the bank, `dino_bank.npz`, in the datasets directory.
 
@@ -24,7 +35,7 @@ uv run scripts/study.py run dino_lamp cell=lewm_dino_idm025_coupled seed=1 --dry
 uv run scripts/study.py sweep dino_lamp
 ```
 
-## Dino paired observation prediction
+## Dino · Does latent prediction complement observation prediction?
 
 The `dino_hp` study records the three matched seed pairs (1, 2, 3) trained at revision `317b601882e2bbe0eefb1a09d34528240d814642`. H predicts latents and future pixels. P predicts future pixels with SIGReg. Both use pixel weight 10 and SIGReg weight 0.09. Preview the resolved difference without training:
 

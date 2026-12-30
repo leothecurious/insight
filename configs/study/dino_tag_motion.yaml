@@ -1,0 +1,78 @@
+# The tag draw is paired across displays and independent of model initialization.
+seeds: [2, 3, 4]
+
+conditions:
+  absent: []
+  static: [+nuisance=tag_static, data.frames.nuisance.tag.seed=417]
+  moving: [+nuisance=tag_dynamic, data.frames.nuisance.tag.seed=417]
+
+recipes:
+  lewm:
+    - measure.val=dino/measure_tag
+    - loss.forward.sigreg_weight=2.0
+  motion:
+    - measure.val=dino/measure_tag
+    - loss=motionjepa
+    - loss.modules.diff_projector.output_dim=192
+    - loss.modules.diff_predictor.diff_dim=192
+cells:
+  motion_dino_tag_absent:
+    experiment: dino/base
+    comparator: motion_dino_tag_static
+    intent: Remove the episode-specific colour tag.
+    overrides: ${conditions.absent}
+    recipe: ${recipes.motion}
+  motion_dino_tag_static:
+    experiment: dino/base
+    comparator: motion_dino_tag_absent
+    intent: Add a stationary episode-specific colour tag.
+    overrides: ${conditions.static}
+    recipe: ${recipes.motion}
+  motion_dino_tag_moving:
+    experiment: dino/base
+    comparator: motion_dino_tag_static
+    intent: Alternate the same tag between adjacent positions.
+    overrides: ${conditions.moving}
+    recipe: ${recipes.motion}
+  motion_dino_tag_moving_masked:
+    experiment: dino/base
+    comparator: motion_dino_tag_moving
+    intent: Remove tag motion only from the difference encoder input.
+    overrides: [+nuisance=tag_dynamic, data.frames.nuisance.tag.seed=417, loss.forward.mask_tag_diff=true]
+    recipe: ${recipes.motion}
+  lewm_dino_tag_absent:
+    experiment: dino/base
+    comparator: lewm_dino_tag_static
+    intent: Remove the episode-specific colour tag.
+    overrides: ${conditions.absent}
+    recipe: ${recipes.lewm}
+  lewm_dino_tag_static:
+    experiment: dino/base
+    comparator: lewm_dino_tag_absent
+    intent: Add a stationary episode-specific colour tag.
+    overrides: ${conditions.static}
+    recipe: ${recipes.lewm}
+  lewm_dino_tag_moving:
+    experiment: dino/base
+    comparator: lewm_dino_tag_static
+    intent: Alternate the same tag between adjacent positions.
+    overrides: ${conditions.moving}
+    recipe: ${recipes.lewm}
+  lewm_dino_idm_tag_absent:
+    experiment: dino/lewm_idm
+    comparator: lewm_dino_idm_tag_static
+    intent: Remove the episode-specific colour tag.
+    overrides: ${conditions.absent}
+    recipe: ${recipes.lewm}
+  lewm_dino_idm_tag_static:
+    experiment: dino/lewm_idm
+    comparator: lewm_dino_idm_tag_absent
+    intent: Add a stationary episode-specific colour tag.
+    overrides: ${conditions.static}
+    recipe: ${recipes.lewm}
+  lewm_dino_idm_tag_moving:
+    experiment: dino/lewm_idm
+    comparator: lewm_dino_idm_tag_static
+    intent: Alternate the same tag between adjacent positions.
+    overrides: ${conditions.moving}
+    recipe: ${recipes.lewm}
