@@ -8,7 +8,7 @@ import pytest
 from omegaconf import OmegaConf
 
 from insight.provenance import dataset_hashes
-from scripts import study
+from scripts import measure, study
 
 
 def test_study_reuse_tracks_input_content(tmp_path, monkeypatch):
@@ -69,7 +69,26 @@ def test_study_reuse_tracks_input_content(tmp_path, monkeypatch):
     assert calls.count("train.py") == 1
     assert calls.count("measure.py") > initial.count("measure.py")
 
+    measured = len(calls)
+    monkeypatch.setattr(measure, "source_digest", lambda: "changed scoring source")
+    launch()
+    assert calls.count("train.py") == 1 and len(calls) > measured
+
+    run_dir = study.plan(study_cfg, cell, 0, False, extra)[1]
+    evidence = run_dir / "study_train.json"
+    proof = json.loads(evidence.read_text())
+    (run_dir / "study_launch.json").write_text(
+        json.dumps(
+            {
+                "recipe": proof["recipe"],
+                "revision": "revision\n",
+                "texture_sha256": None,
+            }
+        )
+    )
+    evidence.unlink()
     (relocated / "datasets/dot1m_train.h5").write_text("changed training data")
     with pytest.raises(SystemExit, match="training inputs"):
         launch()
     assert calls.count("train.py") == 1
+    assert not evidence.exists()
