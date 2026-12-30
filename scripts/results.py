@@ -216,9 +216,6 @@ def produce(config, result, args, train, activity=None):
             "configure paths.data and paths.runs, or provide --data-root and --runs-root"
         )
     data_root, runs_root = data_root.resolve(), runs_root.resolve()
-    measurement = instantiate(result.measurement)
-    if result.get("preflight"):
-        instantiate(result.preflight)(data_root=data_root)
     plans = plans_for(config, result, data_root, runs_root)
     missing = [
         tag for _, _, (tag, run_dir, _, _, _) in plans if not (run_dir / "train.ok").is_file()
@@ -238,6 +235,9 @@ def produce(config, result, args, train, activity=None):
             raise ValueError(
                 "training requires a clean, verifiable Git checkout; commit changes or use a clean checkout"
             )
+    measurement = instantiate(result.measurement)
+    if result.get("preflight"):
+        instantiate(result.preflight)(data_root=data_root)
     checked = {}
     for _, _, (_, _, _, train_args, _) in plans:
         train_cfg = runner.config("train", train_args)
