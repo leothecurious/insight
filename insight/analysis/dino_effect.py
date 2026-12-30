@@ -198,12 +198,23 @@ def render(*, analysis, output_dir):
         labels.append(name)
         axes[0].scatter(row["auroc"][0], i)
         contrast = row["adjacent"]["860-950"]["mean"]
-        axes[1].plot([contrast["real"][3], contrast["forecast"][3]], [i, i], marker="o")
+        real, forecast = contrast["real"][3], contrast["forecast"][3]
+        axes[1].plot([real, forecast], [i, i], color="0.5")
+        axes[1].scatter(
+            real,
+            i,
+            facecolors="white",
+            edgecolors="black",
+            label="Real frame" if i == 0 else None,
+            zorder=3,
+        )
+        axes[1].scatter(forecast, i, color="black", label="Forecast" if i == 0 else None, zorder=3)
     for ax in axes:
         ax.set_yticks(range(4), labels)
         ax.invert_yaxis()
     axes[0].set_xlabel("Step 1 forecast AUROC")
     axes[1].set_xlabel("Step 4 effect: real → forecast")
+    axes[1].legend(frameon=False)
     fig.suptitle("Registered E5 histories")
     fig.tight_layout()
     path = Path(output_dir) / "e5.png"
