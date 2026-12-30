@@ -84,9 +84,12 @@ def analyze(*, records):
                     }
                     if "model" in data:
                         fields["model"] = data["model"].copy()
+                sensitivity_model = None
                 if "sensitivity" in paths:
                     with np.load(paths["sensitivity"], allow_pickle=False) as data:
-                        fields["model"] = data["model"].copy()
+                        sensitivity_model = data["model"].copy()
+                    if "model" in fields and not np.array_equal(fields["model"], sensitivity_model):
+                        raise ValueError("sensitivity and original forecasts differ")
             except (KeyError, FileNotFoundError) as exc:
                 raise ValueError(f"missing decision record for {cell} seed {seed}") from exc
             if (
@@ -128,6 +131,12 @@ def analyze(*, records):
                 raise ValueError("recorded eligibility does not match the original rule")
             if passed and "model" not in fields:
                 raise ValueError("eligible decision record lacks forecast predictions")
+            if sensitivity_model is None:
+                sensitivity_model = fields.get("model")
+            if sensitivity_model is not None and (
+                sensitivity_model.shape != (255, 4, 2) or not np.isfinite(sensitivity_model).all()
+            ):
+                raise ValueError("invalid sensitivity forecast predictions")
             gap = margin(real[crossed], hits[crossed])
             rank_passed = meta["r2"] >= 0.5 and bool((gap > 1e-6).all())
             name = f"{prefix}{seed}"
@@ -136,15 +145,15 @@ def analyze(*, records):
                 "recall": recall,
                 "eligible": passed,
                 "ranking_eligible": rank_passed,
-                "sensitivity_predictions_available": "model" in fields,
+                "sensitivity_predictions_available": sensitivity_model is not None,
                 "minimum_real_margin": float(gap.min()),
                 "exploratory_seed": seed == 4,
             }
             fields = {k: v[crossed] for k, v in fields.items()}
             if passed:
                 eligible[name] = fields
-            if rank_passed and "model" in fields:
-                sensitivity[name] = fields
+            if rank_passed and sensitivity_model is not None:
+                sensitivity[name] = {**fields, "model": sensitivity_model[crossed]}
     templates = reference["template"][reference["kind"] == 0]
     draws = np.random.default_rng(20261229).integers(0, 39, size=(10000, 39))
     return {

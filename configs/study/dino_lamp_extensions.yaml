@@ -104,6 +104,8 @@ results:
       _partial_: true
       roles: {plain_replay: lewm_dino_regplainreplaysig2, idm_replay: lewm_dino_regidmreplaysig2, plain_coupled: lewm_dino_regplaincoupledsig2, idm_coupled: lewm_dino_regidmcoupledsig2}
       seeds: [2, 3, 4]
+      result_label: SIGReg 2.0 sensitivity
+      rule_label: e3_rule_applied_to_sensitivity
     render: &render
       _target_: insight.analysis.dino_idm_gain.render
       _partial_: true

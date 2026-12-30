@@ -6,7 +6,16 @@ from insight.analysis.paired import r2 as paired_r2
 
 
 def analyze(
-    *, records, roles, seeds, draws=10000, bootstrap_seed=0, threshold=0.1, registered_rule=True
+    *,
+    records,
+    roles,
+    seeds,
+    draws=10000,
+    bootstrap_seed=0,
+    threshold=0.1,
+    registered_rule=True,
+    result_label=None,
+    rule_label="conditional_on_training_acceptance",
 ):
     """Score paired predictions from verified records grouped by cell and seed."""
     arms = [roles[name] for name in ("plain_replay", "idm_replay", "plain_coupled", "idm_coupled")]
@@ -32,7 +41,8 @@ def analyze(
         "mean": float(contrast.mean()),
         "span": [float(contrast.min()), float(contrast.max())],
         "conditional_interval": [float(low), float(high)],
-        **({"conditional_on_training_acceptance": verdict} if registered_rule else {}),
+        **({"result": result_label} if result_label else {}),
+        **({rule_label: verdict} if registered_rule else {}),
     }
 
 
