@@ -247,7 +247,7 @@ def run(study, name, seed, trial, extra):
         finish(tag, run_dir, weights, train, measure)
 
 
-def finish(tag, run_dir, weights, train, measure):
+def finish(tag, run_dir, weights, train, measure, *, require_trained=False, training_only=False):
     hash_file = cache(digest)
     recipe = resolved("train", train)
     train_cfg = config("train", train)
@@ -343,6 +343,8 @@ def finish(tag, run_dir, weights, train, measure):
             if (texture is not None and not pinned_texture) or recorded != legacy:
                 raise SystemExit(f"{tag}: training recipe or weights differ from {evidence}")
             evidence.write_text(json.dumps(proof))
+    if not finished and require_trained:
+        raise SystemExit(f"{tag}: completed verified training is required")
     if not finished:
         texture = texture_digest(OmegaConf.to_container(train_cfg.data, resolve=True))
         if run_dir.exists():
@@ -375,6 +377,8 @@ def finish(tag, run_dir, weights, train, measure):
         # The full-state checkpoints only serve resuming a training by hand.
         for checkpoints in run_dir.glob("spt/runs/*/*/*/checkpoints"):
             shutil.rmtree(checkpoints)
+    if training_only:
+        return weights
     measure = {
         split: [f"weights={weights}" if arg.startswith("weights=") else arg for arg in args]
         for split, args in measure.items()
@@ -474,6 +478,8 @@ def sweep(study_name, study, cells, seeds, extra):
 
 
 def main():
+    import results
+
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     commands = parser.add_subparsers(dest="command", required=True)
     p = commands.add_parser("run")
@@ -490,7 +496,13 @@ def main():
         type=lambda s: [int(x) for x in s.split(",")],
         help="seeds to run for every selected cell instead of the cells' own",
     )
+    for command in ("analyze", "measure", "reproduce"):
+        results.add_arguments(commands.add_parser(command))
     args, overrides = parser.parse_known_args()
+    if args.command in ("analyze", "measure", "reproduce"):
+        if overrides:
+            parser.error(f"unrecognized arguments: {overrides}")
+        return results.main(args.command, args, sys.modules[__name__])
     study = OmegaConf.load(ROOT / "configs" / "study" / f"{args.study}.yaml")
     if args.command == "sweep":
         sweep(args.study, study, args.cells, args.seeds, overrides)

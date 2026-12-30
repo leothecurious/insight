@@ -93,3 +93,44 @@ cells:
     overrides: ${conditions.off}
     recipe: []
     seeds: [1]
+
+results:
+  dino_idm_gain:
+    cells: [lewm_dino_replay, lewm_dino_idm025_replay, lewm_dino_coupled, lewm_dino_idm025_coupled]
+    seeds: [2, 3, 4]
+    checkpoints: {final: final}
+    training_inputs:
+      train_replay.h5: 9c270f0574c668807938da6a1fd7a1fe1226b3875ccb2c232afac770eff9d23d
+      val_replay.h5: 69a1cc2da003d1a01bc1bf3fbddc487eca16c8dece0ac32c28add5231665a4e3
+      train_coupled.h5: a1319aeb2506b62243f6d011ac0e0d7de8f4ffc6d5b4292fad6285ed2820edbe
+      val_coupled.h5: 5524d01054b628d7dc641125dbbc1593e6b8fe52b65fff23e306e025882ec2db
+    measurement:
+      _target_: insight.metrics.dino_idm_gain.measure
+      _partial_: true
+      inputs:
+        replay: {fit: beb2034fa00ec85e33eb0d7ebd6d141380555ed6cf509055d6aa03e91dfdb074, held: 4b131d87d38fa0e57a4fe5a924db148901dbabff61b795eef1d73fb23bb9e955}
+        coupled: {fit: 8cb8151bcfc688aefdcd54e702ccefb424b58369393f726b3764ecaffa766c2f, held: f1d80bcc20cc56397f2fd4278799605bbba7bdbee17c6bfdc1f6be6b628b4d92}
+      identities: {fit: 6fa3867ee3382a89157526e711ddec63d26a3807f47916c4a33ffc891a7a0e4d, held: 16353247c611f7f78971fccc874153e01bd69f6ca6e9db0a632cb880625204a8}
+      windows_sha256: 1e2a660ee0da6d4f51cadee90ea0fcc62c8e18a59e5875aace0bd9a5e5246d70
+    analysis:
+      _target_: insight.analysis.dino_idm_gain.analyze
+      _partial_: true
+      roles: {plain_replay: lewm_dino_replay, idm_replay: lewm_dino_idm025_replay, plain_coupled: lewm_dino_coupled, idm_coupled: lewm_dino_idm025_coupled}
+      seeds: [2, 3, 4]
+    render:
+      _target_: insight.analysis.dino_idm_gain.render
+      _partial_: true
+    archive_names: {lewm_dino_replay: plain_replay, lewm_dino_idm025_replay: idm_replay, lewm_dino_coupled: plain_coupled, lewm_dino_idm025_coupled: idm_coupled}
+    archive_inputs:
+      primary/s2/plain_replay.npz: 779d9e4543d2ecbfd43964491288cb3c80a6d1e14eba715e89ec347aaf263c28
+      primary/s2/idm_replay.npz: 603b0196d27174791a9307dfce5ac10b1d503d0a7317af26e2050489e9888328
+      primary/s2/plain_coupled.npz: 588ac45543d12b3ed4fd8512b56e285231d934f5b6c359a946194ea97662c4d8
+      primary/s2/idm_coupled.npz: 5d9a8534503c7e6867ec56759222811d2906a4923b53288df18c1ac36e3a5411
+      primary/s3/plain_replay.npz: 1f7aa51a887dc0184ba231a15218496f5b32e3ae3e206032b05645d54bc19cf7
+      primary/s3/idm_replay.npz: 91db9a87d61dfa3e18838ff23d5009fd0dbd2fbaf05d5dcf016714ab9d04969d
+      primary/s3/plain_coupled.npz: af76481b180afc6e18eca1a21d909dd8d9f7a6661026c0dcec7748f56d8b7151
+      primary/s3/idm_coupled.npz: 90cbc5541c869085970f79dbcc105f6ba613b99864577b3b45a02dd3abf5d2af
+      primary/s4/plain_replay.npz: 3b56daa706a140b61802bf6a57898a44583b25fc76c98fdd80993c59a60011c9
+      primary/s4/idm_replay.npz: eefe1f93eaadeabaa8f3e256da61bf32e4f46bf792e1e070d9a119a34cd9e79d
+      primary/s4/plain_coupled.npz: 3587149a39f3ce68857ac07c1a4d3b5f6a408a829aca4e0ec59f00d8c6d20678
+      primary/s4/idm_coupled.npz: 056f1681eacf7842be77002f4fd677bb7176b5830e3f37d274a3d4a365bc855c

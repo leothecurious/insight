@@ -25,7 +25,14 @@ def digest(path):
 def source_digest():
     """Identify the extraction code independently of repository checkout metadata."""
     root = Path(__file__).resolve().parents[1]
-    files = [*sorted((root / "insight").rglob("*.py")), root / "scripts" / "measure.py"]
+    files = [
+        *sorted(
+            p
+            for p in (root / "insight").rglob("*.py")
+            if "analysis" not in p.relative_to(root / "insight").parts
+        ),
+        root / "scripts" / "measure.py",
+    ]
     h = hashlib.sha256()
     for file in files:
         h.update(str(file.relative_to(root)).encode())
