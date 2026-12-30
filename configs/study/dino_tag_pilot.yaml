@@ -42,6 +42,9 @@ results:
     cells: [motion_dino_tagpilot_absent, motion_dino_tagpilot_static, motion_dino_tagpilot_dynamic, motion_dino_tagpilot_dynamic_ablated]
     seeds: [1]
     checkpoints: {initial: step_0, final: step_5000}
+    training_inputs:
+      dino_train.h5: cb97dabacec0cfe3846ff2b8b7e82181938d08942ac66a3b66ad65fb4b486c29
+      dino_val.h5: 93a2eaa8a10d80c4d906ec242be0ef4d0182a99b168d5b68d6faab472a81a5ec
     measurement:
       _target_: insight.metrics.tag_motion.measure
       _partial_: true
