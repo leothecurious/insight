@@ -246,20 +246,26 @@ def valid_measurement(record, weights, settings):
 
 
 @contextmanager
-def locked(tag, run_dir):
+def locked(tag, run_dir, *, skip=False):
     lock = run_dir.with_name(f"{tag}.lock")
     lock.parent.mkdir(parents=True, exist_ok=True)
     with lock.open("w") as handle:
         try:
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            raise ValueError(f"run is locked: {tag}") from None
-        yield
+            if not skip:
+                raise ValueError(f"run is locked: {tag}") from None
+            yield False
+            return
+        yield True
 
 
 def run(study, name, seed, trial, extra):
     tag, run_dir, weights, train, measure = plan(study, name, seed, trial, extra)
-    with locked(tag, run_dir):
+    with locked(tag, run_dir, skip=True) as acquired:
+        if not acquired:
+            print(f"skipped {tag}: another process holds {run_dir.with_name(tag + '.lock')}")
+            return
         finish(tag, run_dir, weights, train, measure)
 
 
