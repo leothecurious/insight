@@ -164,17 +164,19 @@ def window_batches(counts, batch_size):
     return batches
 
 
-def split_identity(loader):
-    """Validate sampled HDF5 episode splits; separate files are trusted as separate datasets."""
-    train, held = loader.dataset.datasets
-    paths = []
-    for dataset in (train, held):
+def split_identity(loader, episode_column):
+    """Check recorded episode IDs across both sampled HDF5 sides in their shared namespace."""
+    paths, ids = [], []
+    for dataset in loader.dataset.datasets:
         path = getattr(dataset.ds, "h5_path", None)
-        if not isinstance(path, Path):
-            raise TypeError("transfer readout requires local HDF5 inputs")
-        paths.append(path.resolve(strict=True))
-    if paths[0].samefile(paths[1]):
-        overlap = {w[0] for w in train.windows} & {w[0] for w in held.windows}
-        if overlap:
-            raise ValueError("transfer readout requires disjoint fit and held episodes")
-    return [str(path) for path in paths]
+        if not isinstance(path, Path) or not episode_column:
+            raise ValueError("transfer readout requires local HDF5 inputs with episode IDs")
+        paths.append(str(path.resolve(strict=True)))
+        rows = window_rows(dataset.ds, dataset.windows, dataset.num_frames)
+        values = np.asarray(dataset.ds.get_col_data(episode_column))[rows].reshape(len(rows), -1)
+        if not np.all(values == values[:, :1]):
+            raise ValueError("transfer windows must each contain one recorded episode ID")
+        ids.append(set(values[:, 0].tolist()))
+    if ids[0] & ids[1]:
+        raise ValueError("transfer readout requires disjoint recorded episode IDs")
+    return paths

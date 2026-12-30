@@ -144,7 +144,7 @@ def fit_transfer_heads(lat, target, horizon, max_train=None, max_test=None, seed
     """Fit matched real and forecast OLS heads and return heads and held-row indices.
 
     Horizon counts steps after the last context frame. Extraction must have validated the
-    HDF5 split; distinct input files are trusted to contain distinct episodes.
+    HDF5 split using recorded episode IDs in a shared namespace.
     """
     if lat.predicted_z is None:
         raise ValueError("transfer readout requires rollout extraction")

@@ -430,26 +430,3 @@ def test_transfer_probe_excludes_history_padding_and_uses_matched_successors():
     assert score["scores"]["real_on_real"]["mae"] < 1e-10
     assert score["scores"]["real_on_forecast"]["mae"] == pytest.approx(10)
     assert score["scores"]["forecast_on_forecast"]["mae"] < 1e-10
-
-
-def test_transfer_split_checks_episodes_within_the_same_file(tmp_path):
-    from insight.metrics.data import split_identity
-
-    first = tmp_path / "first.h5"
-    second = tmp_path / "second.h5"
-    first.touch()
-    second.touch()
-
-    def loader(a, b):
-        return SimpleNamespace(
-            dataset=SimpleNamespace(
-                datasets=[
-                    SimpleNamespace(ds=SimpleNamespace(h5_path=a), windows=[(0, 0, 3)]),
-                    SimpleNamespace(ds=SimpleNamespace(h5_path=b), windows=[(0, 0, 3)]),
-                ]
-            )
-        )
-
-    with pytest.raises(ValueError, match="disjoint fit and held episodes"):
-        split_identity(loader(first, first))
-    assert split_identity(loader(first, second)) == [str(first), str(second)]

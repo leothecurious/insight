@@ -160,7 +160,7 @@ def get_latents(cfg, train, model, path, train_set, val_set, identity):
     )
     targets = measure.targets
     transfer = any(metric.name == "transfer_probe" for metric in cfg.metrics)
-    split_files = data.split_identity(loader) if transfer else None
+    split_files = data.split_identity(loader, train.data.ids.episode) if transfer else None
     out = extract(
         model,
         loader,
