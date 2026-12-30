@@ -164,3 +164,21 @@ def test_height_table_preserves_conditional_interval_and_sensitivity_label(tmp_p
     assert row["conditional_episode_bootstrap_ci95_upper_r2"] == "0.375"
     assert row["rule"] == "e3_rule_applied_to_sensitivity"
     assert row["rule_verdict"] == "Inconclusive"
+
+
+def test_result_preview_does_not_create_checkpoint_directories(tmp_path, capsys):
+    from scripts import study
+
+    config, name, result = results.select("pilot", None, study.ROOT)
+    args = argparse.Namespace(
+        data_root=tmp_path / "data",
+        runs_root=tmp_path / "runs",
+        archive=None,
+        records=tmp_path / "records",
+    )
+    results.preview("reproduce", config, name, result, args, study)
+    output = capsys.readouterr().out
+    assert "datasets/dino_probe.h5: missing" in output
+    assert "motion_dino_tagpilot_dynamic, seed 1: missing" in output
+    assert not args.runs_root.exists()
+    assert not args.records.exists()

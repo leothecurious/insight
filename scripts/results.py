@@ -392,8 +392,8 @@ def preview(command, config, name, result, args, runner):
                 "not required for analysis" if command == "analyze" else "runs root not configured"
             )
             if runs_root and command != "analyze":
-                extra = [*result.get("train_overrides", []), f"paths.runs={runs_root}"]
-                _, run_dir, _, _, _ = runner.plan(config, cell, seed, False, extra)
+                tag, _ = runner.training_args(config, cell, seed, False, [])
+                run_dir = runs_root / "checkpoints" / tag
                 state = "candidate, unverified" if run_dir.exists() else "missing"
             print(f"  {cell}, seed {seed}: {state}")
     folder = args.archive or args.records
