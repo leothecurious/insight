@@ -1,20 +1,16 @@
 """Measure the native decision readout on the fixed development bank."""
 
-import hashlib
 import json
 from pathlib import Path
 
 import numpy as np
-import stable_worldmodel as swm
 import torch
 from omegaconf import OmegaConf
 
 from insight.data import reversals as bank
-from insight.data.build import build
-from insight.data.frames import frame_columns
 from insight.envs import dino
-from insight.metrics import data, reversals
-from insight.metrics.latents import Latents, extract
+from insight.metrics import reversals
+from insight.metrics.dino_readout import extract_windows
 from insight.provenance import digest
 
 CASE_HASH = "55fe31a67b4575d58de1c1b35e9531bbf48aafc700aded1064ebbf84c12dc1fa"
@@ -42,53 +38,16 @@ def prepare_projector(run_dir, checkpoint, data_root, *, batch_size=8, device="c
     ):
         raise ValueError("checkpoint does not use the registered capped lamp-off configuration")
     cfg.data.dataset.cache_dir = str(data_root)
-    train, val = build(cfg.data, cfg.seed, [str(p) for p in files])
-    columns = frame_columns(cfg.data.frames, cfg.data.ids, cfg.data.frames.get("nuisance"))
-    windows = OmegaConf.create(
-        {
-            "frames": 4,
-            "min_frames": 4,
-            "n_train": 5000,
-            "n_val": 1000,
-            "start": "any_start",
-            "precision": "fp32",
-            "shuffled": True,
-            "rollout": False,
-            "batch_size": batch_size,
-            "num_workers": 0,
-        }
-    )
-    loader, target, episode, is_train = data.windows_loader(
-        train, val, columns, cfg.data.measure, windows, 0
-    )
-    window_hash = hashlib.sha256(
-        json.dumps([d.windows for d in loader.dataset.datasets]).encode()
-    ).hexdigest()
-    if window_hash != WINDOW_HASH:
-        raise ValueError("decision calibration windows do not match")
-    model = (
-        swm.wm.utils.load_pretrained(
-            f"{run_dir.name}/{checkpoint.name}", cache_dir=str(run_dir.parent.parent)
-        )
-        .to(device)
-        .eval()
-        .requires_grad_(False)
-    )
-    ds = data.side(train)[0]
-    roller = reversals.Roller(
-        model, ds.gpu_transform, ds.transform, OmegaConf.to_container(cfg.data.ids), device, 16
-    ).for_condition("off")
-    features = extract(model, loader, roller.transform, "fp32", embedding="projector")
-    names = [t.name for t in cfg.data.measure.targets]
-    lat = Latents(
-        **features,
-        target=torch.from_numpy(target),
-        episode=torch.from_numpy(episode),
-        train=torch.from_numpy(is_train),
-        target_names=names,
-        target_angle=[False] * len(names),
-        target_group=[None] * len(names),
+    lat, _, roller = extract_windows(
+        cfg,
+        run_dir,
+        checkpoint,
+        files,
+        device=device,
+        batch_size=batch_size,
+        roller_batch=16,
         embedding="projector",
+        windows_sha256=WINDOW_HASH,
     )
     heads, r2 = reversals.fit_readouts(lat, 2000, seed=0)
     return roller, heads, r2

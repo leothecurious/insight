@@ -49,3 +49,13 @@ Place the lamp-off recorded `dino_train.h5` and `dino_val.h5` in `<paths.data>/d
 The study's standard measurement uses development only. The H/P height and safe-choice endpoints use a separate reviewed measurement procedure and release gates.
 
 Without `seed=<n>`, running a cell by hand uses the first listed seed, here 1. The development measurement also needs `dino_probe.h5` and `dino_bank.npz` in the configured datasets directory, alongside the validation file. The probe is fitted on the probe file and the development bank selects the reversal families.
+
+## Reproduce a result
+
+Named results select a comparison from study cells. For a verified local archive, run
+`uv run scripts/study.py analyze dino_idm_gain --archive /path/to/records`. Other result names are
+`sigreg_sensitivity`, `grounded_gain`, `decision`, `e5_effect`, `feature_panel`, and `pilot`.
+`--published` uses a pinned release when available. `measure` starts from verified weights;
+`reproduce` checks the fixed inputs before training missing fits and measuring them. Decision and
+E5 use separate development case banks; E5 also requires `e5/folds.txt` alongside its case file.
+Input locations, outputs, cost and exact commands are in [study checks](study_checks.md#named-result-replay).

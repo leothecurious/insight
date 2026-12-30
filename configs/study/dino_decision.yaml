@@ -38,6 +38,7 @@ results:
       _target_: insight.analysis.decision.render
       _partial_: true
   e5_effect:
+    archive_sha256: 576e12cbede04cb7a3d608a3f645208dddfab12a68008eb5bbff2203f01449e5
     preflight: {_target_: insight.metrics.dino_effect.preflight, _partial_: true}
     cells: [motion_dino_decision, pldm_dino_decision]
     seeds: [2, 3]
