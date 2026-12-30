@@ -76,7 +76,7 @@ below; allow additional time and storage for measurement and checkpoints.
 Pinned local historical manifests are supported for the first six results. The pilot requires
 verified local records. Preview any named result with `--dry-run`; candidates are not verified.
 Tables retain the analysis precision, identify units in their column names, and separate the
-registered comparisons from post hoc sensitivities. `provenance.json` identifies the input
+registered comparisons from post hoc sensitivities. E5 heights are fractions of the jump apex. `provenance.json` identifies the input
 manifest, analysis and available training, measurement and W&B sources; missing historical
 metadata is null. Output is staged atomically. Existing matching output is reused without
 rewriting its provenance. Research training uses live W&B; offline replay does not.

@@ -219,9 +219,9 @@ def _effect(analysis, output):
                                 "source": source,
                                 "ceiling_milliunits": ceiling,
                                 "step": step,
-                                "press_height": press,
-                                "wait_height": wait,
-                                "press_minus_wait_height": effect,
+                                "press_height_apex_fraction": press,
+                                "wait_height_apex_fraction": wait,
+                                "press_minus_wait_apex_fraction": effect,
                             }
                         )
             for ceiling_pair, value in row["adjacent"].items():
@@ -242,8 +242,8 @@ def _effect(analysis, output):
                                 "ceiling_pair_milliunits": ceiling_pair,
                                 "step": step,
                                 "source": source,
-                                "mean_effect_difference": mean,
-                                "effect_difference_rmse": rmse,
+                                "mean_effect_difference_apex_fraction": mean,
+                                "effect_difference_rmse_apex_fraction": rmse,
                                 "real_frame_resolved": resolved,
                             }
                         )
@@ -255,9 +255,9 @@ def _effect(analysis, output):
                         "subset": subset,
                         "seed": seed,
                         "metric": metric,
-                        "motion_minus_pldm_rmse": comp["estimate"][i][j],
-                        "history_bootstrap_ci95_lower": comp["lo"][i][j],
-                        "history_bootstrap_ci95_upper": comp["hi"][i][j],
+                        "motion_minus_pldm_rmse_apex_fraction": comp["estimate"][i][j],
+                        "history_bootstrap_ci95_lower_apex_fraction": comp["lo"][i][j],
+                        "history_bootstrap_ci95_upper_apex_fraction": comp["hi"][i][j],
                         "all_eligible": comp["all_eligible"],
                     }
                 )
