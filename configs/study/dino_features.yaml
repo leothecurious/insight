@@ -34,13 +34,13 @@ cells:
     comparator: lewm_dino_capoff
     intent: Pool samples and time for SIGReg.
   hp_h:
-    experiment: dino/hp
+    experiment: dino/latent_contribution
     overrides: [data.dataset.name=train_off.h5, data.split.val.name=val_off.h5]
     recipe: [loss.forward.latent_weight=1.0]
     comparator: hp_p
     intent: Add latent prediction to observation prediction.
   hp_p:
-    experiment: dino/hp
+    experiment: dino/latent_contribution
     overrides: [data.dataset.name=train_off.h5, data.split.val.name=val_off.h5]
     recipe: [loss.forward.latent_weight=0.0]
     comparator: hp_h

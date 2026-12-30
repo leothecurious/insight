@@ -37,11 +37,11 @@ uv run scripts/study.py sweep dino_lamp
 
 ## Dino · Does latent prediction complement observation prediction?
 
-The `dino_hp` study records the three matched seed pairs (1, 2, 3) trained at revision `317b601882e2bbe0eefb1a09d34528240d814642`. H predicts latents and future pixels. P predicts future pixels with SIGReg. Both use pixel weight 10 and SIGReg weight 0.09. Preview the resolved difference without training:
+The `dino_latent_contribution` study records the three matched seed pairs (1, 2, 3) trained at revision `317b601882e2bbe0eefb1a09d34528240d814642`. H predicts latents and future pixels. P predicts future pixels with SIGReg. Both use pixel weight 10 and SIGReg weight 0.09. Preview the resolved difference without training:
 
 ```bash
-uv run scripts/study.py run dino_hp cell=dino_hp_p seed=1 --dry-run
-uv run scripts/study.py run dino_hp cell=dino_hp_h seed=1 --dry-run
+uv run scripts/study.py run dino_latent_contribution cell=dino_pixel_only seed=1 --dry-run
+uv run scripts/study.py run dino_latent_contribution cell=dino_pixel_latent seed=1 --dry-run
 ```
 
 Place the lamp-off recorded `dino_train.h5` and `dino_val.h5` in `<paths.data>/datasets/`. The training and validation files used by the finished fits have SHA-256 `7b60cecbde803d14721b1f423796706307e0d35471eb037b6fdbc686cb98e5e8` and `96254aec39070267efdaeb66e8233d3105d41d185da0943cc512f11b2c33d22c`, respectively. The saved fits used 3,322,880 training windows, 77,088 validation windows and 77,880 updates per fit. Use a separate run directory and tracker identity for any new execution.

@@ -32,7 +32,7 @@ uv run scripts/eval.py run=lewm_tworoom_wood_3072 weights=lewm_tworoom_wood_epoc
 
 ### Capped Dino files
 
-The `dino_hp` and `dino_lamp` studies use 24-step sequences with a per-episode ceiling height. Keep them in a separate `paths.data` from the ordinary files, which share the `dino_train`, `dino_val` and `dino_probe` names:
+The `dino_latent_contribution` and `dino_lamp` studies use 24-step sequences with a per-episode ceiling height. Keep them in a separate `paths.data` from the ordinary files, which share the `dino_train`, `dino_val` and `dino_probe` names:
 
 ```bash
 uv run scripts/collect.py data=dino policy=bernoulli steps=24 chunk=500 \
