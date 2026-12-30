@@ -93,6 +93,38 @@ class MovingTag(CornerSquare):
         return frames
 
 
+class GroundTexture:
+    """Episode-specific Dino ground strip, fixed or shifted by absolute frame index."""
+
+    def __init__(self, scrolling, seed):
+        self.scrolling, self.seed = scrolling, seed
+
+    def texture(self, episode):
+        """Return episode-specific ``(..., 8, 112, 3)`` RGB bytes."""
+        indices = torch.arange(8 * 112 * 3, device=episode.device)
+        values = draw(self.seed, episode.long()[..., None], None, indices) >> 24
+        return values.to(torch.uint8).reshape(*episode.shape, 8, 112, 3)
+
+    def phase(self, episode, step):
+        """Return the starting phase, advanced two pixels per absolute step when scrolling."""
+        phase = draw(self.seed, episode.long(), None, 8 * 112 * 3) % 112
+        return (phase + 2 * step.long()) % 112 if self.scrolling else phase
+
+    def apply(self, frames, texture, phase):
+        """Stamp a texture at a phase, independently supplied for paired comparisons."""
+        if frames.shape[-3:-1] != (112, 112):
+            raise ValueError("GroundTexture requires 112x112 frames")
+        shape = (*frames.shape[:-3], 8, 112, 3)
+        texture = texture.expand(shape)
+        columns = (torch.arange(112, device=frames.device) - phase[..., None]) % 112
+        columns = columns[..., None, :, None].expand(shape)
+        frames[..., 104:112, :, :] = texture.gather(-2, columns).to(frames.dtype)
+        return frames
+
+    def __call__(self, frames, episode, step):
+        return self.apply(frames, self.texture(episode), self.phase(episode, step))
+
+
 class UniformNoise:
     """Blend uniform noise into every frame: ``(o + alpha * 255 * Z) / (1 + alpha)`` with Z in [0, 1).
 

@@ -8,6 +8,7 @@ forward:
   diff_pred_weight: 0.5
   diff_sigreg_weight: 2.0
   mask_tag_diff: false
+  mask_terrain_diff: false
 regularizers:
   sigreg:
     _target_: stable_worldmodel.wm.loss.SIGReg

@@ -1,0 +1,5 @@
+# @package data.frames.nuisance
+terrain:
+  _target_: insight.data.nuisance.GroundTexture
+  scrolling: false
+  seed: ${seed}
