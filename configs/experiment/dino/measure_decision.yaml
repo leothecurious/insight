@@ -1,0 +1,4 @@
+# @package _global_
+# The decision result adapter fits its readout on fixed development windows.
+defaults:
+  - /experiment/dino/measure_development

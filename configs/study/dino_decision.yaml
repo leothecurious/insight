@@ -1,0 +1,30 @@
+# Matched development fits; seed 4 is an exploratory extension.
+seeds: [2, 3, 4]
+
+conditions:
+  off: ['data.frames.kwargs.ceiling=[0.8,0.995]', '+data.frames.kwargs.ceiling_levels=[0.8,0.86,0.95,0.995]', data.frames.kwargs.lamp=null]
+
+cells:
+  motion_dino_decision:
+    experiment: dino/base
+    overrides: ${conditions.off}
+    recipe: [loss=motionjepa, loss.modules.diff_projector.output_dim=192, loss.modules.diff_predictor.diff_dim=192]
+  pldm_dino_decision:
+    experiment: dino/pldm
+    overrides: ${conditions.off}
+    recipe: [loss.forward.idm_weight=0.0]
+
+results:
+  decision:
+    cells: [motion_dino_decision, pldm_dino_decision]
+    seeds: [2, 3, 4]
+    checkpoints: {final: final}
+    measurement:
+      _target_: insight.metrics.decision.measure
+      _partial_: true
+    analysis:
+      _target_: insight.analysis.decision.analyze
+      _partial_: true
+    render:
+      _target_: insight.analysis.decision.render
+      _partial_: true
