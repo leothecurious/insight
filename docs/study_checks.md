@@ -43,3 +43,37 @@ its prediction files with `--archive`; its checksum must match the pinned result
 E5 uses frozen cross-validation folds for the registered command baseline, preserving group
 assignments when equal-sized groups are ordered differently across platforms. The post hoc subset
 refits its folds.
+
+The result commands accept the result name directly, for example:
+
+```bash
+uv run scripts/study.py measure decision --data-root /path/to/data --runs-root /path/to/runs
+uv run scripts/study.py reproduce e5_effect --data-root /path/to/data --runs-root /path/to/runs
+```
+
+Paths below are relative to the data root. Each listed fit is required only if a verified matching
+run is not already present. Training requires a GPU; measurement also needs the specified
+checkpoints and development inputs. The training budget is the number of fits and optimizer steps
+below; allow additional time and storage for measurement and checkpoints.
+
+- `dino_idm_gain`: 12 fits, three seeds in each of four lamp conditions, 77,880 updates per fit;
+  final checkpoints. Training uses `datasets/{train,val}_{replay,coupled}.h5`; measurement uses
+  `datasets/{fit,held}_{replay,coupled}.h5`, rendered with the lamp off. The observed training
+  cost is about 16 GPU-hours in total.
+- `sigreg_sensitivity`: 12 separate fits with SIGReg 2.0, the same steps, files and checkpoints as
+  E3. It applies the E3 rule as a labeled sensitivity.
+- `grounded_gain`: 12 final checkpoints: six original IDM fits shared with E3 and six grounded
+  IDM fits. Each new fit uses the three-epoch recipe; the inputs are the E3 files above.
+- `decision`: six final fits, MotionJEPA and PLDM at seeds 2–4, three epochs each. It needs
+  `datasets/{train,val,fit,held}_off.h5` and `dev.npz` at the data root. Seed 4 is exploratory.
+- `e5_effect`: the four Decision fits at seeds 2–3; it needs `datasets/{train,val,fit,held}_off.h5`
+  and `e5/cases.npz` plus `e5/folds.txt` at the data root. It does not use `dev.npz`.
+- `feature_panel`: nine final fits, seven at seed 1 and two PLDM fits at seed 0, using the
+  configured training recipes. It needs `datasets/{train,val,fit,held}_off.h5`. Its additional
+  seed-1008 initialization uses the verified LeWM configuration and requires no extra fit.
+- `pilot`: four MotionJEPA fits at seed 1, each capped at 5,000 steps; both step 0 and step 5,000
+  checkpoints and their sidecars are required. It needs `datasets/dino_train.h5`,
+  `datasets/dino_probe.h5` and `datasets/dino_val.h5`; see the [tag pilot](tag_pilot.md).
+
+Pinned local historical manifests are supported for the first six results. The pilot requires
+verified local records. No published bundle is configured for these results.
