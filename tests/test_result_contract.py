@@ -179,6 +179,6 @@ def test_result_preview_does_not_create_checkpoint_directories(tmp_path, capsys)
     results.preview("reproduce", config, name, result, args, study)
     output = capsys.readouterr().out
     assert "datasets/dino_probe.h5: missing" in output
-    assert "motion_dino_tagpilot_dynamic, seed 1: missing" in output
+    assert "motion_dino_tagpilot_dynamic, seed 1: missing run" in output
     assert not args.runs_root.exists()
     assert not args.records.exists()

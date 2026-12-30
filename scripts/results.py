@@ -361,6 +361,39 @@ def add_arguments(parser):
     parser.add_argument("--output", type=Path)
 
 
+def preview_fit(run_dir, result, fallback_weights):
+    if not run_dir.is_dir():
+        return "missing run"
+    missing = [
+        name
+        for name in ("train.ok", "provenance.jsonl", "revision", "config.yaml", "config.json")
+        if not (run_dir / name).is_file()
+    ]
+    if not (run_dir / "study_train.json").is_file():
+        if (run_dir / "study_launch.json").is_file():
+            missing.append("study_train.json (recovery evidence present)")
+        else:
+            missing.append("study_train.json")
+    final_file = run_dir / "final_checkpoint.txt"
+    final = fallback_weights
+    if final_file.is_file():
+        final = final_file.read_text().strip()
+        if not final or Path(final).name != final:
+            missing.append("valid final_checkpoint.txt")
+            final = fallback_weights
+    for name, selector in result.checkpoints.items():
+        try:
+            checkpoint_files(run_dir, selector, final)
+        except (OSError, ValueError, KeyError, AttributeError):
+            missing.append(f"{name} checkpoint or sidecars")
+    if (
+        any(selector != "final" for selector in result.checkpoints.values())
+        and not (run_dir / "study_checkpoints.json").is_file()
+    ):
+        missing.append("study_checkpoints.json")
+    return "missing " + ", ".join(missing) if missing else "candidate, unverified"
+
+
 def preview(command, config, name, result, args, runner):
     defaults = runner.config("train", []).paths
     data_root = args.data_root or (Path(defaults.data) if defaults.data else None)
@@ -394,9 +427,13 @@ def preview(command, config, name, result, args, runner):
                 "not required for analysis" if command == "analyze" else "runs root not configured"
             )
             if runs_root and command != "analyze":
-                tag, _ = runner.training_args(config, cell, seed, False, [])
+                tag, train_args = runner.training_args(
+                    config, cell, seed, False, list(result.get("train_overrides", []))
+                )
                 run_dir = runs_root / "checkpoints" / tag
-                state = "candidate, unverified" if run_dir.exists() else "missing"
+                cfg = runner.config("train", train_args)
+                weights = runner.filename(cell, cfg.trainer.max_epochs, cfg.trainer.max_epochs)
+                state = preview_fit(run_dir, result, weights)
             print(f"  {cell}, seed {seed}: {state}")
     folder = args.archive or args.records
     print(f"records: {'candidate, unverified' if folder and folder.exists() else 'missing'}")
