@@ -70,6 +70,29 @@ class CornerSquare:
         return frames
 
 
+class MovingTag(CornerSquare):
+    """An episode-coloured tag in two adjacent ground slots of a 112 px Dino frame."""
+
+    def __init__(self, moving, seed):
+        super().__init__(size=5, vary="episode", seed=seed)
+        self.moving = moving
+
+    def side(self, episode, step):
+        """The episode's initial side, toggled on each absolute step when moving."""
+        side = draw(self.seed, episode.long(), None, 3) & 1
+        return (side + step.long()) % 2 if self.moving else side
+
+    def __call__(self, frames, episode, step):
+        if frames.shape[-3:-1] != (112, 112):
+            raise ValueError("MovingTag requires 112x112 frames")
+        side = self.side(episode, step)[..., None, None, None]
+        colour = self.colour(episode)[..., None, None, :].to(frames.dtype)
+        for i, start in enumerate((44, 49)):
+            slot = frames[..., 106:111, start : start + 5, :]
+            slot.copy_(torch.where(side == i, colour, slot))
+        return frames
+
+
 class UniformNoise:
     """Blend uniform noise into every frame: ``(o + alpha * 255 * Z) / (1 + alpha)`` with Z in [0, 1).
 

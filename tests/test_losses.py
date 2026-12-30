@@ -558,3 +558,22 @@ def test_flat_sigreg_pools_all_frames_for_plain_and_inverse_lewm():
             torch.manual_seed(42)
             expected = module.sigreg(expected_grouping)
             torch.testing.assert_close(output["sigreg_loss"], expected)
+
+
+def test_motionjepa_tag_ablation_masks_only_difference_encoder_input():
+    """A misplaced mask can silently remove scene motion or leave tag motion in the target."""
+    module, batch, _, forward = loss_module(
+        "+experiment=dino/base", "loss=motionjepa", "loss.forward.mask_tag_diff=true"
+    )
+    batch["pixels"] = torch.randn(2, 4, 3, 112, 112)
+    original = batch["pixels"].clone()
+    inputs = []
+    hook = module.diff_encoder.register_forward_pre_hook(
+        lambda _, args: inputs.append(args[0].clone())
+    )
+    forward(module, batch, "fit")
+    hook.remove()
+    expected = (original[:, 1:] - original[:, :-1]).flatten(0, 1)
+    expected[..., 106:111, 44:54] = 0
+    torch.testing.assert_close(inputs[0], expected)
+    torch.testing.assert_close(batch["pixels"], original)
