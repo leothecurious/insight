@@ -268,10 +268,19 @@ def test_archive_pin_and_provenance_use_the_verified_manifest_bytes(tmp_path):
     manifest = {"identity": results.identity(config, result), "kind": "archived", "records": {}}
     path = tmp_path / "manifest.json"
     path.write_text(json.dumps(manifest))
-    expected = hashlib.sha256(path.read_bytes()).hexdigest()
-    envelope, records, checksum = results.read_records(
-        config, result, tmp_path, allow_archive=True, pin=expected
-    )
+    raw = path.read_bytes()
+    expected = hashlib.sha256(raw).hexdigest()
+    with patch.object(Path, "read_bytes", side_effect=[raw, b"{}"]) as read:
+        envelope, records, checksum = results.read_records(
+            config, result, tmp_path, allow_archive=True, pin=expected
+        )
+        read.assert_called_once()
     assert envelope == manifest and records == {} and checksum == expected
     with pytest.raises(ValueError, match="archive manifest checksum"):
         results.read_records(config, result, tmp_path, allow_archive=True, pin="0" * 64)
+
+
+def test_empty_cache_override_uses_working_directory():
+    from insight.provenance import cache_path
+
+    assert cache_path("", "datasets") == Path("datasets")
