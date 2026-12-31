@@ -7,6 +7,9 @@ import numpy as np
 
 CASE_HASH = "55fe31a67b4575d58de1c1b35e9531bbf48aafc700aded1064ebbf84c12dc1fa"
 WINDOW_HASH = "1e2a660ee0da6d4f51cadee90ea0fcc62c8e18a59e5875aace0bd9a5e5246d70"
+TOLERANCE = 1e-6
+# Worlds that differ only in the named factor.
+FACTOR_PAIRS = {"position": ((0, 2), (1, 3)), "speed": ((0, 1), (2, 3))}
 
 
 def _points(hits, risk):
@@ -28,6 +31,61 @@ def _points(hits, risk):
             "speed_pairs": int(sum(right[:, p].all(axis=1).sum() for p in ((0, 1), (2, 3)))),
         },
     }
+
+
+def family_diagnostics(risk, hits):
+    """Paired outcomes of each four-world family, one ``(n,)`` array per metric.
+
+    ``risk`` and ``hits`` are ``(n, 4, 2)``: the two candidate schedules in four worlds. ``response`` (the risk gap
+    moves toward the new winner between two worlds) and ``switch`` (both worlds ranked right) are the directional
+    response and paired success of JEPA's Last Exam (arXiv 2612.45727), section 3.2, averaged over the two pairs of a
+    factor. ``shared_gap`` extends the offset condition of its section 3.3 from one pair to the whole family: with
+    ``m = P(hit|B) - P(hit|A)``, it is the smallest ``m`` where A wins minus the largest where B wins, and one offset
+    ``b`` ranks all four worlds right only if it exceeds twice the tolerance. ``solved``, ``recoverable`` and
+    ``unresolved`` partition the families. The offset is placed using the true winners, so ``recoverable`` is an
+    oracle-assisted diagnostic and not a score a model reaches.
+    """
+    from insight.metrics.reversals import correct, margin
+
+    hits = hits.astype(bool)
+    if not (hits.sum(axis=-1) == 1).all():
+        raise ValueError("each world needs exactly one losing schedule")
+    gap = margin(risk, hits)
+    right, tied = correct(risk, hits, TOLERANCE)
+    a_wins = hits[..., 1]
+    points = _points(hits, risk)
+    values = {
+        "strict": points["strict"],
+        "accuracy": right.mean(axis=1),
+        "ties": tied.mean(axis=1),
+        "heart_loss": points["fair"],
+    }
+    for factor, pairs in FACTOR_PAIRS.items():
+        first, second = np.asarray(pairs).T
+        if not (a_wins[:, first] != a_wins[:, second]).all():
+            raise ValueError(f"the winner does not reverse with {factor}")
+        movement = gap[:, first] + gap[:, second]
+        response = movement > TOLERANCE
+        switch = right[:, first] & right[:, second]
+        values[f"movement_{factor}"] = movement.mean(axis=1)
+        values[f"response_{factor}"] = response.mean(axis=1)
+        values[f"switch_{factor}"] = switch.mean(axis=1)
+        values[f"response_without_switch_{factor}"] = (response & ~switch).mean(axis=1)
+    shared = np.where(a_wins, gap, np.inf).min(axis=1) + np.where(a_wins, np.inf, gap).min(axis=1)
+    solved = right.all(axis=1)
+    recoverable = ~solved & (shared > 2 * TOLERANCE)
+    values["shared_gap"] = shared
+    values["solved"] = solved.astype(float)
+    values["recoverable"] = recoverable.astype(float)
+    values["unresolved"] = (~solved & ~recoverable).astype(float)
+    return values
+
+
+def template_interval(values, templates, draws):
+    """95% interval of the family mean of ``values`` under draws ``(draws, templates)`` of whole templates."""
+    _, inverse, sizes = np.unique(templates, return_inverse=True, return_counts=True)
+    sums = np.bincount(inverse, weights=values)
+    return np.quantile(sums[draws].sum(axis=1) / sizes[draws].sum(axis=1), [0.025, 0.975]).tolist()
 
 
 def _summarize(items, templates, draws):
@@ -156,10 +214,21 @@ def analyze(*, records):
                 sensitivity[name] = {**fields, "model": sensitivity_model[crossed]}
     templates = reference["template"][reference["kind"] == 0]
     draws = np.random.default_rng(20261229).integers(0, 39, size=(10000, 39))
+    diagnostics = {
+        name: {
+            metric: {
+                "estimate": float(values.mean()),
+                "ci95": template_interval(values, templates, draws),
+            }
+            for metric, values in family_diagnostics(fields["model"], fields["hits"]).items()
+        }
+        for name, fields in eligible.items()
+    }
     return {
         "gates": gates,
         "original": _summarize(eligible, templates, draws),
         "ranking_sensitivity_post_hoc": _summarize(sensitivity, templates, draws),
+        "diagnostics": diagnostics,
         "bootstrap": {"seed": 20261229, "draws": 10000, "templates": 39},
         "seed_4": "exploratory extension",
     }
@@ -184,6 +253,18 @@ def write_tables(name, analysis, output):
             }
         )
     _write(output / "decision-eligibility.csv", list(gates[0]), gates)
+    diagnostics = [
+        {
+            "model_seed": model,
+            "metric": metric,
+            "estimate": data["estimate"],
+            "template_bootstrap_ci95_lower": data["ci95"][0],
+            "template_bootstrap_ci95_upper": data["ci95"][1],
+        }
+        for model, metrics in sorted(analysis["diagnostics"].items())
+        for metric, data in metrics.items()
+    ]
+    _write(output / "decision-diagnostics.csv", list(diagnostics[0]), diagnostics)
     scores, pairs = [], []
     for rule in ("original", "ranking_sensitivity_post_hoc"):
         for model, data in sorted(analysis[rule]["rows"].items()):
