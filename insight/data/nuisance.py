@@ -148,6 +148,29 @@ class GroundLight:
         return frames
 
 
+class Tint:
+    """One faint colour offset over the whole image per episode, held or flipped in sign every frame.
+
+    Each episode draws a whole number of levels per channel, uniform from ``-levels`` to ``levels``, and a
+    starting sign, so a single frame has the same distribution whether the tint flickers or not. Scene
+    values are first limited to ``[levels, 255 - levels]``, which keeps the offset equal at every pixel.
+    """
+
+    def __init__(self, flicker, levels, seed):
+        self.flicker, self.levels, self.seed = flicker, levels, seed
+
+    def __call__(self, frames, episode, step):
+        channels = torch.arange(3, device=episode.device)
+        offset = draw(self.seed, episode.long()[..., None], None, channels)
+        offset = offset % (2 * self.levels + 1) - self.levels
+        side = draw(self.seed, episode.long(), None, 3) & 1
+        if self.flicker:
+            side = (side + step.long()) % 2
+        offset = (offset * (1 - 2 * side)[..., None]).to(torch.int16)
+        scene = frames.clamp(self.levels, 255 - self.levels)
+        return (scene + offset[..., None, None, :]).to(frames.dtype)
+
+
 class UniformNoise:
     """Blend uniform noise into every frame: ``(o + alpha * 255 * Z) / (1 + alpha)`` with Z in [0, 1).
 
