@@ -9,7 +9,7 @@ import torch
 
 from insight.data import reversals as bank_lib
 from insight.envs import dino as d
-from insight.metrics.reversals import Roller
+from insight.metrics.reversals import Roller, display, fresh_press_context
 
 
 def _decode(decoder, latent, device, batch_size):
@@ -118,8 +118,9 @@ def measure_decoded_feedback(
     output=None,
     unique_output=False,
     provenance=None,
+    lamp="off",
 ):
-    """Save aligned native and image-feedback embeddings for capped lamp-off Dino cases.
+    """Save aligned native and image-feedback embeddings for capped Dino cases.
 
     This is an evidence export used by the grounding comparison. It deliberately
     leaves readout fitting and model-to-model analysis to downstream scripts.
@@ -139,6 +140,8 @@ def measure_decoded_feedback(
         raise ValueError("decoded feedback families must be positive")
     if batch_size <= 0:
         raise ValueError("decoded feedback batch_size must be positive")
+    if lamp not in ("off", "coupled", "replay"):
+        raise ValueError(f"unknown lamp {lamp}")
     part = bank_lib.section(bank, "decision_capped")
     split_id = bank_lib.SPLITS.index(split)
     keep = (part["split"] == split_id) & (part["kind"] == bank_lib.KINDS.index("crossed"))
@@ -155,7 +158,7 @@ def measure_decoded_feedback(
     if not keep.any():
         raise ValueError("no capped decision families match the requested split")
     condition_roller = Roller(model, transform, normalize, ids, device, batch_size).for_condition(
-        "off"
+        lamp
     )
     decoder = decoder.to(device).eval().requires_grad_(False)
     model = model.to(device).eval().requires_grad_(False)
@@ -223,11 +226,25 @@ def measure_decoded_feedback(
     for i in np.flatnonzero(keep):
         context = torch.as_tensor(part["ctx"][i])
         own = np.repeat(part["ctx_actions"][i][None], context.shape[0], axis=0)
+        donor = np.repeat(part["donor"][i, :2][None], context.shape[0], axis=0)
+        context = display(context, own, donor, lamp)
         endpoint = np.asarray(part["endpoint"][i])
         candidates = torch.as_tensor(
             np.repeat(part["schedules"][i, :, : int(endpoint)][None], context.shape[0], axis=0)
         )
         actual = _render(condition_roller, part["end"][i])
+        if lamp != "off":
+            end = torch.as_tensor(part["end"][i])
+            before = torch.zeros_like(end)
+            rows = torch.stack((before, end), dim=-2)
+            shown = part["schedules"][i, :, int(endpoint) - 1]
+            donor_end = part["donor"][i, int(endpoint) + 1]
+            actual = _render(
+                condition_roller,
+                display(rows, shown[..., None], np.full((*shown.shape, 1), donor_end), lamp)[
+                    ..., 1, :
+                ],
+            )
         save_case(
             "decision",
             i,
@@ -258,7 +275,7 @@ def measure_decoded_feedback(
         "split": split,
         "families": selected.tolist(),
         "decision_kind": "crossed",
-        "lamp": "off",
+        "lamp": lamp,
         "records": records,
     }
     if sections == "choice":
@@ -268,6 +285,8 @@ def measure_decoded_feedback(
         for i in press_indices:
             context = torch.as_tensor(press["ctx"][i])
             own = np.repeat(press["ctx_actions"][i][None], context.shape[0], axis=0)
+            donor = np.repeat(press["donor"][i, :2][None], context.shape[0], axis=0)
+            context = display(context, own, donor, lamp)
             step = int(np.max(press["step"][i]))
             jump = press["base"][i].copy()
             jump[np.arange(jump.shape[0]), press["step"][i] - 1] = 1
@@ -294,6 +313,20 @@ def measure_decoded_feedback(
             )
             fresh_context = fresh.reshape(-1, *fresh.shape[2:])
             fresh_own = torch.as_tensor(press["fresh_actions"][i]).repeat(fresh.shape[0], 1)
+            if lamp != "off":
+                one = {key: value[i : i + 1] for key, value in press.items()}
+                fresh_context, fresh_own = fresh_press_context(one, lamp)
+                fresh_actual = _render(condition_roller, fresh_context).reshape(
+                    *fresh.shape[:2], *fresh_actual.shape[2:]
+                )
+                actions = np.tile(np.array([1, 0]), fresh.shape[0] * fresh.shape[1])
+                donor_steps = press["donor"][i, press["step"][i] + 1]
+                donor_end = np.tile(np.repeat(donor_steps, 2), fresh.shape[0])
+                rows = torch.stack((before, after), dim=1)
+                after_actual = _render(
+                    condition_roller,
+                    display(rows, actions[:, None], donor_end[:, None], lamp)[:, 1],
+                ).reshape(*fresh.shape[:2], 2, *fresh_actual.shape[3:])
             fresh_candidates = torch.tensor([[[1], [0]]], dtype=torch.long).repeat(
                 fresh_context.shape[0], 1, 1
             )

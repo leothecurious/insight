@@ -519,8 +519,8 @@ def original_press_embeddings(roller, part, condition):
     return emb.reshape(n, w, s, 2, -1)
 
 
-def fresh_press_embeddings(roller, part, condition):
-    """Embeddings after press and wait from the fresh context: ``(n, world, stratum, 2, D)``."""
+def fresh_press_context(part, condition):
+    """Align the lamp on each fresh history, including its first frame."""
     n, w, s = part["height"].shape[:3]
     donor = _flat_worlds(part["donor"], w)
     at = _flat_worlds(part["step"], w) - 1
@@ -542,6 +542,13 @@ def fresh_press_embeddings(roller, part, condition):
         ctx[:, 0, d.LAMP] = torch.as_tensor(
             np.broadcast_to(first[:, None, :], (n, w, s)).reshape(-1).copy()
         )
+    return ctx, own
+
+
+def fresh_press_embeddings(roller, part, condition):
+    """Embeddings after press and wait from the fresh context: ``(n, world, stratum, 2, D)``."""
+    n, w, s = part["height"].shape[:3]
+    ctx, own = fresh_press_context(part, condition)
     once = np.tile(np.array([[[1], [0]]], np.uint8), (len(own), 1, 1))
     return roller.rollout(ctx, own, once)[:, :, 3].copy().reshape(n, w, s, 2, -1)
 

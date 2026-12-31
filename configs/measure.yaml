@@ -74,6 +74,7 @@ decoded_feedback: null
 # families: null
 # batch_size: 8
 # output: null
+# display: off # off | coupled | replay
 
 tag_size: 5 # corner tag of the pair metric and the colour probe; a run trained with a tag uses its own size
 

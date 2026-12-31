@@ -332,8 +332,6 @@ def measure_decoded_feedback(
         raise ValueError("decoded_feedback requires frameskip=1")
     if train.wm.get("history_size") != 3 or train.model.predictor.get("num_frames") != 3:
         raise ValueError("decoded_feedback requires three-frame LeWM history")
-    if (train.data.frames.kwargs or {}).get("lamp") not in (None, "off"):
-        raise ValueError("decoded_feedback only supports lamp-off training frames")
     from insight.metrics.decoded_feedback import measure_decoded_feedback as export_feedback
 
     decoder_path = weights_path.parent / "decoder" / weights_path.name
@@ -345,8 +343,9 @@ def measure_decoded_feedback(
         / f"{cfg.decoded_feedback.bank}.npz"
     )
     bank_data, bank_provenance = load_decoded_feedback_bank(bank_path, sections)
+    lamp = cfg.decoded_feedback.get("display", "off")
     checked = ("decision",) if sections == "choice" else ("decision", "press")
-    if reversals.check_frames(train.data.frames, ["off"], bank_data, sections=checked) != "capped":
+    if reversals.check_frames(train.data.frames, [lamp], bank_data, sections=checked) != "capped":
         raise ValueError("decoded_feedback requires capped Dino training frames")
     return export_feedback(
         model,
@@ -362,6 +361,7 @@ def measure_decoded_feedback(
         batch_size=cfg.decoded_feedback.batch_size,
         output=Path(cfg.decoded_feedback.output or weights_path.parent / "decoded_feedback"),
         unique_output=not bool(cfg.decoded_feedback.output),
+        lamp=lamp,
         provenance={
             "model_sha256": checkpoint_hash,
             "decoder_sha256": digest(decoder_path),
