@@ -4,10 +4,11 @@ Following stable-envs' ``examples/lewm/state_render.py``, fill State fields from
 call ``env.render(state)``, or ``env.render_float(state)`` for a float spec, as a stable-pretraining
 GPU transform. Each leaf of the frame spec maps a range of a dataset column to one State field. During
 training, stable-pretraining calls this transform after batch transfer; the overlays of
-``spec["nuisance"]`` are drawn on the rendered frames.
+``spec["nuisance"]`` are drawn on the rendered frames, except those with a ``variation`` method, which
+the renderer draws.
 """
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 import hydra
 import stable_envs as snv
@@ -33,12 +34,16 @@ class Frames(nn.Module):
     Fields not named in ``spec["leaves"]`` keep their ``env.reset(seed=0)`` values, and the fields in
     ``spec["zero"]`` are cleared. ``spec`` is a plain container. The overlays of ``spec["nuisance"]``,
     applied in order, read the dataset's ``ids`` columns (``{"episode": name, "step": name}``) of the batch.
+    An overlay with a ``variation`` method does not change finished frames: what it returns for the episode
+    ids is the ``variation`` argument of the render call.
     ``spec["steady_difference"]`` names overlays to leave out of a second drawing of the same rows,
     ``batch["difference_pixels"]``, which MotionJEPA's difference encoder then reads in place of ``pixels``.
     A batch with ``inverse_state``, a second version of the ``state`` column, also gets those rows drawn
     as ``batch["inverse_pixels"]``.
     With ``spec["float"]`` the env's ``render_float`` draws, so frames are never rounded to uint8, and an
     overlay may take ``pixels`` past 1.
+    ``spec["steady_difference"]`` may also be a mapping, which gives each named overlay config arguments to
+    override in the second drawing, such as ``{camera: {rate: 0}}``; a null entry leaves the overlay out.
     """
 
     def __init__(self, spec, ids):
@@ -47,17 +52,34 @@ class Frames(nn.Module):
         self.ids = ids
         overlays = {k: hydra.utils.instantiate(c) for k, c in (spec.get("nuisance") or {}).items()}
         self.nuisance = list(overlays.values())
-        left_out = spec.get("steady_difference")
-        if left_out is None:
-            left_out = ()
-        if isinstance(left_out, str) or not isinstance(left_out, Sequence):
-            raise TypeError("steady_difference must be a sequence of configured nuisance names")
-        if any(not isinstance(name, str) or name not in overlays for name in left_out):
-            raise ValueError("steady_difference must contain only configured nuisance names")
-        self.steady = [v for k, v in overlays.items() if k not in left_out] if left_out else None
+        self.steady = self._steady(overlays)
         self.leaves = [(v["leaf"], v["column"], *v["columns"]) for v in spec["leaves"].values()]
         self._env = self._template = None
         self._states = {}
+
+    def _steady(self, overlays):
+        """The overlays of the second drawing, or None without one."""
+        changes = self.spec.get("steady_difference")
+        if changes is None:
+            return None
+        if not isinstance(changes, Mapping):
+            if isinstance(changes, str) or not isinstance(changes, Sequence):
+                raise TypeError("steady_difference must be a sequence or mapping of nuisance names")
+            changes = dict.fromkeys(changes)
+        if any(not isinstance(name, str) or name not in overlays for name in changes):
+            raise ValueError("steady_difference must contain only configured nuisance names")
+        if any(v is not None and not isinstance(v, Mapping) for v in changes.values()):
+            raise TypeError("steady_difference values must be null or arguments to override")
+        if not changes:
+            return None
+        steady = []
+        for name, overlay in overlays.items():
+            if name not in changes:
+                steady.append(overlay)
+            elif changes[name] is not None:
+                config = self.spec["nuisance"][name]
+                steady.append(hydra.utils.instantiate(config, **changes[name]))
+        return steady
 
     def __getstate__(self):
         # gymnasium deep-copies env kwargs (Wrapper.spec); drop the live env from copies.
@@ -96,10 +118,17 @@ class Frames(nn.Module):
         for leaf in self.spec.get("zero") or ():
             get_field(state, leaf).zero_()
         render = env.render_float if self.spec.get("float") else env.render
-        frames = render(state, size=self.spec["size"])
+        overlays = self.nuisance if overlays is None else overlays
+        variation = {}
+        for overlay in overlays:
+            if hasattr(overlay, "variation"):
+                variation |= overlay.variation(batch[self.ids["episode"]])
+        options = {"variation": variation} if variation else {}
+        frames = render(state, size=self.spec["size"], **options)
         frames = rearrange(frames, "(b t) h w c -> b t h w c", b=b)
-        for overlay in self.nuisance if overlays is None else overlays:
-            frames = overlay(frames, batch[self.ids["episode"]], batch[self.ids["step"]])
+        for overlay in overlays:
+            if not hasattr(overlay, "variation"):
+                frames = overlay(frames, batch[self.ids["episode"]], batch[self.ids["step"]])
         return frames
 
     def columns(self, state):

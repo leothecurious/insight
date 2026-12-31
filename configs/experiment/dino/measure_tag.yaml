@@ -1,5 +1,6 @@
 # @package _global_
-# Native-display readout on ordinary Dino. The reversal bank assumes unmodified frames.
+# Linear readout of dino height and cactus position (scene state) from frames drawn with the run's own
+# display. The reversal bank assumes unmodified frames.
 windows:
   frames: 2
   min_frames: 2

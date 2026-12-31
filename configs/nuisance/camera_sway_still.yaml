@@ -1,0 +1,7 @@
+# @package data.frames.nuisance
+# Compared with camera_sway: every episode holds one offset of the same distribution.
+camera:
+  _target_: insight.data.nuisance.CameraSway
+  amplitude: 4
+  rate: 0
+  seed: ${seed}

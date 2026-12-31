@@ -1,9 +1,11 @@
 import numpy as np
 import torch
+from hydra import compose, initialize_config_dir
 from omegaconf import OmegaConf
 from torch.utils.data import DataLoader
-from toy import DEVICE, agent_position, build_toy_dot, build_toy_tworoom, draw, rgb
+from toy import CONFIGS, DEVICE, agent_position, build_toy_dot, build_toy_tworoom, draw, rgb
 
+from insight.data.frames import Frames
 from insight.metrics.data import Windows, side, window_targets
 
 
@@ -64,3 +66,29 @@ def test_tworoom_frames_follow_state_rows(tmp_path):
 
     expected = agent_position(batch["ep_idx"].cpu().numpy(), batch["step_idx"].cpu().numpy())
     np.testing.assert_allclose(centroid.cpu().numpy(), expected, atol=1.5)
+
+
+def test_the_held_camera_difference_view_is_the_still_arm(tmp_path):
+    """The stabilized arm's difference view must be the still arm's frames, sky texture included, beside
+    unchanged swaying frames. A dropped texture, another phase or a sway left in would train without error."""
+
+    def draw_dino(*overrides):
+        with initialize_config_dir(str(CONFIGS), version_base=None):
+            cfg = compose("train", overrides=["data=dino", "img_size=112", *overrides])
+        rows = {
+            "state": torch.rand(2, 4, 14, generator=torch.Generator().manual_seed(0)),
+            "episode_idx": torch.tensor([[4] * 4, [9] * 4]),
+            "step_idx": torch.arange(4).expand(2, -1),
+        }
+        return Frames(cfg.data.frames, cfg.data.ids)(rows)
+
+    still = draw_dino("+nuisance=[backdrop,camera_sway_still]")
+    sway = draw_dino("+nuisance=[backdrop,camera_sway]")
+    held = draw_dino(
+        "+nuisance=[backdrop,camera_sway]", "+data.frames.steady_difference={camera: {rate: 0}}"
+    )
+
+    assert torch.equal(held["difference_pixels"], still["pixels"])
+    assert torch.equal(held["pixels"], sway["pixels"])
+    assert not torch.equal(held["pixels"], held["difference_pixels"])
+    assert not torch.equal(still["pixels"], draw_dino("+nuisance=camera_sway_still")["pixels"])

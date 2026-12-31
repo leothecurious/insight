@@ -1,0 +1,39 @@
+# LeWM-Motion on 112 px Dino with capped ceilings and a textured sky, with a still or swaying camera.
+# The stabilized arm sees the swaying frames and takes its differences from the same rows with the camera held.
+# Place the lamp-off capped dino_train.h5, dino_val.h5 and dino_probe.h5 in paths.data.
+
+seeds: [1]
+
+conditions:
+  still: ['+nuisance=[backdrop,camera_sway_still]']
+  sway: ['+nuisance=[backdrop,camera_sway]']
+  stabilized: ['+nuisance=[backdrop,camera_sway]', '+data.frames.steady_difference={camera: {rate: 0}}']
+
+recipe: &motion
+  - loss=motionjepa
+  - loss.modules.diff_projector.output_dim=192
+  - loss.modules.diff_predictor.diff_dim=192
+  - data.frames.kwargs.ceiling=[0.8,0.995]
+  - +data.frames.kwargs.ceiling_levels=[0.8,0.86,0.95,0.995]
+  - checkpoint.steps=[5000,19530]
+  - measure.val=dino/measure_tag
+
+cells:
+  motion_dino_camera_still:
+    experiment: dino/base
+    comparator: motion_dino_camera_sway
+    intent: Hold each episode's camera at one offset.
+    overrides: ${conditions.still}
+    recipe: *motion
+  motion_dino_camera_sway:
+    experiment: dino/base
+    comparator: motion_dino_camera_still
+    intent: Sway the camera in frames and differences.
+    overrides: ${conditions.sway}
+    recipe: *motion
+  motion_dino_camera_stabilized:
+    experiment: dino/base
+    comparator: motion_dino_camera_sway
+    intent: Take the differences with the camera held.
+    overrides: ${conditions.stabilized}
+    recipe: *motion
