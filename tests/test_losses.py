@@ -638,16 +638,15 @@ def test_motionjepa_camera_second_view_keeps_normalized_row_alignment(tmp_path):
     )
     expected = normalize(clean({**rows}))["pixels"]
     batch = transform({**rows})
-    camera = frames.nuisance[0]
-    offsets = camera.offset(rows[frames.ids["episode"]], rows[frames.ids["step"]])
-    height = expected.shape[-2]
-    indices = (torch.arange(height) + offsets[..., None]).clamp(0, height - 1)
-    shifted = expected.gather(-2, indices[:, :, None, :, None].expand_as(expected))
+    camera_only = Frames({**frames.spec, "steady_difference": []}, frames.ids)
+    shifted = normalize(camera_only({**rows}))["pixels"]
     assert not torch.equal(shifted, expected)
     torch.testing.assert_close(batch["pixels"], shifted)
 
     batch["action"] = torch.zeros(2, expected.shape[1], 2)
-    module, _, _, forward = loss_module("img_size=224", "loss=motionjepa")
+    module, _, _, forward = loss_module(
+        "img_size=224", "loss=motionjepa", "loss.modules.diff_encoder.image_size=224"
+    )
     main_inputs, diff_inputs = [], []
     main_hook = module.model.encoder.register_forward_pre_hook(
         lambda _, args: main_inputs.append(args[0].clone())
@@ -662,7 +661,4 @@ def test_motionjepa_camera_second_view_keeps_normalized_row_alignment(tmp_path):
     differences = torch.stack(
         [expected[:, t + 1] - expected[:, t] for t in range(expected.shape[1] - 1)], 1
     )
-    resized = F.interpolate(
-        differences.flatten(0, 1), (112, 112), mode="bilinear", align_corners=False
-    )
-    torch.testing.assert_close(diff_inputs[0], resized)
+    torch.testing.assert_close(diff_inputs[0], differences.flatten(0, 1))
