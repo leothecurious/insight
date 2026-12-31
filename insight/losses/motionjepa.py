@@ -42,7 +42,12 @@ class DiffImageLatentPredictor(nn.Module):
 
 
 def _difference_embeddings(
-    encoder, projector, pixels, mask_tag_diff=False, mask_terrain_diff=False
+    encoder,
+    projector,
+    pixels,
+    mask_tag_diff=False,
+    mask_terrain_diff=False,
+    mask_tint_diff=False,
 ):
     """The ``(B, T - 1, D)`` embeddings of consecutive frames' signed differences, as upstream's
     ``encode_diff``.
@@ -61,6 +66,11 @@ def _difference_embeddings(
         if pixels.shape[-2:] != (112, 112):
             raise ValueError("terrain difference ablation requires 112x112 frames")
         diff[..., 104:112, :] = 0
+    if mask_tint_diff:
+        if pixels.shape[-2:] != (112, 112):
+            raise ValueError("tint difference ablation requires 112x112 frames")
+        # Nothing in the scene moves on the ground strip, so its change is the tint's alone.
+        diff = diff - diff[..., 108:109, :1]
     size = encoder.config.image_size
     if pixels.shape[-1] != size:
         diff = F.interpolate(diff, size=(size, size), mode="bilinear", align_corners=False)
@@ -81,6 +91,7 @@ def motionjepa(
     diff_sigreg_weight: float,
     mask_tag_diff: bool = False,
     mask_terrain_diff: bool = False,
+    mask_tint_diff: bool = False,
 ) -> dict[str, Any]:
     """``lewm``'s loss plus the two difference terms, weighted by the config."""
     output, emb, _ = observed_predictions(self.model, batch, history_size, num_preds)
@@ -92,6 +103,7 @@ def motionjepa(
         batch.get("difference_pixels", batch["pixels"]),
         mask_tag_diff,
         mask_terrain_diff,
+        mask_tint_diff,
     )
     diff_pred = self.diff_predictor(emb[:, :-1], emb[:, 1:])
     output["diff_pred_loss"] = (diff_pred - diff_emb).pow(2).mean()

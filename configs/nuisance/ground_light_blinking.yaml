@@ -1,0 +1,5 @@
+# @package data.frames.nuisance
+ground_light:
+  _target_: insight.data.nuisance.GroundLight
+  blinking: true
+  seed: ${seed}
