@@ -343,7 +343,12 @@ def measure_decoded_feedback(
         / f"{cfg.decoded_feedback.bank}.npz"
     )
     bank_data, bank_provenance = load_decoded_feedback_bank(bank_path, sections)
-    lamp = cfg.decoded_feedback.get("display", "off")
+    lamp = (train.data.frames.kwargs or {}).get("lamp") or "off"
+    requested = cfg.decoded_feedback.get("display")
+    if requested is not None and requested != lamp:
+        raise ValueError(
+            f"decoded_feedback display {requested} does not match training lamp {lamp}"
+        )
     checked = ("decision",) if sections == "choice" else ("decision", "press")
     if reversals.check_frames(train.data.frames, [lamp], bank_data, sections=checked) != "capped":
         raise ValueError("decoded_feedback requires capped Dino training frames")

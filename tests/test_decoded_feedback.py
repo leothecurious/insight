@@ -112,3 +112,19 @@ def test_fresh_history_retains_preceding_lamp():
     np.testing.assert_array_equal(coupled[:, 0, dino.LAMP], [0, 1, 0])
     np.testing.assert_array_equal(replay[:, 0, dino.LAMP], [0, 0, 1])
     np.testing.assert_array_equal(replay[:, 1:, dino.LAMP], [[0, 1], [1, 1], [1, 0]])
+
+
+def test_decision_endpoint_lamp_uses_last_command():
+    from insight.envs import dino
+    from insight.metrics.reversals import displayed_decision_rows
+
+    part = {
+        "endpoint": np.array([2]),
+        "schedules": np.array([[[1, 0], [0, 1]]]),
+        "donor": np.array([[0, 0, 1, 0]]),
+        "end": np.zeros((1, 4, 2, 14)),
+    }
+    coupled = displayed_decision_rows(part, "coupled")[0, :, :, dino.LAMP]
+    replay = displayed_decision_rows(part, "replay")[0, :, :, dino.LAMP]
+    np.testing.assert_array_equal(coupled, np.tile([0, 1], (4, 1)))
+    np.testing.assert_array_equal(replay, np.zeros((4, 2)))

@@ -9,7 +9,13 @@ import torch
 
 from insight.data import reversals as bank_lib
 from insight.envs import dino as d
-from insight.metrics.reversals import Roller, display, fresh_press_context
+from insight.metrics.reversals import (
+    Roller,
+    display,
+    displayed_decision_rows,
+    displayed_real_press_rows,
+    fresh_press_context,
+)
 
 
 def _decode(decoder, latent, device, batch_size):
@@ -232,19 +238,8 @@ def measure_decoded_feedback(
         candidates = torch.as_tensor(
             np.repeat(part["schedules"][i, :, : int(endpoint)][None], context.shape[0], axis=0)
         )
-        actual = _render(condition_roller, part["end"][i])
-        if lamp != "off":
-            end = torch.as_tensor(part["end"][i])
-            before = torch.zeros_like(end)
-            rows = torch.stack((before, end), dim=-2)
-            shown = part["schedules"][i, :, int(endpoint) - 1]
-            donor_end = part["donor"][i, int(endpoint) + 1]
-            actual = _render(
-                condition_roller,
-                display(rows, shown[..., None], np.full((*shown.shape, 1), donor_end), lamp)[
-                    ..., 1, :
-                ],
-            )
+        one = {key: value[i : i + 1] for key, value in part.items()}
+        actual = _render(condition_roller, displayed_decision_rows(one, lamp)[0])
         save_case(
             "decision",
             i,
@@ -308,25 +303,15 @@ def measure_decoded_feedback(
             simulated_height = after[:, d.DINO_Y].numpy().reshape(fresh.shape[0], fresh.shape[1], 2)
             np.testing.assert_allclose(simulated_height, press["height"][i], rtol=0, atol=1e-6)
             actual_hearts = bank_lib.hearts_of(after).numpy().reshape(*fresh.shape[:2], 2)
-            after_actual = _render(condition_roller, after).reshape(
-                *fresh.shape[:2], 2, *fresh_actual.shape[3:]
-            )
+            one = {key: value[i : i + 1] for key, value in press.items()}
+            after_actual = _render(condition_roller, displayed_real_press_rows(one, lamp, True)[0])
             fresh_context = fresh.reshape(-1, *fresh.shape[2:])
             fresh_own = torch.as_tensor(press["fresh_actions"][i]).repeat(fresh.shape[0], 1)
             if lamp != "off":
-                one = {key: value[i : i + 1] for key, value in press.items()}
                 fresh_context, fresh_own = fresh_press_context(one, lamp)
                 fresh_actual = _render(condition_roller, fresh_context).reshape(
                     *fresh.shape[:2], *fresh_actual.shape[2:]
                 )
-                actions = np.tile(np.array([1, 0]), fresh.shape[0] * fresh.shape[1])
-                donor_steps = press["donor"][i, press["step"][i] + 1]
-                donor_end = np.tile(np.repeat(donor_steps, 2), fresh.shape[0])
-                rows = torch.stack((before, after), dim=1)
-                after_actual = _render(
-                    condition_roller,
-                    display(rows, actions[:, None], donor_end[:, None], lamp)[:, 1],
-                ).reshape(*fresh.shape[:2], 2, *fresh_actual.shape[3:])
             fresh_candidates = torch.tensor([[[1], [0]]], dtype=torch.long).repeat(
                 fresh_context.shape[0], 1, 1
             )
