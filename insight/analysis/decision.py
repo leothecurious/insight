@@ -45,8 +45,8 @@ def family_diagnostics(risk, hits):
     ``m = P(hit|B) - P(hit|A)``, it is the smallest ``m`` where A wins minus the largest where B wins, and one offset
     ``b`` ranks all four worlds right only if it exceeds twice the tolerance. ``solved``, ``recoverable`` and
     ``unresolved`` partition the families. The winners alternate, so ``shared_gap`` is the smallest of the four paired
-    gap movements, and ``movement``, their mean, is the same for position and speed. The offset is placed using the true winners, so ``recoverable`` is an
-    oracle-assisted diagnostic and not a score a model reaches.
+    gap movements, and ``movement``, their mean, is the same for position and speed. The offset is placed using the true
+    winners, so ``recoverable`` is an oracle-assisted diagnostic and not a score a model reaches.
     """
     from insight.metrics.reversals import correct, margin
 
