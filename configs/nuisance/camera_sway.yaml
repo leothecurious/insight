@@ -1,0 +1,7 @@
+# @package data.frames.nuisance
+# A swaying camera: the view circles 4 px from centre, two turns per 30 dataset rows.
+camera:
+  _target_: insight.data.nuisance.CameraSway
+  amplitude: 4
+  rate: ${eval:'2 / 30'}
+  seed: ${seed}

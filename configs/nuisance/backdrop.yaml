@@ -1,0 +1,5 @@
+# @package data.frames.nuisance
+# A smooth texture per episode on Dino's sky, behind the scene, so that camera motion shows in the sky.
+backdrop:
+  _target_: insight.data.nuisance.Backdrop
+  seed: ${seed}
