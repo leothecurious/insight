@@ -10,7 +10,7 @@ WINDOW_HASH = "1e2a660ee0da6d4f51cadee90ea0fcc62c8e18a59e5875aace0bd9a5e5246d70"
 TOLERANCE = 1e-6
 # Worlds that differ only in the named factor.
 FACTOR_PAIRS = {"position": ((0, 2), (1, 3)), "speed": ((0, 1), (2, 3))}
-OFFSET_METRICS = ("shared_gap", "recoverable", "unresolved")
+OFFSET_METRICS = ("shared_gap", "solved", "recoverable", "unresolved")
 OFFSET_STATUS = "exploratory, retrospective, oracle-assisted"
 
 
@@ -44,7 +44,8 @@ def family_diagnostics(risk, hits):
     factor. ``shared_gap`` extends the offset condition of its section 3.3 from one pair to the whole family: with
     ``m = P(hit|B) - P(hit|A)``, it is the smallest ``m`` where A wins minus the largest where B wins, and one offset
     ``b`` ranks all four worlds right only if it exceeds twice the tolerance. ``solved``, ``recoverable`` and
-    ``unresolved`` partition the families. The offset is placed using the true winners, so ``recoverable`` is an
+    ``unresolved`` partition the families. The winners alternate, so ``shared_gap`` is the smallest of the four paired
+    gap movements, and ``movement``, their mean, is the same for position and speed. The offset is placed using the true winners, so ``recoverable`` is an
     oracle-assisted diagnostic and not a score a model reaches.
     """
     from insight.metrics.reversals import correct, margin
@@ -62,6 +63,7 @@ def family_diagnostics(risk, hits):
         "ties": tied.mean(axis=1),
         "heart_loss": points["fair"],
     }
+    values["movement"] = gap.sum(axis=1) / 2
     for factor, pairs in FACTOR_PAIRS.items():
         first, second = np.asarray(pairs).T
         if not (a_wins[:, first] != a_wins[:, second]).all():
@@ -69,7 +71,6 @@ def family_diagnostics(risk, hits):
         movement = gap[:, first] + gap[:, second]
         response = movement > TOLERANCE
         switch = right[:, first] & right[:, second]
-        values[f"movement_{factor}"] = movement.mean(axis=1)
         values[f"response_{factor}"] = response.mean(axis=1)
         values[f"switch_{factor}"] = switch.mean(axis=1)
         values[f"response_without_switch_{factor}"] = (response & ~switch).mean(axis=1)
@@ -268,7 +269,18 @@ def write_tables(name, analysis, output):
         for model, metrics in sorted(analysis["diagnostics"].items())
         for metric, data in metrics.items()
     ]
-    _write(output / "decision-diagnostics.csv", list(diagnostics[0]), diagnostics)
+    _write(
+        output / "decision-diagnostics.csv",
+        [
+            "model_seed",
+            "metric",
+            "estimate",
+            "template_bootstrap_ci95_lower",
+            "template_bootstrap_ci95_upper",
+            "status",
+        ],
+        diagnostics,
+    )
     scores, pairs = [], []
     for rule in ("original", "ranking_sensitivity_post_hoc"):
         for model, data in sorted(analysis[rule]["rows"].items()):
