@@ -591,7 +591,9 @@ def test_inverse_view_shows_the_paired_lamp_to_the_inverse_head_alone(tmp_path):
     assert to_pixels is None
     assert (to_view.abs().sum((0, 2, 3, 4)) > 0).all()
     rest = output["pred_loss"] + cfg.loss.forward.sigreg_weight * output["sigreg_loss"]
-    torch.testing.assert_close(output["loss"], rest + 0.25 * output["inverse_loss"])
+    torch.testing.assert_close(
+        output["loss"], rest + cfg.loss.forward.inverse_weight * output["inverse_loss"]
+    )
     to_pixels, to_view = grads(rest, [pixels, view])
     assert to_view is None
     assert (to_pixels.abs().sum((0, 2, 3, 4)) > 0).all()
