@@ -9,7 +9,13 @@ import torch
 
 from insight.data import reversals as bank_lib
 from insight.envs import dino as d
-from insight.metrics.reversals import Roller
+from insight.metrics.reversals import (
+    Roller,
+    display,
+    displayed_decision_rows,
+    displayed_real_press_rows,
+    fresh_press_context,
+)
 
 
 def _decode(decoder, latent, device, batch_size):
@@ -118,8 +124,9 @@ def measure_decoded_feedback(
     output=None,
     unique_output=False,
     provenance=None,
+    lamp="off",
 ):
-    """Save aligned native and image-feedback embeddings for capped lamp-off Dino cases.
+    """Save aligned native and image-feedback embeddings for capped Dino cases.
 
     This is an evidence export used by the grounding comparison. It deliberately
     leaves readout fitting and model-to-model analysis to downstream scripts.
@@ -139,6 +146,8 @@ def measure_decoded_feedback(
         raise ValueError("decoded feedback families must be positive")
     if batch_size <= 0:
         raise ValueError("decoded feedback batch_size must be positive")
+    if lamp not in ("off", "coupled", "replay"):
+        raise ValueError(f"unknown lamp {lamp}")
     part = bank_lib.section(bank, "decision_capped")
     split_id = bank_lib.SPLITS.index(split)
     keep = (part["split"] == split_id) & (part["kind"] == bank_lib.KINDS.index("crossed"))
@@ -155,7 +164,7 @@ def measure_decoded_feedback(
     if not keep.any():
         raise ValueError("no capped decision families match the requested split")
     condition_roller = Roller(model, transform, normalize, ids, device, batch_size).for_condition(
-        "off"
+        lamp
     )
     decoder = decoder.to(device).eval().requires_grad_(False)
     model = model.to(device).eval().requires_grad_(False)
@@ -223,14 +232,17 @@ def measure_decoded_feedback(
     for i in np.flatnonzero(keep):
         context = torch.as_tensor(part["ctx"][i])
         own = np.repeat(part["ctx_actions"][i][None], context.shape[0], axis=0)
+        donor = np.repeat(part["donor"][i, :2][None], context.shape[0], axis=0)
+        context = display(context, own, donor, lamp)
         endpoint = np.asarray(part["endpoint"][i])
         candidates = torch.as_tensor(
             np.repeat(part["schedules"][i, :, : int(endpoint)][None], context.shape[0], axis=0)
         )
-        actual = _render(condition_roller, part["end"][i])
+        one = {key: value[i : i + 1] for key, value in part.items()}
+        actual = _render(condition_roller, displayed_decision_rows(one, lamp)[0])
         save_case(
             "decision",
-            i,
+            part.get("index", np.arange(len(part["family"])))[i],
             context,
             own,
             candidates,
@@ -258,7 +270,7 @@ def measure_decoded_feedback(
         "split": split,
         "families": selected.tolist(),
         "decision_kind": "crossed",
-        "lamp": "off",
+        "lamp": lamp,
         "records": records,
     }
     if sections == "choice":
@@ -268,6 +280,8 @@ def measure_decoded_feedback(
         for i in press_indices:
             context = torch.as_tensor(press["ctx"][i])
             own = np.repeat(press["ctx_actions"][i][None], context.shape[0], axis=0)
+            donor = np.repeat(press["donor"][i, :2][None], context.shape[0], axis=0)
+            context = display(context, own, donor, lamp)
             step = int(np.max(press["step"][i]))
             jump = press["base"][i].copy()
             jump[np.arange(jump.shape[0]), press["step"][i] - 1] = 1
@@ -280,20 +294,17 @@ def measure_decoded_feedback(
                 )
             )
             fresh = torch.as_tensor(press["fresh"][i])
-            fresh_last = fresh[:, :, -1].reshape(-1, fresh.shape[-1])
-            fresh_actual = _render(condition_roller, fresh)
-            before = fresh_last.repeat_interleave(2, dim=0)
-            action = torch.zeros((before.shape[0], 1), dtype=before.dtype)
-            action[::2, 0] = 1.0
-            after = bank_lib.simulate(bank_lib.environment(True), before, action)[:, 0]
-            simulated_height = after[:, d.DINO_Y].numpy().reshape(fresh.shape[0], fresh.shape[1], 2)
+            one = {key: value[i : i + 1] for key, value in press.items()}
+            after = displayed_real_press_rows(one, lamp, True)[0]
+            simulated_height = after[..., d.DINO_Y].numpy()
             np.testing.assert_allclose(simulated_height, press["height"][i], rtol=0, atol=1e-6)
-            actual_hearts = bank_lib.hearts_of(after).numpy().reshape(*fresh.shape[:2], 2)
-            after_actual = _render(condition_roller, after).reshape(
-                *fresh.shape[:2], 2, *fresh_actual.shape[3:]
+            actual_hearts = bank_lib.hearts_of(after).numpy()
+            after_actual = _render(condition_roller, after)
+            fresh_context, fresh_own = fresh_press_context(one, lamp)
+            fresh_images_rendered = _render(condition_roller, fresh_context)
+            fresh_actual = fresh_images_rendered.reshape(
+                *fresh.shape[:2], *fresh_images_rendered.shape[1:]
             )
-            fresh_context = fresh.reshape(-1, *fresh.shape[2:])
-            fresh_own = torch.as_tensor(press["fresh_actions"][i]).repeat(fresh.shape[0], 1)
             fresh_candidates = torch.tensor([[[1], [0]]], dtype=torch.long).repeat(
                 fresh_context.shape[0], 1, 1
             )
@@ -308,7 +319,7 @@ def measure_decoded_feedback(
             )
             save_case(
                 "press",
-                i,
+                press.get("index", np.arange(len(press["family"])))[i],
                 context,
                 own,
                 candidates,

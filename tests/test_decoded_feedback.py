@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 import torch
 from stable_worldmodel.wm.lewm import LeWM
 
@@ -92,3 +93,85 @@ def test_choice_export_does_not_read_or_hash_press(tmp_path):
     assert bank.digest(selected) == bank.digest(
         {"meta": np.array([1]), "decision_capped.split": decision}
     )
+
+
+def test_fresh_history_retains_preceding_lamp():
+    from insight.envs import dino
+    from insight.metrics.reversals import fresh_press_context
+
+    part = {
+        "height": np.zeros((1, 1, 3, 2)),
+        "fresh": np.zeros((1, 1, 3, 3, 14), dtype=np.float32),
+        "fresh_actions": np.zeros((1, 3, 2)),
+        "ctx_actions": np.array([[1, 0]]),
+        "base": np.zeros((1, 3, 4)),
+        "donor": np.array([[0, 1, 1, 0, 1, 0]]),
+        "step": np.array([[1, 2, 3]]),
+    }
+    coupled, _ = fresh_press_context(part, "coupled")
+    replay, _ = fresh_press_context(part, "replay")
+    np.testing.assert_array_equal(coupled[:, 0, dino.LAMP], [0, 1, 0])
+    np.testing.assert_array_equal(replay[:, 0, dino.LAMP], [0, 0, 1])
+    np.testing.assert_array_equal(replay[:, 1:, dino.LAMP], [[0, 1], [1, 1], [1, 0]])
+
+
+@pytest.mark.parametrize("lamp,bits", [("coupled", [0, 1]), ("replay", [0, 0])])
+def test_exported_decision_image_uses_endpoint_lamp(tmp_path, lamp, bits):
+    from pathlib import Path
+
+    import stable_pretraining as spt
+    from omegaconf import OmegaConf
+    from stable_pretraining.data import dataset_stats, gpu_transforms
+
+    from insight.data import reversals as bank
+    from insight.data.frames import Frames
+    from insight.envs import dino
+    from insight.metrics.decoded_feedback import _render, measure_decoded_feedback
+
+    class Decoder(torch.nn.Module):
+        def forward(self, latent):
+            return latent[:, :1, None, None].expand(-1, 3, 112, 112)
+
+    data = bank.build(
+        seed=7, horizon=14, per_template=1, per_press=1, timings=2, stress=0, capped=(True,)
+    )
+    keep = (data["decision_capped.split"] == 0) & (data["decision_capped.kind"] == 0)
+    index = int(np.flatnonzero(keep)[0])
+    endpoint = int(data["decision_capped.endpoint"][index])
+    data["decision_capped.schedules"][index, :, endpoint - 1] = [0, 1]
+    data["decision_capped.donor"][index, endpoint + 1] = 0
+    data = {k: v for k, v in data.items() if k == "meta" or k.startswith("decision_capped.")}
+    config = OmegaConf.load(Path(__file__).parents[1] / "configs/data/dino.yaml")
+    config.frames.size = bank.SIZE
+    ids = OmegaConf.to_container(config.ids)
+    spec = OmegaConf.to_container(config.frames, resolve=True)
+    transform = spt.data.GPUCompose(
+        [
+            Frames(spec, ids),
+            gpu_transforms.GPUNormalize(**dataset_stats.ImageNet, source="pixels", target="pixels"),
+        ],
+        compile=False,
+    )
+    model, _ = _model_and_roller()
+    normalize = lambda batch: {"action": batch["action"].float()}
+    result = measure_decoded_feedback(
+        model,
+        Decoder(),
+        data,
+        transform,
+        normalize,
+        ids,
+        sections="choice",
+        families=1,
+        device="cpu",
+        batch_size=8,
+        output=tmp_path / "export",
+        lamp=lamp,
+    )
+    record = result["records"][0]
+    assert record["index"] == index
+    expected = torch.as_tensor(data["decision_capped.end"][index]).clone()
+    expected[:, :, dino.LAMP] = torch.tensor(bits)
+    roller = Roller(model, transform, normalize, ids, "cpu", 8).for_condition(lamp)
+    with np.load(tmp_path / "export" / record["artifact"], allow_pickle=False) as artifact:
+        np.testing.assert_allclose(artifact["actual_selected"], _render(roller, expected))

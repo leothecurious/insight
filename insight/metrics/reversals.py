@@ -519,8 +519,8 @@ def original_press_embeddings(roller, part, condition):
     return emb.reshape(n, w, s, 2, -1)
 
 
-def fresh_press_embeddings(roller, part, condition):
-    """Embeddings after press and wait from the fresh context: ``(n, world, stratum, 2, D)``."""
+def fresh_press_context(part, condition):
+    """Align the lamp on each fresh history, including its first frame."""
     n, w, s = part["height"].shape[:3]
     donor = _flat_worlds(part["donor"], w)
     at = _flat_worlds(part["step"], w) - 1
@@ -542,6 +542,13 @@ def fresh_press_embeddings(roller, part, condition):
         ctx[:, 0, d.LAMP] = torch.as_tensor(
             np.broadcast_to(first[:, None, :], (n, w, s)).reshape(-1).copy()
         )
+    return ctx, own
+
+
+def fresh_press_embeddings(roller, part, condition):
+    """Embeddings after press and wait from the fresh context: ``(n, world, stratum, 2, D)``."""
+    n, w, s = part["height"].shape[:3]
+    ctx, own = fresh_press_context(part, condition)
     once = np.tile(np.array([[[1], [0]]], np.uint8), (len(own), 1, 1))
     return roller.rollout(ctx, own, once)[:, :, 3].copy().reshape(n, w, s, 2, -1)
 
@@ -556,8 +563,8 @@ def real_press_rows(part, capped):
     )
 
 
-def real_press_embeddings(roller, part, condition, capped):
-    """Embeddings of simulator frames after press and wait: ``(n, world, stratum, 2, D)``."""
+def displayed_real_press_rows(part, condition, capped):
+    """Simulator successors with the lamp aligned to each branch."""
     n, w, s = part["height"].shape[:3]
     donor = _flat_worlds(part["donor"], w)
     at = _flat_worlds(part["step"], w) - 1
@@ -567,7 +574,12 @@ def real_press_embeddings(roller, part, condition, capped):
     after = real_press_rows(part, capped).reshape(-1, 1, 14)
     frames = torch.cat([before[:, None], after], 1)
     frames = display(frames, act, np.repeat(donor[rows, at + 2], 2)[:, None], condition)
-    return roller.encode(frames[:, 1]).reshape(n, w, s, 2, -1)
+    return frames[:, 1].reshape(n, w, s, 2, -1)
+
+
+def real_press_embeddings(roller, part, condition, capped):
+    """Embeddings of simulator frames after press and wait: ``(n, world, stratum, 2, D)``."""
+    return roller.encode(displayed_real_press_rows(part, condition, capped))
 
 
 def _press_effects(roller, part, readout, condition, capped):
@@ -591,6 +603,16 @@ def _press_effects(roller, part, readout, condition, capped):
     }
 
 
+def displayed_decision_rows(part, condition):
+    """Endpoint rows with lamps aligned to their schedules or donor."""
+    last = part["endpoint"][:, None] - 1
+    shown = np.take_along_axis(part["schedules"], last[..., None], -1)[..., 0]
+    other = np.repeat(np.take_along_axis(part["donor"], last + 2, 1), 2, 1)
+    frames = np.repeat(part["end"][:, :, :, None], 2, 3)
+    own_end, donor_end = (np.repeat(x[:, None], 4, 1)[..., None] for x in (shown, other))
+    return display(frames, own_end, donor_end, condition)[..., 1, :]
+
+
 def _decision_risks(roller, part, readout, condition):
     """Loss probabilities ``(n, 4, 2)`` per source, predicted end heights, and drawn pixels changed by the swap."""
     n = len(part["family"])
@@ -607,13 +629,7 @@ def _decision_risks(roller, part, readout, condition):
     endpoint = _flat_worlds(part["endpoint"], 4)
     end = emb[np.arange(n * 4), :, 2 + endpoint].reshape(n, 4, 2, -1)
     copy = np.repeat(emb[:, :1, 2], 2, 1).reshape(n, 4, 2, -1)
-    # The endpoint's lamp shows the last command before it, of the branch itself or of the donor.
-    last = part["endpoint"][:, None] - 1
-    shown = np.take_along_axis(part["schedules"], last[..., None], -1)[..., 0]  # (n, 2)
-    other = np.repeat(np.take_along_axis(part["donor"], last + 2, 1), 2, 1)
-    frames = np.repeat(part["end"][:, :, :, None], 2, 3)  # the lamp lights the second row of a pair
-    own_end, donor_end = (np.repeat(x[:, None], 4, 1)[..., None] for x in (shown, other))
-    real = roller.encode(display(frames, own_end, donor_end, condition)[..., 1, :])
+    real = roller.encode(displayed_decision_rows(part, condition))
     start = bank_lib.hearts_of(torch.as_tensor(part["ctx"][:, :, -1])).numpy()[..., None]
     risks = {
         "model": loss_probability(readout["classifier"], end, start),
