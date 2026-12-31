@@ -2,6 +2,7 @@ from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
 import torch
 import torch.nn.functional as F
 from hydra import compose, initialize_config_dir
@@ -11,6 +12,8 @@ from stable_pretraining.data import dataset_stats, gpu_transforms
 from stable_worldmodel.wm.lewm import LeWM
 from stable_worldmodel.wm.lewm.module import MLP
 from stable_worldmodel.wm.loss import SIGReg
+from torch.utils.data import DataLoader
+from toy import build_toy_tworoom
 
 from insight.data.frames import Frames
 from insight.losses.reconstruction import reconstruction
@@ -598,3 +601,68 @@ def test_motionjepa_tag_ablation_masks_only_difference_encoder_input():
     hook.remove()
     torch.testing.assert_close(inputs[0], clean_diff, rtol=0, atol=0)
     torch.testing.assert_close(batch["pixels"], original)
+
+
+def test_steady_difference_rejects_invalid_nuisance_selection():
+    spec = {
+        "nuisance": {
+            "camera": {
+                "_target_": "insight.data.nuisance.CameraBob",
+                "amplitude": 4,
+                "rate": 0.1,
+                "seed": 0,
+            }
+        }
+    }
+    for selection in ("camera", ["camrea"], [1], {"camera": True}):
+        with pytest.raises((TypeError, ValueError), match="steady_difference"):
+            Frames({**spec, "steady_difference": selection}, {})
+
+
+def test_motionjepa_camera_second_view_keeps_normalized_row_alignment(tmp_path):
+    """The data transform must normalize the unshifted view and route its adjacent differences."""
+    train = build_toy_tworoom(
+        tmp_path,
+        overrides=[
+            "img_size=224",
+            "+nuisance=camera_bob",
+            "+data.frames.steady_difference=[camera]",
+        ],
+    )
+    rows = next(iter(DataLoader(train, batch_size=2)))
+    transform = train.dataset.gpu_transform
+    frames = transform.transforms[0]
+    clean = Frames({**frames.spec, "nuisance": {}, "steady_difference": []}, frames.ids)
+    normalize = gpu_transforms.GPUNormalize(
+        **dataset_stats.ImageNet, source="pixels", target="pixels"
+    )
+    expected = normalize(clean({**rows}))["pixels"]
+    batch = transform({**rows})
+    camera = frames.nuisance[0]
+    offsets = camera.offset(rows[frames.ids["episode"]], rows[frames.ids["step"]])
+    height = expected.shape[-2]
+    indices = (torch.arange(height) + offsets[..., None]).clamp(0, height - 1)
+    shifted = expected.gather(-2, indices[:, :, None, :, None].expand_as(expected))
+    assert not torch.equal(shifted, expected)
+    torch.testing.assert_close(batch["pixels"], shifted)
+
+    batch["action"] = torch.zeros(2, expected.shape[1], 2)
+    module, _, _, forward = loss_module("img_size=224", "loss=motionjepa")
+    main_inputs, diff_inputs = [], []
+    main_hook = module.model.encoder.register_forward_pre_hook(
+        lambda _, args: main_inputs.append(args[0].clone())
+    )
+    diff_hook = module.diff_encoder.register_forward_pre_hook(
+        lambda _, args: diff_inputs.append(args[0].clone())
+    )
+    forward(module, batch, "fit")
+    main_hook.remove()
+    diff_hook.remove()
+    torch.testing.assert_close(main_inputs[0], batch["pixels"].flatten(0, 1))
+    differences = torch.stack(
+        [expected[:, t + 1] - expected[:, t] for t in range(expected.shape[1] - 1)], 1
+    )
+    resized = F.interpolate(
+        differences.flatten(0, 1), (112, 112), mode="bilinear", align_corners=False
+    )
+    torch.testing.assert_close(diff_inputs[0], resized)

@@ -7,6 +7,8 @@ training, stable-pretraining calls this transform after batch transfer; the over
 ``spec["nuisance"]`` are drawn on the rendered frames.
 """
 
+from collections.abc import Sequence
+
 import hydra
 import stable_envs as snv
 import torch
@@ -43,7 +45,13 @@ class Frames(nn.Module):
         self.ids = ids
         overlays = {k: hydra.utils.instantiate(c) for k, c in (spec.get("nuisance") or {}).items()}
         self.nuisance = list(overlays.values())
-        left_out = spec.get("steady_difference") or ()
+        left_out = spec.get("steady_difference")
+        if left_out is None:
+            left_out = ()
+        if isinstance(left_out, str) or not isinstance(left_out, Sequence):
+            raise TypeError("steady_difference must be a sequence of configured nuisance names")
+        if any(not isinstance(name, str) or name not in overlays for name in left_out):
+            raise ValueError("steady_difference must contain only configured nuisance names")
         self.steady = [v for k, v in overlays.items() if k not in left_out] if left_out else None
         self.leaves = [(v["leaf"], v["column"], *v["columns"]) for v in spec["leaves"].values()]
         self._env = self._template = None
