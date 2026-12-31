@@ -68,17 +68,19 @@ def representation_probe(
     ]
     if shuffled:
         y[0] = y[0][rng.permutation(len(y[0]))]
+        y[1] = y[1][rng.permutation(len(y[1]))]
     linear = probes.fit_probe("linear", x[0], y[0])
     linear_prediction = np.asarray(linear.predict(x[2])).reshape(y[2].shape)
     scaler = StandardScaler().fit(x[0])
     scaled = [scaler.transform(part) for part in x]
-    pca = PCA(svd_solver="full").fit(scaled[0])
-    rank = int(np.sum(pca.explained_variance_ > 1e-7 * pca.explained_variance_[0]))
+    pca = PCA(whiten=True, svd_solver="full").fit(scaled[0])
+    tolerance = np.finfo(np.float64).eps * max(scaled[0].shape) * pca.singular_values_[0]
+    rank = int(np.sum(pca.singular_values_ > tolerance))
     if not rank:
         raise ValueError("fit features have no varying directions")
-    pca = PCA(n_components=rank, whiten=True, svd_solver="full").fit(scaled[0])
     scaled = [
-        torch.from_numpy(pca.transform(part).astype(np.float32)).to(device) for part in scaled
+        torch.from_numpy(pca.transform(part)[:, :rank].astype(np.float32)).to(device)
+        for part in scaled
     ]
     ys = StandardScaler().fit(y[0])
     ys_y = [torch.from_numpy(ys.transform(part).astype(np.float32)).to(device) for part in y]
