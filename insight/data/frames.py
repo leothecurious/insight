@@ -4,7 +4,8 @@ Following stable-envs' ``examples/lewm/state_render.py``, fill State fields from
 call ``env.render(state)``, or ``env.render_float(state)`` for a float spec, as a stable-pretraining
 GPU transform. Each leaf of the frame spec maps a range of a dataset column to one State field. During
 training, stable-pretraining calls this transform after batch transfer; the overlays of
-``spec["nuisance"]`` are drawn on the rendered frames.
+``spec["nuisance"]`` are drawn on the rendered frames, except those with a ``variation`` method, which
+the renderer draws.
 """
 
 from collections.abc import Mapping, Sequence
@@ -37,10 +38,10 @@ class Frames(nn.Module):
     ids is the ``variation`` argument of the render call.
     ``spec["steady_difference"]`` names overlays to leave out of a second drawing of the same rows,
     ``batch["difference_pixels"]``, which MotionJEPA's difference encoder then reads in place of ``pixels``.
-    As a mapping it instead gives each named overlay config arguments to override in that drawing, such as
-    ``{camera: {rate: 0}}``, and leaves out an overlay whose entry is null.
     With ``spec["float"]`` the env's ``render_float`` draws, so frames are never rounded to uint8, and an
     overlay may take ``pixels`` past 1.
+    ``spec["steady_difference"]`` may also be a mapping, which gives each named overlay config arguments to
+    override in the second drawing, such as ``{camera: {rate: 0}}``; a null entry leaves the overlay out.
     """
 
     def __init__(self, spec, ids):

@@ -1,10 +1,11 @@
-"""Nuisance overlays: seeded axes of a dataset, drawn on each rendered frame, uint8 or float.
+"""Nuisance overlays: seeded axes of a dataset, drawn on each rendered frame, uint8 or float, except
+``Backdrop``, which the renderer draws behind the scene.
 
 ``CornerSquare`` ports the corner tag of Enigma-Incorporated/The-Obsessed-Encoder@37819425
 (``pixel_tag.py``). ``UniformNoise`` implements the uniform pixel noise described by Sobal et al. (2022,
-arXiv 2211.10831, App. A.2). ``Backdrop`` is drawn by the renderer, behind the scene. ``WoodBackground``
-ports the released white-background wood distractor of MotionJEPA (vivoTechResearch/motionjepa at
-d732c4f, ``wood_augmentation.py``). Their parameters are pure functions of ``(seed, episode)`` or ``(seed, episode, step)``, so train, measure and eval draw the
+arXiv 2211.10831, App. A.2). ``WoodBackground`` ports the released white-background wood distractor of
+MotionJEPA (vivoTechResearch/motionjepa at d732c4f, ``wood_augmentation.py``). Their parameters are
+pure functions of ``(seed, episode)`` or ``(seed, episode, step)``, so train, measure and eval draw the
 same overlay for the same dataset row, independent of how rows are batched. The hash of the first two
 is the counter-based ``lowbias32`` of stable-envs ``envs/miniworld/simulation/rng.py`` (torch version),
 which is private to its family; the wood crop keeps the release's own uint64 arithmetic.
