@@ -17,6 +17,10 @@ Run a cell by hand without W&B: `uv run scripts/study.py run sobal_dot cell=msl_
 
 For MotionJEPA on scrolling terrain, add `+nuisance=terrain_scrolling +loss.forward.mask_terrain_diff=true` to mask terrain differences; omit the loss override to retain them.
 
+A coloured ground light uses the same strip and the same mask. `+nuisance=ground_light_blinking` swaps each episode's colour with its complement every frame, `+nuisance=ground_light_steady` holds it, and `+loss.forward.mask_terrain_diff=true` hides it from the difference encoder alone.
+
+A faint tint covers the whole image instead. `+nuisance=tint_flicker` flips the sign of each episode's colour offset every frame, `+nuisance=tint_steady` holds it, and `+loss.forward.mask_tint_diff=true` removes it from the difference encoder's input alone.
+
 ## Dino · Does tag motion change which physical features remain readable?
 
 `dino_tag_motion` compares LeWM, LeWM with inverse dynamics and MotionJEPA on the same ordinary Dino recordings. Each recipe sees either no tag, a stationary tag or a moving tag. A fourth MotionJEPA cell keeps the moving tag visible and removes its contribution to the signed image difference. Preview that contrast first:

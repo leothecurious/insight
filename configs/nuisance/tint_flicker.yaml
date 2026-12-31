@@ -1,0 +1,6 @@
+# @package data.frames.nuisance
+tint:
+  _target_: insight.data.nuisance.Tint
+  flicker: true
+  levels: 6 # of 255, the largest offset per channel
+  seed: ${seed}
