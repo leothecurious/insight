@@ -72,9 +72,11 @@ def representation_probe(
     linear_prediction = np.asarray(linear.predict(x[2])).reshape(y[2].shape)
     scaler = StandardScaler().fit(x[0])
     scaled = [scaler.transform(part) for part in x]
-    pca = PCA(whiten=True, svd_solver="full").fit(scaled[0])
-    if np.any(pca.explained_variance_ <= np.finfo(np.float64).eps * pca.explained_variance_[0]):
-        raise ValueError("fit features contain rank-deficient directions")
+    pca = PCA(svd_solver="full").fit(scaled[0])
+    rank = int(np.sum(pca.explained_variance_ > 1e-7 * pca.explained_variance_[0]))
+    if not rank:
+        raise ValueError("fit features have no varying directions")
+    pca = PCA(n_components=rank, whiten=True, svd_solver="full").fit(scaled[0])
     scaled = [
         torch.from_numpy(pca.transform(part).astype(np.float32)).to(device) for part in scaled
     ]
@@ -117,15 +119,23 @@ def representation_probe(
     scores = {}
     for j, name in enumerate(lat.target_names):
         sl = slice(offsets[j], offsets[j + 1])
-        scores[name] = {
-            "linear_r2": float(
-                r2_score(y[2][:, sl], linear_prediction[:, sl], multioutput="variance_weighted")
-            ),
-            "residual_r2": float(
-                r2_score(y[2][:, sl], prediction[:, sl], multioutput="variance_weighted")
-            ),
-            "selected_pass": chosen[sl].tolist(),
-        }
+        if lat.target_angle[j]:
+
+            def circular(pred, truth):
+                angle = np.arctan2(pred[:, 1], pred[:, 0])
+                truth = np.arctan2(truth[:, 1], truth[:, 0])
+                return float(np.cos(angle - truth).mean())
+
+            scores[name] = {
+                "linear_cosine": circular(linear_prediction[:, sl], y[2][:, sl]),
+                "residual_cosine": circular(prediction[:, sl], y[2][:, sl]),
+            }
+        else:
+            scores[name] = {
+                "linear_r2": float(r2_score(y[2][:, sl], linear_prediction[:, sl])),
+                "residual_r2": float(r2_score(y[2][:, sl], prediction[:, sl])),
+            }
+        scores[name]["selected_pass"] = chosen[sl].tolist()
     return {
         "embedding": lat.embedding,
         "shuffled": shuffled,
