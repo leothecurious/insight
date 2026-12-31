@@ -25,6 +25,7 @@ from sklearn.utils.parallel import Parallel, delayed
 
 from insight.metrics import probes
 from insight.metrics.reference_probe import reference_probe
+from insight.metrics.representation_probe import representation_probe
 
 
 def _frames(lat, min_t=0):
@@ -428,6 +429,7 @@ METRICS = {
     for f in (
         state_probe,
         reference_probe,
+        representation_probe,
         rollout_probe,
         rollout_state_probe,
         transfer_probe,
