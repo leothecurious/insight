@@ -1,0 +1,7 @@
+# @package data.frames.nuisance
+# A camera on a walking robot: 2 Hz bob seen at 30 frames per second, one dataset row per frame.
+camera:
+  _target_: insight.data.nuisance.CameraBob
+  amplitude: 4
+  rate: ${eval:'2 / 30'}
+  seed: ${seed}

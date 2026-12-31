@@ -125,6 +125,32 @@ class GroundTexture:
         return self.apply(frames, self.texture(episode), self.phase(episode, step))
 
 
+class CameraBob:
+    """Move the whole view up and down by ``amplitude`` pixels, as the gait of a walking robot moves its camera.
+
+    The offset is ``amplitude * cos(2 pi (phase + rate * step))``, rounded to whole pixels, with ``rate`` in
+    cycles per dataset row and the edge row repeated where the view leaves the frame. The phase is uniform and
+    fixed per episode, since a camera is not synchronised with the gait. At ``rate`` 0 every episode holds one
+    offset from the same distribution.
+    """
+
+    def __init__(self, amplitude, rate, seed):
+        self.amplitude, self.rate, self.seed = amplitude, rate, seed
+
+    def offset(self, episode, step):
+        """Whole-pixel offsets for the int tensors of dataset ids ``episode`` and ``step``."""
+        phase = (draw(self.seed, episode.long(), None, 0) >> 8).double() / (1 << 24)
+        turn = 2 * torch.pi * (phase + self.rate * step.long())
+        return (self.amplitude * torch.cos(turn)).round().long()
+
+    def __call__(self, frames, episode, step):
+        """Return the shifted ``(..., H, W, 3)`` frames."""
+        height = frames.shape[-3]
+        rows = torch.arange(height, device=frames.device) + self.offset(episode, step)[..., None]
+        rows = rows.clamp(0, height - 1)[..., None, None]
+        return frames.gather(-3, rows.expand(frames.shape))
+
+
 class UniformNoise:
     """Blend uniform noise into every frame: ``(o + alpha * 255 * Z) / (1 + alpha)`` with Z in [0, 1).
 

@@ -31,6 +31,8 @@ class Frames(nn.Module):
     Fields not named in ``spec["leaves"]`` keep their ``env.reset(seed=0)`` values, and the fields in
     ``spec["zero"]`` are cleared. ``spec`` is a plain container. The overlays of ``spec["nuisance"]``,
     applied in order, read the dataset's ``ids`` columns (``{"episode": name, "step": name}``) of the batch.
+    ``spec["steady_difference"]`` names overlays to leave out of a second drawing of the same rows,
+    ``batch["difference_pixels"]``, which MotionJEPA's difference encoder then reads in place of ``pixels``.
     With ``spec["float"]`` the env's ``render_float`` draws, so frames are never rounded to uint8, and an
     overlay may take ``pixels`` past 1.
     """
@@ -39,7 +41,10 @@ class Frames(nn.Module):
         super().__init__()
         self.spec = spec
         self.ids = ids
-        self.nuisance = [hydra.utils.instantiate(c) for c in (spec.get("nuisance") or {}).values()]
+        overlays = {k: hydra.utils.instantiate(c) for k, c in (spec.get("nuisance") or {}).items()}
+        self.nuisance = list(overlays.values())
+        left_out = spec.get("steady_difference") or ()
+        self.steady = [v for k, v in overlays.items() if k not in left_out] if left_out else None
         self.leaves = [(v["leaf"], v["column"], *v["columns"]) for v in spec["leaves"].values()]
         self._env = self._template = None
         self._states = {}
@@ -65,10 +70,11 @@ class Frames(nn.Module):
         return self._states[n]
 
     @torch.no_grad()
-    def draw(self, batch):
+    def draw(self, batch, overlays=None):
         """Return the ``(B, T, H, W, 3)`` frames of the ``(B, T, D)`` columns of ``batch``.
 
-        They are uint8, or float in the same 0-255 units with ``spec["float"]``.
+        They are uint8, or float in the same 0-255 units with ``spec["float"]``. ``overlays`` replaces the
+        overlays of the spec.
         """
         column = self.leaves[0][1]
         b, t = batch[column].shape[:2]
@@ -82,7 +88,7 @@ class Frames(nn.Module):
         render = env.render_float if self.spec.get("float") else env.render
         frames = render(state, size=self.spec["size"])
         frames = rearrange(frames, "(b t) h w c -> b t h w c", b=b)
-        for overlay in self.nuisance:
+        for overlay in self.nuisance if overlays is None else overlays:
             frames = overlay(frames, batch[self.ids["episode"]], batch[self.ids["step"]])
         return frames
 
@@ -99,4 +105,9 @@ class Frames(nn.Module):
 
     def forward(self, batch):
         batch["pixels"] = rearrange(self.draw(batch), "b t h w c -> b t c h w").float().div_(255)
+        if self.steady is not None:
+            steady = self.draw(batch, self.steady)
+            batch["difference_pixels"] = (
+                rearrange(steady, "b t h w c -> b t c h w").float().div_(255)
+            )
         return batch

@@ -1,0 +1,7 @@
+# @package data.frames.nuisance
+# Compared with camera_bob: every episode holds one offset of the same distribution.
+camera:
+  _target_: insight.data.nuisance.CameraBob
+  amplitude: 4
+  rate: 0
+  seed: ${seed}

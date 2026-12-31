@@ -139,6 +139,15 @@ def build(cfg, seed, files=None):
     steps = [
         Frames(cfg["frames"], cfg["ids"]),
         gpu_transforms.GPUNormalize(**stats, source="pixels", target="pixels"),
+        *(
+            [
+                gpu_transforms.GPUNormalize(
+                    **stats, source="difference_pixels", target="difference_pixels"
+                )
+            ]
+            if cfg["frames"].get("steady_difference")
+            else []
+        ),
     ]
     gpu_transform = spt.data.GPUCompose(steps, compile=False)
     for ds in datasets:

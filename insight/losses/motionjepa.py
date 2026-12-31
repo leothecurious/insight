@@ -87,7 +87,11 @@ def motionjepa(
     output["sigreg_loss"] = self.sigreg(rearrange(emb, "b t d -> t b d"))
 
     diff_emb = _difference_embeddings(
-        self.diff_encoder, self.diff_projector, batch["pixels"], mask_tag_diff, mask_terrain_diff
+        self.diff_encoder,
+        self.diff_projector,
+        batch.get("difference_pixels", batch["pixels"]),
+        mask_tag_diff,
+        mask_terrain_diff,
     )
     diff_pred = self.diff_predictor(emb[:, :-1], emb[:, 1:])
     output["diff_pred_loss"] = (diff_pred - diff_emb).pow(2).mean()
