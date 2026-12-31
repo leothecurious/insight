@@ -2,9 +2,9 @@
 
 ``CornerSquare`` ports the corner tag of Enigma-Incorporated/The-Obsessed-Encoder@37819425
 (``pixel_tag.py``). ``UniformNoise`` implements the uniform pixel noise described by Sobal et al. (2022,
-arXiv 2211.10831, App. A.2). ``WoodBackground`` ports the released white-background wood distractor of
-MotionJEPA (vivoTechResearch/motionjepa at d732c4f, ``wood_augmentation.py``). Their parameters are
-pure functions of ``(seed, episode)`` or ``(seed, episode, step)``, so train, measure and eval draw the
+arXiv 2211.10831, App. A.2). ``Backdrop`` is drawn by the renderer, behind the scene. ``WoodBackground``
+ports the released white-background wood distractor of MotionJEPA (vivoTechResearch/motionjepa at
+d732c4f, ``wood_augmentation.py``). Their parameters are pure functions of ``(seed, episode)`` or ``(seed, episode, step)``, so train, measure and eval draw the
 same overlay for the same dataset row, independent of how rows are batched. The hash of the first two
 is the counter-based ``lowbias32`` of stable-envs ``envs/miniworld/simulation/rng.py`` (torch version),
 which is private to its family; the wood crop keeps the release's own uint64 arithmetic.
@@ -137,18 +137,71 @@ class CameraBob:
     def __init__(self, amplitude, rate, seed):
         self.amplitude, self.rate, self.seed = amplitude, rate, seed
 
+    def angle(self, episode, step):
+        """Radians of the camera's cycle for the int tensors of dataset ids ``episode`` and ``step``."""
+        phase = (draw(self.seed, episode.long(), None, 0) >> 8).double() / (1 << 24)
+        return 2 * torch.pi * (phase + self.rate * step.long())
+
     def offset(self, episode, step):
         """Whole-pixel offsets for the int tensors of dataset ids ``episode`` and ``step``."""
-        phase = (draw(self.seed, episode.long(), None, 0) >> 8).double() / (1 << 24)
-        turn = 2 * torch.pi * (phase + self.rate * step.long())
-        return (self.amplitude * torch.cos(turn)).round().long()
+        return (self.amplitude * torch.cos(self.angle(episode, step))).round().long()
+
+    @staticmethod
+    def shift(frames, offset, dim):
+        """Show at index ``i`` of ``dim`` of ``(..., H, W, 3)`` ``frames`` what was at ``i + offset``."""
+        size = frames.shape[dim]
+        index = torch.arange(size, device=frames.device) + offset[..., None]
+        index = index.clamp(0, size - 1)[..., None, None]
+        if dim == -2:
+            index = index.transpose(-2, -3)
+        return frames.gather(dim, index.expand(frames.shape))
 
     def __call__(self, frames, episode, step):
         """Return the shifted ``(..., H, W, 3)`` frames."""
-        height = frames.shape[-3]
-        rows = torch.arange(height, device=frames.device) + self.offset(episode, step)[..., None]
-        rows = rows.clamp(0, height - 1)[..., None, None]
-        return frames.gather(-3, rows.expand(frames.shape))
+        return self.shift(frames, self.offset(episode, step), -3)
+
+
+class CameraSway(CameraBob):
+    """Move the whole view round a circle of radius ``amplitude`` pixels, with ``CameraBob``'s phase and rate.
+
+    Each offset is the whole-pixel point of the disc of that radius nearest to the point on the circle, so
+    no view moves farther than ``amplitude``. At ``rate`` 0 every episode holds one offset from the same
+    distribution.
+    """
+
+    def offset(self, episode, step):
+        """``(..., 2)`` whole-pixel ``(dx, dy)``: pixel ``(row, column)`` of a frame shows the scene at
+        ``(row + dy, column + dx)``, so image coordinates are scene coordinates minus ``(dx, dy)``."""
+        angle = self.angle(episode, step)
+        circle = self.amplitude * torch.stack([torch.sin(angle), torch.cos(angle)], -1)
+        side = torch.arange(-self.amplitude, self.amplitude + 1, device=angle.device)
+        disc = torch.cartesian_prod(side, side)
+        disc = disc[disc.square().sum(-1) <= self.amplitude**2]
+        return disc[(circle[..., None, :] - disc).square().sum(-1).argmin(-1)]
+
+    def __call__(self, frames, episode, step):
+        dx, dy = self.offset(episode, step).unbind(-1)
+        return self.shift(self.shift(frames, dy, -3), dx, -2)
+
+
+class Backdrop:
+    """A smooth random texture on Dino's sky, fixed per episode and drawn behind every scene element.
+
+    It changes no finished frame: ``variation`` gives the values that ``Frames`` passes to ``env.render``,
+    a ``NODES`` x ``NODES`` lattice of brightness in [0, 1) per row, which the renderer interpolates.
+    """
+
+    NODES = 9
+
+    def __init__(self, seed):
+        self.seed = seed
+
+    def variation(self, episode):
+        """The ``variation`` of ``env.render`` for the rows of the int tensor of dataset ids ``episode``."""
+        # From draw 1: under a shared seed, draw 0 is the camera's phase.
+        node = torch.arange(1, self.NODES**2 + 1, device=episode.device)
+        bits = draw(self.seed, episode.long().reshape(-1, 1), None, node)
+        return {"backdrop.lattice": (bits >> 8).float() / (1 << 24)}
 
 
 class GroundLight:

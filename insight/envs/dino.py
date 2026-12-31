@@ -29,6 +29,9 @@ Each knob is off by default and then leaves the release unchanged:
   actions are.
   Replay needs a batch of at least two environments to step.
 - ``cloud_scale``: a scale on the cloud shapes; 1 is the release.
+
+The variation ``backdrop.lattice`` of ``render`` is a coarse grid of brightness added smoothly to the sky,
+behind the clouds and everything else; its default of zeros is the release's plain sky.
 """
 
 import functools
@@ -42,6 +45,8 @@ import torch.nn.functional as F
 from PIL import Image, ImageDraw
 from stable_envs import spaces
 from stable_envs.registry import register
+
+from insight.data.nuisance import Backdrop
 
 PHYSICS_SIZE = 112  # px; the render size the collision constants come from
 SPEED_STEP = 0.5 * (math.sqrt(5.0) - 1.0)  # golden-ratio conjugate: low-discrepancy cactus speeds
@@ -62,6 +67,7 @@ GROUND_CY = 1.0 - GROUND_THICKNESS
 GROUND_COLOR = (0.06, 0.05, 0.04)
 SKY_TOP, SKY_MID, SKY_HORIZON = (0.015, 0.02, 0.07), (0.12, 0.12, 0.38), (0.72, 0.58, 0.88)
 SKY_DELTA = ((-0.02, 0.02, 0.04), (-0.05, 0.04, 0.08), (-0.14, 0.08, 0.06))
+BACKDROP_GAIN = 0.2  # brightness a lattice value of 1 adds to the sky
 CEILING_COLOR = (0.10, 0.09, 0.08)
 LAMP_ON, LAMP_OFF = (1.0, 0.85, 0.2), (0.16, 0.16, 0.18)
 DECOY_FEET = 0.58  # frame fraction; above the highest jump, so the lane never meets the dino
@@ -411,10 +417,12 @@ class Dino(snv.Env):
             (FIELDS[c][1], 1, None) for c in self._hidden_columns
         )
         super().__init__(*args, **kwargs)
+        self._plain_style = self._style
         self._hidden = torch.zeros(self.B, len(self._hidden_columns), device=self.device)
 
     def make_variation_space(self):
-        return spaces.Dict({})
+        lattice = spaces.Box(0.0, 1.0, shape=(Backdrop.NODES**2,))
+        return spaces.Dict({"backdrop": spaces.Dict({"lattice": lattice})})
 
     def _hidden_state(self):
         n = self._live_rows
@@ -555,14 +563,19 @@ class Dino(snv.Env):
     ):
         """Frames ``(..., size, size, 3)`` uint8 of ``(..., state_dim)`` rows, at any ``size``."""
         lead = states.shape[:-1]
-        frames = self._draw(states.reshape(-1, self.state_dim), size or self.size)
+        rows = states.reshape(-1, self.state_dim)
+        lattice = None
+        # Without a variation, passed here or installed by set_variation, the sky stays plain.
+        if variation is not None or style is not None or self._style is not self._plain_style:
+            lattice = self.resolve_style(style, variation, batch=len(rows))["backdrop.lattice"]
+        frames = self._draw(rows, size or self.size, lattice)
         frames = frames.permute(0, 2, 3, 1).mul(255).round().to(torch.uint8)
         frames = frames.reshape(*lead, *frames.shape[1:])
         if out is not None:
             return out.copy_(frames)
         return frames
 
-    def _draw(self, rows, size):
+    def _draw(self, rows, size, lattice=None):
         """The release's ``draw_states``: ``(n, 3, size, size)`` floats in [0, 1], knobs added."""
         col = {FIELDS[c][0]: rows[:, i] for i, c in enumerate(self._drawn)}
         n, device, dtype = len(rows), rows.device, rows.dtype
@@ -576,6 +589,10 @@ class Dino(snv.Env):
         hi = ((u - split) / (1.0 - split)).clamp(0.0, 1.0)
         top, mid, bot = (c.view(n, 3, 1, 1) for c in (top, mid, bot))
         images = (top + (mid - top) * lo + (bot - mid) * hi).expand(n, 3, h, w).clone()
+        if lattice is not None:
+            nodes = lattice.to(dtype).view(n, 1, Backdrop.NODES, Backdrop.NODES)
+            texture = F.interpolate(nodes, size=(h, w), mode="bicubic", align_corners=True)
+            images = (images + BACKDROP_GAIN * texture.clamp(0.0, 1.0)).clamp(0.0, 1.0)
         scrolls = torch.stack([col[f"cloud{i}_scroll"] for i in range(3)], dim=1)
         rgb, a = _cloud_layers(sprites.clouds, scrolls, h, w, col["cloud_height"])
         for i in range(rgb.shape[1]):
