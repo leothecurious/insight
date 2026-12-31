@@ -34,7 +34,7 @@ Omit the cell filter to include all ten cells. The example seeds are 2, 3 and 4.
 
 ## Dino · Does a visible command change the benefit of inverse dynamics?
 
-The `dino_lamp` study trains PLDM with and without inverse dynamics (seed 0) and LeWM (seed 1) under the lamp-off, coupled and replayed lamps; LeWM without inverse dynamics has no lamp-off arm. Each cell's lamp selects its training, validation and measurement files ([recording commands](experiments.md#capped-dino-files)). Measurement also needs the bank, `dino_bank.npz`, in the datasets directory.
+The `dino_lamp` study trains PLDM with and without inverse dynamics (seed 0) and LeWM (seed 1) under the lamp-off, coupled and replayed lamps; LeWM without inverse dynamics has no lamp-off arm. Each cell's lamp selects its training, validation and measurement files ([recording commands](experiments.md#capped-dino-files)). Two further LeWM cells with inverse dynamics train at seed 2 on the coupled files and encode a second view for the inverse head: `lewm_dino_idm025_coupled_viewcoupled` reads it from the coupled files, compared against the seed-2 `lewm_dino_idm025_coupled` run of `dino_idm_gain`, and `lewm_dino_idm025_coupled_viewreplay` reads it from `train_replay.h5` and `val_replay.h5`, compared against `viewcoupled`. Measurement also needs the bank, `dino_bank.npz`, in the datasets directory.
 
 ```bash
 uv run scripts/study.py run dino_lamp cell=lewm_dino_idm025_coupled seed=1 --dry-run
