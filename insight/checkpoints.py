@@ -15,6 +15,8 @@ def load_config(runs, run, data_root):
     """Load a run's saved config against the current data root."""
     config = OmegaConf.load(run_dir(runs, run) / "config.yaml")
     config.data.dataset.cache_dir = data_root
+    # Only training and validation draw the inverse view, so a saved run is read without its files.
+    config.data.pop("inverse_view", None)
     return config
 
 
