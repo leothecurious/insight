@@ -93,6 +93,26 @@ cells:
     overrides: ${conditions.off}
     recipe: []
     seeds: [1]
+  lewm_dino_idm025_coupled_viewcoupled:
+    experiment: dino/lewm_idm_view
+    comparator: lewm_dino_idm025_coupled
+    intent: Encode the coupled frames a second time for the inverse head.
+    overrides: ${conditions.coupled}
+    recipe:
+      [
+        data.inverse_view.lamp=coupled,
+        data.inverse_view.train=train_coupled.h5,
+        data.inverse_view.val=val_coupled.h5,
+        num_workers=4,
+      ]
+    seeds: [2]
+  lewm_dino_idm025_coupled_viewreplay:
+    experiment: dino/lewm_idm_view
+    comparator: lewm_dino_idm025_coupled_viewcoupled
+    intent: Show the inverse head the replay lamp.
+    overrides: ${conditions.coupled}
+    recipe: [num_workers=4]
+    seeds: [2]
 
 results:
   dino_idm_gain:
