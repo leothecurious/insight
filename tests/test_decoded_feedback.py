@@ -128,3 +128,67 @@ def test_decision_endpoint_lamp_uses_last_command():
     replay = displayed_decision_rows(part, "replay")[0, :, :, dino.LAMP]
     np.testing.assert_array_equal(coupled, np.tile([0, 1], (4, 1)))
     np.testing.assert_array_equal(replay, np.zeros((4, 2)))
+
+
+def test_exported_decision_image_uses_endpoint_lamp(tmp_path):
+    from pathlib import Path
+
+    import stable_pretraining as spt
+    from omegaconf import OmegaConf
+    from stable_pretraining.data import dataset_stats, gpu_transforms
+
+    from insight.data import reversals as bank
+    from insight.data.frames import Frames
+    from insight.envs import dino
+    from insight.metrics.decoded_feedback import _render, measure_decoded_feedback
+
+    class Decoder(torch.nn.Module):
+        def forward(self, latent):
+            return latent[:, :1, None, None].expand(-1, 3, 112, 112)
+
+    data = bank.build(
+        seed=7, horizon=14, per_template=1, per_press=1, timings=2, stress=0, capped=(True,)
+    )
+    keep = (data["decision_capped.split"] == 0) & (data["decision_capped.kind"] == 0)
+    index = int(np.flatnonzero(keep)[0])
+    endpoint = int(data["decision_capped.endpoint"][index])
+    data["decision_capped.schedules"][index, :, endpoint - 1] = [0, 1]
+    data["decision_capped.donor"][index, endpoint + 1] = 0
+    data = {k: v for k, v in data.items() if k == "meta" or k.startswith("decision_capped.")}
+    config = OmegaConf.load(Path(__file__).parents[1] / "configs/data/dino.yaml")
+    config.frames.size = bank.SIZE
+    ids = OmegaConf.to_container(config.ids)
+    spec = OmegaConf.to_container(config.frames, resolve=True)
+    transform = spt.data.GPUCompose(
+        [
+            Frames(spec, ids),
+            gpu_transforms.GPUNormalize(**dataset_stats.ImageNet, source="pixels", target="pixels"),
+        ],
+        compile=False,
+    )
+    model, _ = _model_and_roller()
+    normalize = lambda batch: {"action": batch["action"].float()}
+    result = measure_decoded_feedback(
+        model,
+        Decoder(),
+        data,
+        transform,
+        normalize,
+        ids,
+        sections="choice",
+        families=1,
+        device="cpu",
+        batch_size=8,
+        output=tmp_path / "export",
+        lamp="coupled",
+    )
+    record = result["records"][0]
+    assert record["index"] == index
+    expected = torch.as_tensor(data["decision_capped.end"][index]).clone()
+    expected[:, :, dino.LAMP] = torch.tensor([0, 1])
+    roller = Roller(model, transform, normalize, ids, "cpu", 8).for_condition("coupled")
+    with np.load(tmp_path / "export" / record["artifact"], allow_pickle=False) as artifact:
+        np.testing.assert_allclose(artifact["actual_selected"], _render(roller, expected))
+        assert not np.array_equal(
+            artifact["actual_selected"][:, 0], artifact["actual_selected"][:, 1]
+        )

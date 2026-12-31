@@ -242,7 +242,7 @@ def measure_decoded_feedback(
         actual = _render(condition_roller, displayed_decision_rows(one, lamp)[0])
         save_case(
             "decision",
-            i,
+            part.get("index", np.arange(len(part["family"])))[i],
             context,
             own,
             candidates,
@@ -326,7 +326,7 @@ def measure_decoded_feedback(
             )
             save_case(
                 "press",
-                i,
+                press.get("index", np.arange(len(press["family"])))[i],
                 context,
                 own,
                 candidates,
