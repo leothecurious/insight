@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 import torch
 from stable_worldmodel.wm.lewm import LeWM
 
@@ -114,23 +115,8 @@ def test_fresh_history_retains_preceding_lamp():
     np.testing.assert_array_equal(replay[:, 1:, dino.LAMP], [[0, 1], [1, 1], [1, 0]])
 
 
-def test_decision_endpoint_lamp_uses_last_command():
-    from insight.envs import dino
-    from insight.metrics.reversals import displayed_decision_rows
-
-    part = {
-        "endpoint": np.array([2]),
-        "schedules": np.array([[[1, 0], [0, 1]]]),
-        "donor": np.array([[0, 0, 1, 0]]),
-        "end": np.zeros((1, 4, 2, 14)),
-    }
-    coupled = displayed_decision_rows(part, "coupled")[0, :, :, dino.LAMP]
-    replay = displayed_decision_rows(part, "replay")[0, :, :, dino.LAMP]
-    np.testing.assert_array_equal(coupled, np.tile([0, 1], (4, 1)))
-    np.testing.assert_array_equal(replay, np.zeros((4, 2)))
-
-
-def test_exported_decision_image_uses_endpoint_lamp(tmp_path):
+@pytest.mark.parametrize("lamp,bits", [("coupled", [0, 1]), ("replay", [0, 0])])
+def test_exported_decision_image_uses_endpoint_lamp(tmp_path, lamp, bits):
     from pathlib import Path
 
     import stable_pretraining as spt
@@ -180,15 +166,12 @@ def test_exported_decision_image_uses_endpoint_lamp(tmp_path):
         device="cpu",
         batch_size=8,
         output=tmp_path / "export",
-        lamp="coupled",
+        lamp=lamp,
     )
     record = result["records"][0]
     assert record["index"] == index
     expected = torch.as_tensor(data["decision_capped.end"][index]).clone()
-    expected[:, :, dino.LAMP] = torch.tensor([0, 1])
-    roller = Roller(model, transform, normalize, ids, "cpu", 8).for_condition("coupled")
+    expected[:, :, dino.LAMP] = torch.tensor(bits)
+    roller = Roller(model, transform, normalize, ids, "cpu", 8).for_condition(lamp)
     with np.load(tmp_path / "export" / record["artifact"], allow_pickle=False) as artifact:
         np.testing.assert_allclose(artifact["actual_selected"], _render(roller, expected))
-        assert not np.array_equal(
-            artifact["actual_selected"][:, 0], artifact["actual_selected"][:, 1]
-        )

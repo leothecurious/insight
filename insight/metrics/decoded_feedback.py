@@ -294,24 +294,17 @@ def measure_decoded_feedback(
                 )
             )
             fresh = torch.as_tensor(press["fresh"][i])
-            fresh_last = fresh[:, :, -1].reshape(-1, fresh.shape[-1])
-            fresh_actual = _render(condition_roller, fresh)
-            before = fresh_last.repeat_interleave(2, dim=0)
-            action = torch.zeros((before.shape[0], 1), dtype=before.dtype)
-            action[::2, 0] = 1.0
-            after = bank_lib.simulate(bank_lib.environment(True), before, action)[:, 0]
-            simulated_height = after[:, d.DINO_Y].numpy().reshape(fresh.shape[0], fresh.shape[1], 2)
-            np.testing.assert_allclose(simulated_height, press["height"][i], rtol=0, atol=1e-6)
-            actual_hearts = bank_lib.hearts_of(after).numpy().reshape(*fresh.shape[:2], 2)
             one = {key: value[i : i + 1] for key, value in press.items()}
-            after_actual = _render(condition_roller, displayed_real_press_rows(one, lamp, True)[0])
-            fresh_context = fresh.reshape(-1, *fresh.shape[2:])
-            fresh_own = torch.as_tensor(press["fresh_actions"][i]).repeat(fresh.shape[0], 1)
-            if lamp != "off":
-                fresh_context, fresh_own = fresh_press_context(one, lamp)
-                fresh_actual = _render(condition_roller, fresh_context).reshape(
-                    *fresh.shape[:2], *fresh_actual.shape[2:]
-                )
+            after = displayed_real_press_rows(one, lamp, True)[0]
+            simulated_height = after[..., d.DINO_Y].numpy()
+            np.testing.assert_allclose(simulated_height, press["height"][i], rtol=0, atol=1e-6)
+            actual_hearts = bank_lib.hearts_of(after).numpy()
+            after_actual = _render(condition_roller, after)
+            fresh_context, fresh_own = fresh_press_context(one, lamp)
+            fresh_images_rendered = _render(condition_roller, fresh_context)
+            fresh_actual = fresh_images_rendered.reshape(
+                *fresh.shape[:2], *fresh_images_rendered.shape[1:]
+            )
             fresh_candidates = torch.tensor([[[1], [0]]], dtype=torch.long).repeat(
                 fresh_context.shape[0], 1, 1
             )
