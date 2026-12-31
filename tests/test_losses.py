@@ -2,6 +2,7 @@ from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 
+import h5py
 import pytest
 import torch
 import torch.nn.functional as F
@@ -12,11 +13,15 @@ from stable_pretraining.data import dataset_stats, gpu_transforms
 from stable_worldmodel.wm.lewm import LeWM
 from stable_worldmodel.wm.lewm.module import MLP
 from stable_worldmodel.wm.loss import SIGReg
-from torch.utils.data import DataLoader
+from torch.utils.data import DataLoader, default_collate
 from toy import build_toy_tworoom
 
+from insight.data.build import build
+from insight.data.collect import collect
 from insight.data.frames import Frames
+from insight.envs.dino import LAMP
 from insight.losses.reconstruction import reconstruction
+from insight.policies.bernoulli import Bernoulli
 
 B, T, D = 6, 5, 4
 CONFIGS = Path(__file__).parents[1] / "configs"
@@ -512,6 +517,92 @@ def test_inverse_dynamics_scores_action_t_on_the_pair_t_t_plus_one_and_trains_ev
     )
     grad = torch.autograd.grad(output["inverse_loss"], emb)[0]
     assert (grad.abs().sum((0, 2)) > 0).all()
+
+
+def test_inverse_view_shows_the_paired_lamp_to_the_inverse_head_alone(tmp_path):
+    """A lamp read from another row or split, swapped views or a detached second pass would train without
+    error. Training and validation reuse episode ids here, so a lookup across splits reads other rows."""
+    module, _, cfg, forward = loss_module(
+        "+experiment=dino/lewm_idm_view",
+        f"paths.data={tmp_path}",
+        "img_size=112",  # the hearts display does not fit a 28 px frame
+        "model.action_encoder.input_dim=1",
+        "data.frames.kwargs.lamp=coupled",
+        "data.dataset.name=train_coupled.h5",
+        "data.split.val.name=val_coupled.h5",
+    )
+    spec = OmegaConf.to_container(cfg.data.frames, resolve=True)
+    ids = OmegaConf.to_container(cfg.data.ids, resolve=True)
+    frames = {}
+    for mode in ("coupled", "replay"):
+        frames[mode] = Frames({**spec, "kwargs": {**spec["kwargs"], "lamp": mode}}, ids)
+        for seed, split in enumerate(("train", "val")):
+            path = tmp_path / "datasets" / f"{split}_{mode}.h5"
+            collect(path, frames[mode], Bernoulli(), 4, 8, seed, 0, 4)
+    normalize = gpu_transforms.GPUNormalize(
+        **dataset_stats.ImageNet, source="pixels", target="pixels"
+    )
+
+    batches = []
+    for split, ds in zip(("val", "train"), reversed(build(cfg.data, seed=0)), strict=True):
+        states = {}
+        for mode in frames:
+            with h5py.File(tmp_path / "datasets" / f"{split}_{mode}.h5") as f:
+                states[mode] = torch.from_numpy(f["state"][:])
+        # Interior clips whose first frame already shows another lamp.
+        first = {
+            i: ds.offsets[ep] + start for i, (ep, start) in enumerate(ds.clip_indices) if start
+        }
+        picks = [
+            i
+            for i, row in first.items()
+            if states["coupled"][row, LAMP] != states["replay"][row, LAMP]
+        ][:2]
+        batch = ds.gpu_transform(default_collate([ds[i] for i in picks]))
+        for key, mode in (("pixels", "coupled"), ("inverse_pixels", "replay")):
+            rows = torch.stack([states[mode][first[i] : first[i] + 4] for i in picks])
+            expected = normalize(frames[mode]({"state": rows}))["pixels"]
+            torch.testing.assert_close(batch[key], expected)
+        assert not torch.equal(batch["pixels"][:, 0], batch["inverse_pixels"][:, 0])
+        batches.append(batch)
+
+    batch = batches[-1]
+    pixels, view = (batch[key].requires_grad_() for key in ("pixels", "inverse_pixels"))
+    action = batch["action"].clone()
+    embeddings = []
+    hook = module.model.projector.register_forward_hook(
+        lambda _, __, out: embeddings.append(out.unflatten(0, action.shape[:2]))
+    )
+    output = forward(module, batch, "fit")
+    hook.remove()
+    _, paired = embeddings
+    expected = torch.stack(
+        [
+            (module.inverse_head(paired[:, t], paired[:, t + 1]) - action[:, t]).pow(2).mean()
+            for t in range(3)
+        ]
+    ).mean()
+    torch.testing.assert_close(output["inverse_loss"], expected)
+
+    def grads(loss, inputs):
+        return torch.autograd.grad(loss, inputs, retain_graph=True, allow_unused=True)
+
+    to_pixels, to_view = grads(output["inverse_loss"], [pixels, view])
+    assert to_pixels is None
+    assert (to_view.abs().sum((0, 2, 3, 4)) > 0).all()
+    rest = output["pred_loss"] + cfg.loss.forward.sigreg_weight * output["sigreg_loss"]
+    torch.testing.assert_close(output["loss"], rest + 0.25 * output["inverse_loss"])
+    to_pixels, to_view = grads(rest, [pixels, view])
+    assert to_view is None
+    assert (to_pixels.abs().sum((0, 2, 3, 4)) > 0).all()
+    for part in (module.model.encoder, module.model.projector, module.inverse_head):
+        shared = grads(output["inverse_loss"], list(part.parameters()))
+        assert any(g is not None and g.abs().sum() > 0 for g in shared)
+
+    with h5py.File(tmp_path / "datasets" / "val_replay.h5", "r+") as f:
+        f["action"][1] = 1 - f["action"][1]
+    with pytest.raises(ValueError, match="'action' beyond the lamp"):
+        build(cfg.data, seed=0)
 
 
 def test_displacement_inverse_dynamics_uses_next_minus_current_and_aligned_action():
