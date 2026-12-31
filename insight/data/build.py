@@ -18,7 +18,7 @@ from stable_pretraining.data import dataset_stats, gpu_transforms, transforms
 from stable_worldmodel.data.formats.hdf5 import HDF5Dataset
 
 from insight.data.collect import KWARGS_ATTR
-from insight.data.dino import leave_out_capped_starts
+from insight.data.dino import PairedLamp, leave_out_capped_starts
 from insight.data.frames import Frames
 
 
@@ -107,6 +107,19 @@ def _split(cfg, seed):
     return dataset, *split_episodes(dataset, split["val_fraction"], split.get("seed", seed))
 
 
+def _add_lamp_view(cfg, view, datasets, normalizers):
+    """Extend the training and validation transforms with the lamp of their paired files."""
+    frames = cfg["frames"]
+    kwargs = frames.get("kwargs") or {}
+    if not kwargs.get("lamp"):
+        raise ValueError("inverse_view needs frames that draw a lamp")
+    paired = {**cfg, "frames": {**frames, "kwargs": {**kwargs, "lamp": view["lamp"]}}}
+    sides = ({"name": view["train"]}, {**cfg["split"]["val"], "name": view["val"]})
+    for ds, side in zip(datasets, sides, strict=True):
+        lamp = PairedLamp(ds, _load(paired, **side), frames, cfg["ids"])
+        ds.transform = transforms.Compose(*normalizers, lamp)
+
+
 def scalers(cfg, seed):
     """The scalers that ``build`` applies, for consumers outside the training loop such as planning."""
     cfg = OmegaConf.to_container(cfg, resolve=True)
@@ -120,6 +133,9 @@ def build(cfg, seed, files=None):
     ``files`` names two other files of the same dataset that replace the two sides (the probe and test
     files of measure). They are drawn and normalised like the training data, with scalers fitted on the
     training file.
+
+    ``inverse_view`` of the config names a training and a validation file that repeat the split's rows
+    under another ``lamp``. Without ``files``, batches also hold those frames as ``inverse_pixels``.
     """
     cfg = OmegaConf.to_container(cfg, resolve=True)
     dataset, train, val, mask = _split(cfg, seed)
@@ -136,21 +152,20 @@ def build(cfg, seed, files=None):
     ]
     transform = transforms.Compose(*normalizers)
     stats = fit_pixel_stats(cfg, dataset, mask) if "zscore_rows" in cfg else dataset_stats.ImageNet
+    view = None if files else cfg.get("inverse_view")
+    drawn = ["pixels"]
+    if cfg["frames"].get("steady_difference"):
+        drawn.append("difference_pixels")
+    if view:
+        drawn.append("inverse_pixels")
     steps = [
         Frames(cfg["frames"], cfg["ids"]),
-        gpu_transforms.GPUNormalize(**stats, source="pixels", target="pixels"),
-        *(
-            [
-                gpu_transforms.GPUNormalize(
-                    **stats, source="difference_pixels", target="difference_pixels"
-                )
-            ]
-            if cfg["frames"].get("steady_difference")
-            else []
-        ),
+        *(gpu_transforms.GPUNormalize(**stats, source=key, target=key) for key in drawn),
     ]
     gpu_transform = spt.data.GPUCompose(steps, compile=False)
     for ds in datasets:
         ds.transform = transform
         ds.gpu_transform = gpu_transform
+    if view:
+        _add_lamp_view(cfg, view, datasets, normalizers)
     return train, val

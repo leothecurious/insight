@@ -1,0 +1,10 @@
+# @package _global_
+# LeWM-Action on Dino whose inverse head reads the same rows under the lamp of the paired files, here the
+# replay lamp. The ordinary frames, latent prediction and SIGReg keep the run's own files.
+defaults:
+  - /experiment/dino/lewm_idm
+data:
+  inverse_view: {lamp: replay, train: train_replay.h5, val: val_replay.h5}
+loss:
+  forward:
+    inverse_view: true

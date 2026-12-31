@@ -35,6 +35,8 @@ class Frames(nn.Module):
     applied in order, read the dataset's ``ids`` columns (``{"episode": name, "step": name}``) of the batch.
     ``spec["steady_difference"]`` names overlays to leave out of a second drawing of the same rows,
     ``batch["difference_pixels"]``, which MotionJEPA's difference encoder then reads in place of ``pixels``.
+    A batch with ``inverse_state``, a second version of the ``state`` column, also gets those rows drawn
+    as ``batch["inverse_pixels"]``.
     With ``spec["float"]`` the env's ``render_float`` draws, so frames are never rounded to uint8, and an
     overlay may take ``pixels`` past 1.
     """
@@ -111,11 +113,14 @@ class Frames(nn.Module):
             out[column][..., start:stop] = field.reshape(field.shape[0], 1, stop - start)
         return out
 
+    def _pixels(self, batch, overlays=None):
+        frames = self.draw(batch, overlays)
+        return rearrange(frames, "b t h w c -> b t c h w").float().div_(255)
+
     def forward(self, batch):
-        batch["pixels"] = rearrange(self.draw(batch), "b t h w c -> b t c h w").float().div_(255)
+        batch["pixels"] = self._pixels(batch)
         if self.steady is not None:
-            steady = self.draw(batch, self.steady)
-            batch["difference_pixels"] = (
-                rearrange(steady, "b t h w c -> b t c h w").float().div_(255)
-            )
+            batch["difference_pixels"] = self._pixels(batch, self.steady)
+        if "inverse_state" in batch:
+            batch["inverse_pixels"] = self._pixels({**batch, "state": batch["inverse_state"]})
         return batch

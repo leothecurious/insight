@@ -76,6 +76,9 @@ def dataset_files(data, cache_dir, files=()):
     if "val" in data["split"]:
         val = data["split"]["val"]
         names.append((val.get("name", dataset["name"]), val.get("cache_dir", cache_dir)))
+    if view := data.get("inverse_view"):
+        names.append((view["train"], cache_dir))
+        names.append((view["val"], data["split"]["val"].get("cache_dir", cache_dir)))
     names.extend((name, cache_dir) for name in files)
     return [(name, cache_path(root, "datasets") / name) for name, root in names]
 

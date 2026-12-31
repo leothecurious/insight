@@ -3,7 +3,8 @@
 A head reads two consecutive frame embeddings and regresses the action that was executed between them,
 by MSE. The term adds to LeWM's prediction loss, and SIGReg keeps its own weight, which may be zero. The
 head and the frame embeddings are undetached, so the term reaches the encoder through both ends of every
-pair.
+pair. With ``inverse_view`` the head reads the embeddings of ``batch["inverse_pixels"]``, a second view
+of the same rows through the same encoder and projector, and every other term reads the ordinary ones.
 
 The input and the head follow action-contrastive-jepa (MIT) at 2c3716c: ``train.py``'s
 ``masked_transition_forward`` and ``module.py``'s ``InverseDynamics``, config ``lewm_masked``.
@@ -75,12 +76,17 @@ def inverse_dynamics(
     inverse_weight: float,
     sigreg_flat: bool = False,
     beta: float = 0.0,
+    inverse_view: bool = False,
 ) -> dict[str, Any]:
     """``lewm``'s loss plus ``inverse_weight`` times the head's squared error on the executed actions."""
     output, emb, pred_emb = observed_predictions(self.model, batch, history_size, num_preds)
     output["sigreg_loss"] = self.sigreg(sigreg_embeddings(emb, sigreg_flat))
+    pair_emb = emb
+    if inverse_view:
+        # ``encode`` writes into its input, and ``output`` holds the ordinary embeddings.
+        pair_emb = self.model.encode({"pixels": batch["inverse_pixels"]})["emb"]
     # Action t carries frame t to frame t + 1, so the window's last action has no pair.
-    pred_action = self.inverse_head(emb[:, :-1], emb[:, 1:])
+    pred_action = self.inverse_head(pair_emb[:, :-1], pair_emb[:, 1:])
     output["inverse_loss"] = (pred_action - batch["action"][:, :-1]).pow(2).mean()
     output["loss"] = (
         output["pred_loss"]
