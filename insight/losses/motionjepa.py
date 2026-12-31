@@ -100,7 +100,7 @@ def motionjepa(
     diff_emb = _difference_embeddings(
         self.diff_encoder,
         self.diff_projector,
-        batch["pixels"],
+        batch.get("difference_pixels", batch["pixels"]),
         mask_tag_diff,
         mask_terrain_diff,
         mask_tint_diff,
