@@ -10,6 +10,8 @@ WINDOW_HASH = "1e2a660ee0da6d4f51cadee90ea0fcc62c8e18a59e5875aace0bd9a5e5246d70"
 TOLERANCE = 1e-6
 # Worlds that differ only in the named factor.
 FACTOR_PAIRS = {"position": ((0, 2), (1, 3)), "speed": ((0, 1), (2, 3))}
+OFFSET_METRICS = ("shared_gap", "recoverable", "unresolved")
+OFFSET_STATUS = "exploratory, retrospective, oracle-assisted"
 
 
 def _points(hits, risk):
@@ -219,6 +221,7 @@ def analyze(*, records):
             metric: {
                 "estimate": float(values.mean()),
                 "ci95": template_interval(values, templates, draws),
+                "status": OFFSET_STATUS if metric in OFFSET_METRICS else "",
             }
             for metric, values in family_diagnostics(fields["model"], fields["hits"]).items()
         }
@@ -260,6 +263,7 @@ def write_tables(name, analysis, output):
             "estimate": data["estimate"],
             "template_bootstrap_ci95_lower": data["ci95"][0],
             "template_bootstrap_ci95_upper": data["ci95"][1],
+            "status": data["status"],
         }
         for model, metrics in sorted(analysis["diagnostics"].items())
         for metric, data in metrics.items()
