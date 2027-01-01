@@ -74,6 +74,7 @@ and analysis.
 - [`grounded_gain`](../configs/study/dino_lamp_extensions.yaml) — grounded minus original IDM height R² under each lamp ([analysis](../insight/analysis/dino_grounded_gain.py)).
 - [`decision`](../configs/study/dino_decision.yaml) — MotionJEPA versus PLDM on matched choices, reported as correct, unsafe and tied counts ([analysis](../insight/analysis/decision.py)).
 - [`e5_effect`](../configs/study/dino_decision.yaml) — MotionJEPA versus PLDM press-effect forecasts and simulator outcomes, including height RMSE ([analysis](../insight/analysis/dino_effect.py)).
+- [`representation_panel`](../configs/study/dino_features.yaml) — principal six-model physical readouts and diversity on the same held frames ([analysis](../insight/analysis/representation_panel.py)). This fresh result does not include matched initialization or shuffled-label controls.
 - [`feature_panel`](../configs/study/dino_features.yaml) — five feature readouts across objectives. Four scores are R² and cloud position is mean cosine similarity ([analysis](../insight/analysis/dino_features.py)). The archived `hp_h` and `hp_p` cell IDs identify pixel-plus-latent and pixel-only fits.
 - [`dino_tag_pilot`](../configs/study/dino_tag_pilot.yaml) — moving-tag, static-tag, absent-tag and difference-masked MotionJEPA comparisons at initialization and 5,000 steps ([analysis](../insight/analysis/tag_motion.py)).
 
@@ -98,3 +99,11 @@ The [replay script](../scripts/replay_displacement.py) verifies the bundle check
 height R², paired gains and the joint episode-bootstrap interval against the archived comparison.
 
 To add a comparison, define its result in the study YAML with its cells, seeds, checkpoint selectors, pinned inputs, measurement and analysis targets. Place the table mapping in the analysis module as `write_tables(name, analysis, output)` and use the shared CSV writer; keep the analysis values and record identity unchanged.
+
+For `representation_panel`, place the capped development probe file as `datasets/dino_probe_capped.h5` and the training and validation files as `datasets/train_off.h5` and `datasets/val_off.h5`. Preview inputs and fit candidates with:
+
+```bash
+uv run scripts/study.py reproduce representation_panel --data-root "$DATA_ROOT" --runs-root "$RUNS_ROOT" --dry-run
+```
+
+The panel draws 3,464 probe episodes and tops up with 1,536 validation-file episodes; 1,000 further validation episodes are held out. Each layer uses 500 validation-selected residual-probe passes and computes diversity on the same 4,000 held frames. Fresh records require verified training proofs. Historical panel records are not supplied as an archive.
