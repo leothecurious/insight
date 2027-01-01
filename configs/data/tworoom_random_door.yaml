@@ -10,6 +10,7 @@ split: {val_fraction: 0.1}
 frames:
   env: TwoRoom
   size: ${img_size}
+  render_size: 224
   leaves:
     agent: {leaf: agent.position, column: pos_agent, columns: [0, 2]}
   variation_columns: {door.position: door_position}
@@ -22,6 +23,8 @@ eval:
 measure:
   columns:
     - {column: pos_agent, dim: 2}
+    - {column: door_position, dim: 3}
   targets:
     - {name: agent_x, column: pos_agent, index: 0}
     - {name: agent_y, column: pos_agent, index: 1}
+    - {name: door_center, column: door_position, index: 0}

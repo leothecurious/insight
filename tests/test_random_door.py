@@ -6,6 +6,7 @@ import stable_envs as snv
 import torch
 from hydra import compose, initialize_config_dir
 from omegaconf import OmegaConf
+from torchvision.transforms import functional as TF
 from toy import CONFIGS
 
 from insight.data.collect import collect
@@ -38,7 +39,8 @@ def test_recorded_door_controls_render_and_eval(tmp_path):
     rendered = frames.draw(batch)
     for i in range(2):
         state = env.reset(options={"state": pos[i, 0]})
-        expected = env.render(state, size=112, variation={"door.position": doors[i, 0:1]})
+        expected = env.render(state, variation={"door.position": doors[i, 0:1]})
+        expected = TF.resize(expected.permute(0, 3, 1, 2), [112, 112]).permute(0, 2, 3, 1)
         assert torch.equal(rendered[i, 0], expected[0])
 
     task = Task(frames, OmegaConf.to_container(cfg.data.eval), frames_device="cpu")

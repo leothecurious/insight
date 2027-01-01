@@ -1,4 +1,4 @@
-seeds: [1]
+seeds: [3072]
 cells:
   motion_tworoom_random_door:
     experiment: tworoom_random_door/motion

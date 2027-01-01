@@ -16,6 +16,7 @@ import torch
 from einops import rearrange
 from stable_envs import get_field
 from torch import nn
+from torchvision.transforms import functional as TF
 
 from insight import envs  # noqa: F401  registers the toy environments
 
@@ -128,7 +129,12 @@ class Frames(nn.Module):
             if hasattr(overlay, "variation"):
                 variation |= overlay.variation(batch[self.ids["episode"]])
         options = {"variation": variation} if variation else {}
-        frames = render(state, size=self.spec["size"], **options)
+        render_size = self.spec.get("render_size", self.spec["size"])
+        frames = render(state, size=render_size, **options)
+        if render_size != self.spec["size"]:
+            frames = TF.resize(frames.permute(0, 3, 1, 2), [self.spec["size"]] * 2).permute(
+                0, 2, 3, 1
+            )
         frames = rearrange(frames, "(b t) h w c -> b t h w c", b=b)
         for overlay in overlays:
             if not hasattr(overlay, "variation"):

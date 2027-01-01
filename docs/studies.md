@@ -23,6 +23,12 @@ A faint tint covers the whole image instead. `+nuisance=tint_flicker` flips the 
 
 `dino_camera` trains LeWM-Motion (MotionJEPA's objective) on capped Dino with a textured sky (`+nuisance=[backdrop,camera_sway_still]`): the camera is held, swayed (`camera_sway`), or swayed in the frames and held in the difference encoder's input (`+data.frames.steady_difference={camera: {rate: 0}}`). It reads the [capped files](experiments.md#capped-dino-files) `dino_train.h5`, `dino_val.h5` and `dino_probe.h5`.
 
+## TwoRoom · Randomized door feasibility
+
+`tworoom_random_door` uses the native 224 px physics and draws 112 px observations. Each episode holds one uniformly sampled door center; the default interior range is 35–189 in native coordinates and can be changed with `data.frames.collect_variation.door.position`. The normal fixed-door geometry, speed and size stay fixed. Collect an independent file with `scripts/collect.py data=tworoom_random_door`, setting `name`, `sequences`, `steps`, `seed`, `first_episode`, `chunk` and `policy` explicitly. Its open-loop heading policy differs from the released door-aware weak expert and avoids a door-dependent policy cue. Measure wall contact and door-dependent transitions before selecting a dataset budget.
+
+The pilot uses seed 3072, three observations, frameskip 5, 10 epochs, batch size 64, and the existing fixed-door 8-dimensional motion target with a 10% held-episode validation split. It predicts agent coordinates and probes the active door center. Preview it with `uv run scripts/study.py run tworoom_random_door cell=motion_tworoom_random_door --dry-run`. The source MotionJEPA game registry uses a 192-dimensional difference target; the pilot retains this repository's fixed-door setting.
+
 ## Dino · Development graded action magnitude
 
 `action_magnitude` compares four selected seed-1 latent-feedback recipes on 110 development histories and the nested 87 unchanged-heart histories. The fixed projector height readout must resolve the real-frame ceiling contrast before forecasts are reported. The two selected image-feedback recipes need decoder checkpoint binding before they can be added. The table includes all adjacent ceiling pairs and steps, with simulator, real and eligible forecast branch shifts. Eligibility uses the step-four middle-pair real-frame gate.
