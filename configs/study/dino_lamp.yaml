@@ -165,6 +165,7 @@ results:
     cells: [lewm_dino_idm025_replay, lewm_dino_idm025_coupled]
     seeds: [2, 3, 4]
     checkpoints: {final: final}
+    checkpoint_modules: [inverse_head]
     train_overrides: [num_workers=4]
     training_inputs: ${results.dino_idm_gain.training_inputs}
     measurement: {_target_: insight.metrics.lamp_inverse_loss.measure, _partial_: true}
