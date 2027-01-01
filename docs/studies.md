@@ -137,12 +137,15 @@ records have not been converted to this result format; this command describes fr
 ## Dino · Fresh development timing records
 
 The saved fresh timing analysis accepts the frozen 120-family case packet and completed
-per-fit development records. It checks the packet and record checksums, aligns every case,
-retains failed readout gates, and reports signed timing errors and paired template intervals.
-The records and packet are private inputs; this command does not produce new measurements.
+per-fit development records. The case packet has SHA-256
+`7be5c7bc2dcfc6065e1d2588130a3cf1bb715222f7b3b2accad8d18d2bda493b`.
+Place each fit's `result.json`, `new.npz`, `calibration.npz` and `complete.sha256` in its own
+directory under the records directory. The analysis verifies the listed checksums and case
+alignment, retains failed readout gates, and reports signed timing errors and paired template
+intervals. The packet and records are separate inputs; this command does not measure models.
 
 ```bash
-uv run -m insight.analysis.action_timing CASES_NPZ RECORDS_DIRECTORY OUTPUT_DIRECTORY
+uv run -m insight.analysis.action_timing /path/to/cases.npz /path/to/records /path/to/new-output
 ```
 
 The output includes the individual paths, the registered PLDM-without-IDM versus

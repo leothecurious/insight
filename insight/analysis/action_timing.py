@@ -112,7 +112,7 @@ def read_records(root, cases):
 
 def summarize(cases, height, draws=None):
     truth = interaction(cases["height"])
-    if height.shape != cases["height"].shape or not np.isfinite(height).all():
+    if height.shape != cases["height"].shape or not np.isfinite(height[:, :, 0]).all():
         return None
     guess = interaction(height)
     _, group = np.unique(cases["template"], return_inverse=True)

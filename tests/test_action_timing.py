@@ -20,10 +20,16 @@ def test_timing_rejects_reordered_cases_and_pairs_templates(tmp_path):
     cases["height"][:, 0, 0, 0] = 1
     cases["height"][:, 3, 0, 0] = 1
     perfect = cases["height"].copy()
+    prefix = perfect.copy()
+    prefix[:, :, 1:] = np.nan
     zero = np.zeros_like(perfect)
     result = analyze(
-        cases, {"noidm_2": {"original": perfect}, "motion_2": {"original": zero}}, {}, {}
+        cases,
+        {"noidm_2": {"original": perfect, "prefix_8": prefix}, "motion_2": {"original": zero}},
+        {},
+        {},
     )
+    assert next(row for row in result["rows"] if row["path"] == "prefix_8")["strict"] == 120
     pair = result["comparisons"][0]
     assert pair["strict_difference"] == 1
     assert pair["strict_ci"] == [1, 1]
