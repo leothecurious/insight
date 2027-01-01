@@ -160,7 +160,7 @@ def read_records(config, result, folder, *, allow_archive=False, pin=None, recip
 def checkpoint_files(run_dir, selector, final, modules=()):
     if selector == "final":
         name = final
-    elif selector in ("step_0", "step_5000"):
+    elif selector in ("step_0", "step_5000", "step_19530"):
         cfg = OmegaConf.load(run_dir / "config.yaml")
         name = f"{cfg.series}_{selector}.pt"
     else:
