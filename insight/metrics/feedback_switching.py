@@ -14,7 +14,7 @@ from insight.metrics.decoded_feedback import _decode, decoded_feedback_rollout
 from insight.provenance import digest
 
 
-def measure(*, run_dir, checkpoint, data_root, output_dir):
+def measure(*, run_dir, checkpoint, data_root, output_dir, routes=("latent", "image")):
     run_dir, checkpoint, data_root, output_dir = map(
         Path, (run_dir, checkpoint, data_root, output_dir)
     )
@@ -47,7 +47,7 @@ def measure(*, run_dir, checkpoint, data_root, output_dir):
         .eval()
         .requires_grad_(False)
     )
-    paths = {"latent": [], "image": []}
+    paths = {route: [] for route in routes}
     if passed:
         for i in crossed:
             step = int(part["endpoint"][i])
@@ -56,8 +56,13 @@ def measure(*, run_dir, checkpoint, data_root, output_dir):
             native, _, images = decoded_feedback_rollout(
                 roller.model, decoder, roller, part["ctx"][i], own, plans
             )
-            native_image = _decode(decoder, native[:, :, 2 + step], "cpu", roller.batch_size)
-            for name, image in (("latent", native_image), ("image", images[:, :, -1])):
+            endpoints = {"image": images[:, :, -1]}
+            if "latent" in routes:
+                endpoints["latent"] = _decode(
+                    decoder, native[:, :, 2 + step], "cpu", roller.batch_size
+                )
+            for name in routes:
+                image = endpoints[name]
                 shape = image.shape[:-3]
                 pixels = torch.from_numpy(image.reshape(-1, 1, *image.shape[-3:]))
                 with torch.inference_mode():

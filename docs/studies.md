@@ -159,4 +159,4 @@ the registered CUDA scorer has not been established. The historical SIGReg 0 see
 RTX scoring; the 0.09 archive used source-device parity and CPU analysis. Their cross-setting
 pairing remains unverified, and the pooled result is labelled accordingly. A verified-match
 sensitivity is unavailable until pairing evidence is supplied. They reuse the feedback measurement's real-frame gate and decoded endpoint; the latent
-route remains available in those records. Previewing a result does not verify historical fits.
+route is measured by `feedback_switching` separately. Previewing a result does not verify historical fits.

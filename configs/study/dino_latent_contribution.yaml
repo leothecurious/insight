@@ -54,6 +54,7 @@ results:
     measurement:
       _target_: insight.metrics.feedback_switching.measure
       _partial_: true
+      routes: [image]
     analysis:
       _target_: insight.analysis.latent_contribution.analyze
       _partial_: true
