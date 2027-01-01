@@ -14,7 +14,6 @@ from insight.data.frames import frame_columns
 from insight.metrics import data
 from insight.metrics.latents import Latents
 from insight.metrics.representation_probe import representation_probe
-from insight.metrics.reversals import Roller
 from insight.metrics.suite import rank_spectrum
 from insight.provenance import digest
 
@@ -34,14 +33,8 @@ def preflight(data_root, *, preview=False, **_):
 def windows(cfg, files):
     cfg = cfg.copy()
     cfg.dataset.name, cfg.split.val.name = map(str, files)
-    cfg.dataset.cache_dir = str(files[0].parent)
-    cfg.measure = OmegaConf.create(
-        {
-            "columns": [{"column": "state", "dim": 14}],
-            "targets": [{"name": n, "column": "state", "index": i} for n, i in TARGETS],
-        }
-    )
-    train, val = build(cfg, 0, list(map(str, files)))
+    cfg.dataset.cache_dir = str(files[0].parent.parent)
+    train, val = build(cfg, 0)
     fit_ds, fit_eps = data.side(train)
     val_ds, val_eps = data.side(val)
     sample = lambda ds, eps, n, seed: data.sample_windows(ds, eps, 4, 4, "any_start", n, seed)
@@ -72,7 +65,7 @@ def windows(cfg, files):
     sets = [data.Windows(ds, ws, 4, ["action", *columns]) for ds, ws in parts]
     loader = torch.utils.data.DataLoader(
         torch.utils.data.Subset(torch.utils.data.ConcatDataset(sets), order.tolist()),
-        batch_size=4,
+        batch_size=64,
         num_workers=0,
     )
     rows = [data.window_rows(ds, ws, 4) for ds, ws in parts]
@@ -124,40 +117,34 @@ def windows(cfg, files):
 
 def measure(*, run_dir, checkpoint, data_root, output_dir):
     run_dir, output_dir = Path(run_dir), Path(output_dir)
-    files = preflight(data_root)
+    files = [path.absolute() for path in preflight(data_root)]
     cfg = OmegaConf.load(run_dir / "config.yaml")
     if cfg.data.frames.kwargs.lamp not in (None, "off") or "zscore_rows" in cfg.data:
         raise ValueError("panel requires lamp-off and ImageNet normalization")
     loader, labels, episode, identity, dataset = windows(cfg.data, files)
     model = (
         swm.wm.utils.load_pretrained(str(checkpoint), cache_dir=str(run_dir.parent))
-        .cpu()
+        .cuda()
         .eval()
         .requires_grad_(False)
     )
-    roller = Roller(
-        model,
-        dataset.gpu_transform,
-        dataset.transform,
-        OmegaConf.to_container(cfg.data.ids),
-        "cpu",
-        4,
-    ).for_condition("off")
+    transform = dataset.gpu_transform.to("cuda")
     features = {name: [] for name in LAYERS}
     pixels_hash = hashlib.sha256()
     with torch.inference_mode():
         for batch in loader:
-            pixels = roller.transform(batch)["pixels"]
-            pixels_hash.update(pixels.float().numpy().tobytes())
+            batch = {key: value.to("cuda") for key, value in batch.items()}
+            pixels = transform(batch)["pixels"]
+            pixels_hash.update(pixels.float().cpu().numpy().tobytes())
             captured = []
             with model.projector.register_forward_pre_hook(
                 lambda _m, x, store=captured: store.append(x[0])
             ):
                 z = model.encode({"pixels": pixels})["emb"]
             features["backbone_cls"].append(
-                captured[0].unflatten(0, pixels.shape[:2]).float().numpy()
+                captured[0].unflatten(0, pixels.shape[:2]).float().cpu().numpy()
             )
-            features["projector"].append(z.float().numpy())
+            features["projector"].append(z.float().cpu().numpy())
     output = {"cases_sha256": identity, "pixels_sha256": pixels_hash.hexdigest(), "layers": {}}
     for layer, batches in features.items():
         lat = Latents(
@@ -174,7 +161,13 @@ def measure(*, run_dir, checkpoint, data_root, output_dir):
             provenance={"split_files": [FIT_SHA, HELD_SHA]},
         )
         result = representation_probe(
-            lat, max_train=400000, validation_episodes=1000, passes=500, batch_size=256, seed=0
+            lat,
+            max_train=400000,
+            validation_episodes=1000,
+            passes=500,
+            batch_size=256,
+            seed=0,
+            device="cuda",
         )
         result["spread"] = rank_spectrum(lat, validation_only=True)
         if result["spread"]["n"] != 4000:
