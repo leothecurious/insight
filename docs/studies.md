@@ -62,6 +62,16 @@ The study's standard measurement uses development only. The H/P height and safe-
 
 Without `seed=<n>`, running a cell by hand uses the first listed seed, here 1. The development measurement also needs `dino_probe.h5` and `dino_bank.npz` in the configured datasets directory, alongside the validation file. The probe is fitted on the probe file and the development bank selects the reversal families.
 
+## Dino · Representation panel
+
+For `representation_panel`, place the capped development probe file as `datasets/dino_probe_capped.h5` and the training and validation files as `datasets/train_off.h5` and `datasets/val_off.h5`. Preview inputs and fit candidates with:
+
+```bash
+uv run scripts/study.py reproduce representation_panel --data-root "$DATA_ROOT" --runs-root "$RUNS_ROOT" --dry-run
+```
+
+The panel draws 3,464 probe episodes and tops up with 1,536 validation-file episodes; 1,000 further validation episodes are held out. Each layer uses 500 validation-selected residual-probe passes and computes diversity on the same 4,000 held frames. Fresh records require verified training proofs. Historical panel records are not supplied as an archive.
+
 ## Reproduce a result
 
 Named results select a comparison from study cells. For a verified local archive, run
@@ -99,11 +109,3 @@ The [replay script](../scripts/replay_displacement.py) verifies the bundle check
 height R², paired gains and the joint episode-bootstrap interval against the archived comparison.
 
 To add a comparison, define its result in the study YAML with its cells, seeds, checkpoint selectors, pinned inputs, measurement and analysis targets. Place the table mapping in the analysis module as `write_tables(name, analysis, output)` and use the shared CSV writer; keep the analysis values and record identity unchanged.
-
-For `representation_panel`, place the capped development probe file as `datasets/dino_probe_capped.h5` and the training and validation files as `datasets/train_off.h5` and `datasets/val_off.h5`. Preview inputs and fit candidates with:
-
-```bash
-uv run scripts/study.py reproduce representation_panel --data-root "$DATA_ROOT" --runs-root "$RUNS_ROOT" --dry-run
-```
-
-The panel draws 3,464 probe episodes and tops up with 1,536 validation-file episodes; 1,000 further validation episodes are held out. Each layer uses 500 validation-selected residual-probe passes and computes diversity on the same 4,000 held frames. Fresh records require verified training proofs. Historical panel records are not supplied as an archive.
