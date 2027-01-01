@@ -150,5 +150,6 @@ uv run -m insight.analysis.action_timing /path/to/cases.npz /path/to/records /pa
 
 The output includes the individual paths, the registered PLDM-without-IDM versus
 LeWM-Motion and image-versus-latent comparisons, and input identities. Intervals resample
-30 templates conditional on the fitted models. Full study measurement and training-cell
-binding are not yet available through this analysis.
+30 templates conditional on the fitted models. The coverage table distinguishes missing
+receipts from failed gates, and `replay_complete` requires all 17 scored-fit receipts.
+Full study measurement and training-cell binding are not available through this analysis.

@@ -14,6 +14,11 @@ CASE_FIELDS = ("family", "template", "step", "ceilings", "height")
 IMAGE = "decoded_feedback_pixel_endpoint_original"
 LATENT = "native_projector_original"
 ENDPOINT = "native_feedback_pixel_endpoint_original"
+EXPECTED = {
+    f"{model}_{seed}" for model in ("action", "h", "motion", "p", "pldm") for seed in (1, 2, 3)
+} | {"noidm_2", "noidm_3"}
+GATED = {f"lewm_{seed}" for seed in (1, 2, 3)}
+ZERO_RMSE = 3 / 7
 
 
 def load_cases(path):
@@ -59,8 +64,8 @@ def read_records(root, cases):
             if Path(name).name != name or not path.is_file() or digest(path) != sha:
                 raise ValueError(f"invalid timing record checksum: {folder.name}")
             files[name] = sha
-        if "result.json" not in files:
-            raise ValueError(f"missing timing receipt: {folder.name}")
+        if not {"result.json", "calibration.npz"} <= files.keys():
+            raise ValueError(f"missing timing receipt or calibration: {folder.name}")
         info = json.loads((folder / "result.json").read_text())
         fit, gate = info["fit"], info["gate"]
         if (
@@ -69,6 +74,8 @@ def read_records(root, cases):
             or info["cases"] != CASE_SHA256
             or info["split"] != "development"
             or info["families"] != 120
+            or "new" not in info["packets"]
+            or fit not in EXPECTED | GATED
         ):
             raise ValueError("timing receipt identity mismatch")
         measures = [gate[k] for k in ("ordinary_r2", "successor_r2", "min_fixed")]
@@ -135,46 +142,32 @@ def summarize(cases, height, draws=None):
         "negative_correct": int(correct[truth < 0].sum()),
         "near_zero": int((np.abs(guess) <= 1 / 42).sum()),
     }
+    result["below_zero_baseline"] = result["rmse"] < ZERO_RMSE
     if draws is not None:
-        result["strict_ci"] = np.quantile(strict[draws].mean(1), [0.025, 0.975]).tolist()
-        result["rmse_ci"] = np.quantile(rmse(errors[:, draws]), [0.025, 0.975]).tolist()
+        bootstrap = {"strict": strict[draws].mean(1), "rmse": rmse(errors[:, draws])}
+        for key, values in bootstrap.items():
+            result[f"{key}_ci"] = np.quantile(values, [0.025, 0.975]).tolist()
+        return result, bootstrap
     return result
 
 
 def analyze(cases, records, gates, identities):
     rng = np.random.default_rng(0)
     draws = rng.integers(30, size=(10000, 30))
-    rows = []
+    rows, bootstraps = [], {}
     for fit, paths in sorted(records.items()):
         for path, heights in sorted(paths.items()):
-            score = summarize(cases, heights, draws)
-            if score is not None:
+            scored = summarize(cases, heights, draws)
+            if scored is not None:
+                score, bootstraps[fit, path] = scored
                 rows.append({"fit": fit, "path": path, **score})
+    by_path = {(row["fit"], row["path"]): row for row in rows}
     comparisons = []
     pairs = [(f"noidm_{seed}", "original", f"motion_{seed}", "original") for seed in (2, 3)] + [
         (f"h_{seed}", IMAGE, f"h_{seed}", other)
         for other in (LATENT, ENDPOINT)
         for seed in (1, 2, 3)
     ]
-    truth = interaction(cases["height"])
-    _, group = np.unique(cases["template"], return_inverse=True)
-
-    def per_template(height):
-        guess = interaction(height)
-        correct = (np.sign(guess) == np.sign(truth)).all(axis=1)
-        strict = np.bincount(group, weights=correct, minlength=30) / 4
-        square = (guess - truth) ** 2
-        errors = np.stack(
-            [
-                np.bincount(group, weights=np.where(side, square, 0).sum(1), minlength=30) / 4
-                for side in (truth > 0, truth < 0)
-            ]
-        )
-        return strict, errors
-
-    def rmse(errors):
-        return np.sqrt(errors.mean(axis=-1)).mean(axis=0)
-
     for first, first_path, second, second_path in pairs:
         row = {
             "first": first,
@@ -182,27 +175,34 @@ def analyze(cases, records, gates, identities):
             "second": second,
             "second_path": second_path,
         }
-        a = records.get(first, {}).get(first_path)
-        b = records.get(second, {}).get(second_path)
-        if a is None or b is None or summarize(cases, a) is None or summarize(cases, b) is None:
+        a, b = by_path.get((first, first_path)), by_path.get((second, second_path))
+        if a is None or b is None:
             comparisons.append({**row, "status": "withheld"})
             continue
-        s1, e1 = per_template(a)
-        s2, e2 = per_template(b)
-        strict = s1[draws].mean(1) - s2[draws].mean(1)
-        error = rmse(e1[:, draws]) - rmse(e2[:, draws])
+        aboot, bboot = bootstraps[first, first_path], bootstraps[second, second_path]
+        strict = aboot["strict"] - bboot["strict"]
+        error = aboot["rmse"] - bboot["rmse"]
         comparisons.append(
             {
                 **row,
                 "status": "scored",
-                "strict_difference": float(s1.mean() - s2.mean()),
+                "strict_difference": (a["strict"] - b["strict"]) / 120,
                 "strict_ci": np.quantile(strict, [0.025, 0.975]).tolist(),
-                "rmse_difference": float(rmse(e1) - rmse(e2)),
+                "rmse_difference": a["rmse"] - b["rmse"],
                 "rmse_ci": np.quantile(error, [0.025, 0.975]).tolist(),
             }
         )
+    coverage = {
+        fit: ("eligible" if gates[fit]["eligible"] else "failed gate")
+        if fit in gates
+        else "unavailable"
+        for fit in sorted(EXPECTED | GATED)
+    }
     return {
         "case_sha256": CASE_SHA256,
+        "zero_interaction_rmse": ZERO_RMSE,
+        "coverage": coverage,
+        "replay_complete": all(fit in gates for fit in EXPECTED),
         "records": identities,
         "gates": gates,
         "rows": rows,
@@ -211,6 +211,11 @@ def analyze(cases, records, gates, identities):
 
 
 def write_tables(name, analysis, output):
+    coverage = [
+        {"fit": fit, "status": status, "required_for_replay": fit in EXPECTED}
+        for fit, status in analysis["coverage"].items()
+    ]
+    write(Path(output) / f"{name}-coverage.csv", list(coverage[0]), coverage)
     rows = analysis["rows"]
     if rows:
         write(Path(output) / f"{name}.csv", list(rows[0]), rows)
@@ -231,7 +236,12 @@ def main():
     result = analyze(cases, records, gates, identities)
     if any(
         (args.output / name).exists()
-        for name in ("analysis.json", "action-timing.csv", "action-timing-paired.csv")
+        for name in (
+            "analysis.json",
+            "action-timing.csv",
+            "action-timing-paired.csv",
+            "action-timing-coverage.csv",
+        )
     ):
         raise ValueError("timing analysis output already exists")
     args.output.mkdir(parents=True, exist_ok=True)

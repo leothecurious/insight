@@ -35,15 +35,23 @@ def test_timing_rejects_reordered_cases_and_pairs_templates(tmp_path):
     assert pair["strict_ci"] == [1, 1]
     assert pair["rmse_difference"] == -1
     assert pair["rmse_ci"] == [-1, -1]
+    assert not result["replay_complete"]
+    assert result["coverage"]["action_1"] == "unavailable"
+    assert (
+        next(row for row in result["rows"] if row["fit"] == "motion_2")["below_zero_baseline"]
+        is False
+    )
 
     folder = tmp_path / "noidm_2"
     folder.mkdir()
     np.savez(folder / "new.npz", original=perfect, **{f"case_{k}": v for k, v in cases.items()})
+    np.savez(folder / "calibration.npz", value=np.array([1]))
     receipt = {
         "fit": folder.name,
         "cases": CASE_SHA256,
         "split": "development",
         "families": 120,
+        "packets": ["new"],
         **{key: "test" for key in ("weights", "config", "head", "source", "script", "device")},
         "gate": {
             "ordinary_r2": 1,
@@ -58,11 +66,36 @@ def test_timing_rejects_reordered_cases_and_pairs_templates(tmp_path):
 
     def ledger():
         (folder / "complete.sha256").write_text(
-            "".join(f"{digest(folder / n)}  {n}\n" for n in ("result.json", "new.npz"))
+            "".join(
+                f"{digest(folder / n)}  {n}\n"
+                for n in ("result.json", "new.npz", "calibration.npz")
+            )
         )
 
     ledger()
     read_records(tmp_path, cases)
+    receipt["gate"]["ordinary_r2"] = 0.1
+    receipt["gate"]["eligible"] = False
+    (folder / "result.json").write_text(json.dumps(receipt))
+    ledger()
+    records, gates, identities = read_records(tmp_path, cases)
+    coverage = analyze(cases, records, gates, identities)["coverage"]
+    assert coverage["noidm_2"] == "failed gate"
+    assert coverage["action_1"] == "unavailable"
+    receipt["gate"]["ordinary_r2"] = 1
+    receipt["gate"]["eligible"] = True
+    receipt["packets"] = ["old"]
+    (folder / "result.json").write_text(json.dumps(receipt))
+    ledger()
+    with pytest.raises(ValueError, match="identity mismatch"):
+        read_records(tmp_path, cases)
+    receipt["packets"] = ["new"]
+    (folder / "result.json").write_text(json.dumps(receipt))
+    (folder / "complete.sha256").write_text(
+        "".join(f"{digest(folder / n)}  {n}\n" for n in ("result.json", "new.npz"))
+    )
+    with pytest.raises(ValueError, match="receipt or calibration"):
+        read_records(tmp_path, cases)
     np.savez(
         folder / "new.npz",
         original=perfect,
@@ -71,3 +104,16 @@ def test_timing_rejects_reordered_cases_and_pairs_templates(tmp_path):
     ledger()
     with pytest.raises(ValueError, match="unmatched timing cases"):
         read_records(tmp_path, cases)
+
+
+def test_paired_intervals_resample_shared_heterogeneous_templates():
+    cases = {"template": np.repeat(np.arange(30), 4), "height": np.zeros((120, 4, 3, 2))}
+    cases["height"][:, 0, 0, 0] = 1
+    cases["height"][:, 3, 0, 0] = 1
+    a, b = np.zeros_like(cases["height"]), np.zeros_like(cases["height"])
+    a[:40] = cases["height"][:40]
+    b[:20] = cases["height"][:20]
+    result = analyze(cases, {"noidm_2": {"original": a}, "motion_2": {"original": b}}, {}, {})
+    pair = result["comparisons"][0]
+    assert pair["strict_difference"] == pytest.approx(1 / 6)
+    np.testing.assert_allclose(pair["strict_ci"], [1 / 30, 9 / 30])
