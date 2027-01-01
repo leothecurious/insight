@@ -1,0 +1,6 @@
+# @package data.frames.nuisance
+# Compared with backdrop: every episode shows the same texture.
+backdrop:
+  _target_: insight.data.nuisance.Backdrop
+  seed: ${seed}
+  shared: true

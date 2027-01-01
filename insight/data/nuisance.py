@@ -186,7 +186,8 @@ class CameraSway(CameraBob):
 
 
 class Backdrop:
-    """A smooth random texture on Dino's sky, fixed per episode and drawn behind every scene element.
+    """A smooth random texture on Dino's sky, drawn behind every scene element. Each episode has its own,
+    or with ``shared`` every episode has the same one.
 
     It changes no finished frame: ``variation`` gives the values that ``Frames`` passes to ``env.render``,
     a ``NODES`` x ``NODES`` lattice of brightness in [0, 1) per row, which the renderer interpolates.
@@ -194,13 +195,15 @@ class Backdrop:
 
     NODES = 9
 
-    def __init__(self, seed):
-        self.seed = seed
+    def __init__(self, seed, shared=False):
+        self.seed, self.shared = seed, shared
 
     def variation(self, episode):
         """The ``variation`` of ``env.render`` for the rows of the int tensor of dataset ids ``episode``."""
         # From draw 1: under a shared seed, draw 0 is the camera's phase.
         node = torch.arange(1, self.NODES**2 + 1, device=episode.device)
+        if self.shared:
+            episode = torch.zeros_like(episode)
         bits = draw(self.seed, episode.long().reshape(-1, 1), None, node)
         return {"backdrop.lattice": (bits >> 8).float() / (1 << 24)}
 
