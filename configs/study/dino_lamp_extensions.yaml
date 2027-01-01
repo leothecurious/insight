@@ -123,3 +123,24 @@ results:
       _partial_: true
       roles: {original_replay: lewm_dino_idm025_replay, original_coupled: lewm_dino_idm025_coupled, grounded_replay: lewm_dino_gidevreplayidm025, grounded_coupled: lewm_dino_gidevcoupledidm025}
       seeds: [2, 3, 4]
+  sigreg_readout:
+    cells: ${results.sigreg_sensitivity.cells}
+    seeds: [2, 3, 4]
+    checkpoints: {final: final}
+    train_overrides: [num_workers=4]
+    preflight: ${results.sigreg_sensitivity.preflight}
+    training_inputs: *training_inputs
+    measurement:
+      _target_: insight.metrics.lamp_readout.measure
+      _partial_: true
+      inputs: ${results.sigreg_sensitivity.measurement.inputs}
+      windows_sha256: ${results.sigreg_sensitivity.measurement.windows_sha256}
+    analysis:
+      _target_: insight.analysis.lamp_readout.analyze
+      _partial_: true
+      contrasts:
+        inverse_dynamics_replay_gain_minus_command_gain:
+          lewm_dino_regidmreplaysig2: 1
+          lewm_dino_regplainreplaysig2: -1
+          lewm_dino_regidmcoupledsig2: -1
+          lewm_dino_regplaincoupledsig2: 1

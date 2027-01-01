@@ -93,6 +93,9 @@ and analysis.
 
 - [`dino_idm_gain`](../configs/study/dino_lamp.yaml) — inverse-dynamics gains in lamp-off height R² under replay versus command lamps ([analysis](../insight/analysis/dino_idm_gain.py)).
 - [`sigreg_sensitivity`](../configs/study/dino_lamp_extensions.yaml) — the same gain contrast at SIGReg weight 2.0, in R² ([analysis](../insight/analysis/dino_idm_gain.py)).
+- [`inverse_view`](../configs/study/dino_lamp.yaml) — lamp-off R² of five physical variables when only the inverse head sees the replayed lamp ([analysis](../insight/analysis/lamp_readout.py)).
+- [`inverse_loss_swap`](../configs/study/dino_lamp.yaml) — validation inverse-dynamics error with the trained lamp on screen and with the other one ([analysis](../insight/analysis/lamp_inverse_loss.py)).
+- [`sigreg_readout`](../configs/study/dino_lamp_extensions.yaml) — the same readouts at SIGReg weight 2.0 ([analysis](../insight/analysis/lamp_readout.py)).
 - [`grounded_gain`](../configs/study/dino_lamp_extensions.yaml) — grounded minus original IDM height R² under each lamp ([analysis](../insight/analysis/dino_grounded_gain.py)).
 - [`decision`](../configs/study/dino_decision.yaml) — MotionJEPA versus PLDM on matched choices, reported as correct, unsafe and tied counts, with per-factor response and switching and an exploratory, retrospective, oracle-assisted shared-offset classification in `decision-diagnostics.csv` ([analysis](../insight/analysis/decision.py)).
 - [`e5_effect`](../configs/study/dino_decision.yaml) — MotionJEPA versus PLDM press-effect forecasts and simulator outcomes, including height RMSE ([analysis](../insight/analysis/dino_effect.py)).
