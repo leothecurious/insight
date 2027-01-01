@@ -98,3 +98,15 @@ The [replay script](../scripts/replay_displacement.py) verifies the bundle check
 height R², paired gains and the joint episode-bootstrap interval against the archived comparison.
 
 To add a comparison, define its result in the study YAML with its cells, seeds, checkpoint selectors, pinned inputs, measurement and analysis targets. Place the table mapping in the analysis module as `write_tables(name, analysis, output)` and use the shared CSV writer; keep the analysis values and record identity unchanged.
+
+## Dino · Development graded action magnitude
+
+`action_magnitude` compares four selected seed-1 latent-feedback recipes on 110 development histories and the nested 87 unchanged-heart histories. The fixed projector height readout must resolve the real-frame ceiling contrast before forecasts are reported. The two selected image-feedback recipes need decoder checkpoint binding before they can be added. The table includes real-frame gates and press and wait errors alongside the contrast.
+
+```bash
+uv run scripts/study.py reproduce action_magnitude --dry-run
+uv run scripts/study.py reproduce action_magnitude --data-root /path/to/data --runs-root /path/to/runs --records /path/to/records
+uv run scripts/study.py analyze action_magnitude --records /path/to/records
+```
+
+Place the development graded cases at `prediction/cases.npz` and the lamp-off fitting and held files under `datasets/` in the data root. The command verifies their registered hashes. Earlier selected-panel development outputs use different record layouts and need a verified archive conversion before `analyze` can consume them.
