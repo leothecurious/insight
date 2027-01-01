@@ -259,3 +259,87 @@ def test_missing_fit_never_trains_with_dirty_source_or_existing_records(tmp_path
     ):
         results.produce(config, result, args, train=True)
     assert not (tmp_path / "checkpoints").exists()
+
+
+def test_final_decoder_checkpoint_changes_reuse_proof(tmp_path):
+    from contextlib import nullcontext
+
+    run = tmp_path / "run"
+    decoder = run / "decoder"
+    decoder.mkdir(parents=True)
+    for path in (
+        run / "final.pt",
+        run / "config.json",
+        decoder / "final.pt",
+        decoder / "config.json",
+        run / "train.ok",
+    ):
+        path.write_text("original")
+    (run / "study_train.json").write_text("{}")
+    revision = "a" * 40
+    (run / "revision").write_text(revision)
+    (run / "provenance.jsonl").write_text(
+        json.dumps({"source": {"revision": revision, "dirty": False}}) + "\n"
+    )
+    hashes = {
+        str(p.relative_to(run)): digest(p)
+        for p in results.checkpoint_files(run, "final", "final.pt", ["decoder"])
+    }
+    entry = {
+        "weights_sha256": digest(run / "final.pt"),
+        "training_proof": {},
+        "revision": revision,
+        "checkpoint_files": hashes,
+    }
+    existing = {"cell": {1: {"final": entry}}}
+    result = OmegaConf.create(
+        {
+            "cells": ["cell"],
+            "seeds": [1],
+            "checkpoints": {"final": "final"},
+            "checkpoint_modules": ["decoder"],
+            "training_inputs": {},
+            "measurement": {
+                "_target_": "insight.metrics.feedback_switching.measure",
+                "_partial_": True,
+            },
+        }
+    )
+    args = argparse.Namespace(data_root=tmp_path, runs_root=tmp_path, records=tmp_path / "records")
+    args.records.mkdir()
+    plan = [
+        (
+            "cell",
+            1,
+            (
+                "tag",
+                run,
+                "final.pt",
+                [],
+                [],
+                OmegaConf.create({"data": {}, "paths": {"data": None}}),
+            ),
+        )
+    ]
+    with (
+        patch.object(results, "plans_for", return_value=plan),
+        patch.object(results, "dataset_files", return_value=[]),
+        patch.object(results, "measurement_dependencies", return_value={}),
+        patch.object(
+            results,
+            "read_records",
+            return_value=({"measurement_dependencies": {}}, existing, "hash"),
+        ),
+        patch.object(
+            results.runner,
+            "config",
+            return_value=OmegaConf.create({"paths": {"data": None, "runs": None}}),
+        ),
+        patch.object(results.runner, "resolved_config", return_value={}),
+        patch.object(results.runner, "locked", return_value=nullcontext()),
+        patch.object(results.runner, "finish", return_value="final.pt"),
+    ):
+        results.produce({}, result, args, train=False)
+        (decoder / "final.pt").write_text("changed")
+        with pytest.raises(ValueError, match="existing record differs"):
+            results.produce({}, result, args, train=False)

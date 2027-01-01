@@ -69,7 +69,15 @@ def recipes_for(config, result):
 
 
 def identity(config, result, recipes=None):
-    keys = ("cells", "seeds", "checkpoints", "training_inputs", "train_overrides", "measurement")
+    keys = (
+        "cells",
+        "seeds",
+        "checkpoints",
+        "training_inputs",
+        "train_overrides",
+        "measurement",
+        "checkpoint_modules",
+    )
     data = {
         key: OmegaConf.to_container(result[key], resolve=True)
         if OmegaConf.is_config(result[key])
@@ -149,7 +157,7 @@ def read_records(config, result, folder, *, allow_archive=False, pin=None, recip
     return manifest, records, manifest_digest
 
 
-def checkpoint_files(run_dir, selector, final):
+def checkpoint_files(run_dir, selector, final, modules=()):
     if selector == "final":
         name = final
     elif selector in ("step_0", "step_5000"):
@@ -162,6 +170,10 @@ def checkpoint_files(run_dir, selector, final):
         cfg = OmegaConf.load(run_dir / "config.yaml")
         for module in cfg.loss.get("modules", {}):
             files.extend((run_dir / module / name, run_dir / module / "config.json"))
+    for module in modules:
+        if Path(module).name != module or module in (".", ".."):
+            raise ValueError("invalid checkpoint module")
+        files.extend((run_dir / module / name, run_dir / module / "config.json"))
     if any(not p.is_file() for p in files):
         raise ValueError(f"missing checkpoint or sidecar: {name}")
     return files
@@ -304,7 +316,9 @@ def produce(config, result, args, train, activity=None):
                     }
                 )
                 files = {
-                    name: checkpoint_files(run_dir, selector, weights)
+                    name: checkpoint_files(
+                        run_dir, selector, weights, result.get("checkpoint_modules", [])
+                    )
                     for name, selector in result.checkpoints.items()
                 }
                 checkpoint_proof = run_dir / "study_checkpoints.json"
@@ -427,7 +441,7 @@ def preview_fit(run_dir, result, fallback_weights):
         missing.append("completion checkpoint")
     for name, selector in result.checkpoints.items():
         try:
-            checkpoint_files(run_dir, selector, final)
+            checkpoint_files(run_dir, selector, final, result.get("checkpoint_modules", []))
         except (OSError, ValueError, KeyError, AttributeError):
             missing.append(f"{name} checkpoint or sidecars")
     if (

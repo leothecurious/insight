@@ -14,3 +14,31 @@ cells:
     intent: Remove latent prediction from the observation-grounded model.
     overrides: []
     recipe: [loss.forward.latent_weight=0.0]
+  dino_pixel_latent_sigreg0:
+    experiment: dino/latent_contribution
+    comparator: dino_pixel_only_sigreg0
+    intent: Add latent prediction to observation prediction without SIGReg.
+    overrides: []
+    recipe: [loss.forward.latent_weight=1.0, loss.forward.sigreg_weight=0.0]
+  dino_pixel_only_sigreg0:
+    experiment: dino/latent_contribution
+    comparator: dino_pixel_latent_sigreg0
+    intent: Remove latent prediction from observation prediction without SIGReg.
+    overrides: []
+    recipe: [loss.forward.latent_weight=0.0, loss.forward.sigreg_weight=0.0]
+results:
+  feedback_switching:
+    checkpoint_modules: [decoder]
+    preflight: {_target_: insight.metrics.decision.preflight, _partial_: true}
+    cells: [dino_pixel_latent]
+    seeds: [1, 2, 3]
+    checkpoints: {final: final}
+    training_inputs:
+      dino_train.h5: 7b60cecbde803d14721b1f423796706307e0d35471eb037b6fdbc686cb98e5e8
+      dino_val.h5: 96254aec39070267efdaeb66e8233d3105d41d185da0943cc512f11b2c33d22c
+    measurement:
+      _target_: insight.metrics.feedback_switching.measure
+      _partial_: true
+    analysis:
+      _target_: insight.analysis.feedback_switching.analyze
+      _partial_: true

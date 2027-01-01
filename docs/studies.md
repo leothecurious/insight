@@ -121,3 +121,16 @@ The [replay script](../scripts/replay_displacement.py) verifies the bundle check
 height R², paired gains and the joint episode-bootstrap interval against the archived comparison.
 
 To add a comparison, define its result in the study YAML with its cells, seeds, checkpoint selectors, pinned inputs, measurement and analysis targets. Place the table mapping in the analysis module as `write_tables(name, analysis, output)` and use the shared CSV writer; keep the analysis values and record identity unchanged.
+
+`feedback_switching` compares image and latent intermediate feedback on each H checkpoint,
+with the same decoded and re-encoded final image and ordinary heart classifier. Its original
+real-frame gate controls whether forecasts are reported; paired intervals resample the 39
+crossed-family development templates separately within each seed. The result needs `dev.npz`
+and `datasets/fit_off.h5` and `datasets/held_off.h5` in addition to its training inputs.
+
+```bash
+uv run scripts/study.py reproduce feedback_switching --dry-run
+```
+
+The decoder checkpoint and its configuration are included in result reuse checks. Historical
+records have not been converted to this result format; this command describes fresh runs.
