@@ -258,3 +258,25 @@ def test_missing_fit_never_trains_with_dirty_source_or_existing_records(tmp_path
     ):
         results.produce(config, result, args, train=True)
     assert not (tmp_path / "checkpoints").exists()
+
+
+def test_final_decoder_checkpoint_changes_reuse_proof(tmp_path):
+    run = tmp_path / "run"
+    decoder = run / "decoder"
+    decoder.mkdir(parents=True)
+    for path in (
+        run / "final.pt",
+        run / "config.json",
+        decoder / "final.pt",
+        decoder / "config.json",
+    ):
+        path.write_text("original")
+    files = results.checkpoint_files(run, "final", "final.pt", ["decoder"])
+    saved = {str(path.relative_to(run)): digest(path) for path in files}
+    (decoder / "final.pt").write_text("changed")
+    current = {
+        str(path.relative_to(run)): digest(path)
+        for path in results.checkpoint_files(run, "final", "final.pt", ["decoder"])
+    }
+    assert saved != current
+    assert len(results.checkpoint_files(run, "final", "final.pt")) == 2
