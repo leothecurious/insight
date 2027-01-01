@@ -74,6 +74,32 @@ The study's standard measurement uses development only. The H/P height and safe-
 
 Without `seed=<n>`, running a cell by hand uses the first listed seed, here 1. The development measurement also needs `dino_probe.h5` and `dino_bank.npz` in the configured datasets directory, alongside the validation file. The probe is fitted on the probe file and the development bank selects the reversal families.
 
+`latent_contribution_development` compares H minus P on the strict Decision endpoint at
+SIGReg 0 and 0.09 for seeds 1–3. `latent_contribution_extension` adds seeds 4–6 and reports
+both blocks and their interaction, `(H−P at 0) − (H−P at 0.09)`, with t intervals over
+complete eligible seeds. The registered criterion tests whether the interval excludes zero and
+whether the new-seed mean agrees in sign. Failed gates remain visible and are
+excluded from the intervals. These are the same development cases across seeds, not independent
+test sets. Historical cross-setting pairing for seeds 2–3 has not been established; matching seed
+numbers alone does not establish it. Historical archives are not converted by these commands.
+
+```bash
+uv run scripts/study.py reproduce latent_contribution_development --dry-run
+uv run scripts/study.py reproduce latent_contribution_extension --dry-run
+uv run scripts/study.py run dino_latent_contribution cell=dino_pixel_latent_sigreg0 seed=2 --dry-run
+uv run scripts/study.py run dino_latent_contribution cell=dino_pixel_only_sigreg0 seed=2 --dry-run
+uv run scripts/study.py run dino_latent_contribution cell=dino_pixel_latent_sigreg0 seed=3 --dry-run
+uv run scripts/study.py run dino_latent_contribution cell=dino_pixel_only_sigreg0 seed=3 --dry-run
+```
+
+Both named results require verified training and measurement records for every listed cell and
+seed. Their CPU measurement is a fresh scoring procedure; gate and strict-count equivalence to
+the registered CUDA scorer has not been established. The historical SIGReg 0 seeds 2–3 used
+RTX scoring; the 0.09 archive used source-device parity and CPU analysis. Their cross-setting
+pairing remains unverified, and the pooled result is labelled accordingly. A verified-match
+sensitivity is unavailable until pairing evidence is supplied. They reuse the feedback measurement's real-frame gate and decoded endpoint; the latent
+route is measured by `feedback_switching` separately. Previewing a result does not verify historical fits.
+
 ## Dino · Representation panel
 
 For `representation_panel`, place the capped development probe file as `datasets/dino_probe_capped.h5` and the training and validation files as `datasets/train_off.h5` and `datasets/val_off.h5`. Preview inputs and fit candidates with:
@@ -134,29 +160,3 @@ uv run scripts/study.py reproduce feedback_switching --dry-run
 
 The decoder checkpoint and its configuration are included in result reuse checks. Historical
 records have not been converted to this result format; this command describes fresh runs.
-
-`latent_contribution_development` compares H minus P on the strict Decision endpoint at
-SIGReg 0 and 0.09 for seeds 1–3. `latent_contribution_extension` adds seeds 4–6 and reports
-both blocks and their interaction, `(H−P at 0) − (H−P at 0.09)`, with t intervals over
-complete eligible seeds. The registered criterion tests whether the interval excludes zero and
-whether the new-seed mean agrees in sign. Failed gates remain visible and are
-excluded from the intervals. These are the same development cases across seeds, not independent
-test sets. Historical cross-setting pairing for seeds 2–3 has not been established; matching seed
-numbers alone does not establish it. Historical archives are not converted by these commands.
-
-```bash
-uv run scripts/study.py reproduce latent_contribution_development --dry-run
-uv run scripts/study.py reproduce latent_contribution_extension --dry-run
-uv run scripts/study.py run dino_latent_contribution cell=dino_pixel_latent_sigreg0 seed=2 --dry-run
-uv run scripts/study.py run dino_latent_contribution cell=dino_pixel_only_sigreg0 seed=2 --dry-run
-uv run scripts/study.py run dino_latent_contribution cell=dino_pixel_latent_sigreg0 seed=3 --dry-run
-uv run scripts/study.py run dino_latent_contribution cell=dino_pixel_only_sigreg0 seed=3 --dry-run
-```
-
-Both named results require verified training and measurement records for every listed cell and
-seed. Their CPU measurement is a fresh scoring procedure; gate and strict-count equivalence to
-the registered CUDA scorer has not been established. The historical SIGReg 0 seeds 2–3 used
-RTX scoring; the 0.09 archive used source-device parity and CPU analysis. Their cross-setting
-pairing remains unverified, and the pooled result is labelled accordingly. A verified-match
-sensitivity is unavailable until pairing evidence is supplied. They reuse the feedback measurement's real-frame gate and decoded endpoint; the latent
-route is measured by `feedback_switching` separately. Previewing a result does not verify historical fits.
