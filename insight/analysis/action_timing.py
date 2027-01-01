@@ -202,7 +202,12 @@ def analyze(cases, records, gates, identities):
         "case_sha256": CASE_SHA256,
         "zero_interaction_rmse": ZERO_RMSE,
         "coverage": coverage,
-        "replay_complete": all(fit in gates for fit in EXPECTED),
+        "replay_complete": all(
+            coverage[fit] == "eligible"
+            and (fit, IMAGE if fit.startswith(("h_", "p_")) else "original") in by_path
+            for fit in EXPECTED
+        )
+        and all(row["status"] == "scored" for row in comparisons),
         "records": identities,
         "gates": gates,
         "rows": rows,

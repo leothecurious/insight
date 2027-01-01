@@ -5,7 +5,15 @@ import json
 import numpy as np
 import pytest
 
-from insight.analysis.action_timing import CASE_SHA256, analyze, read_records
+from insight.analysis.action_timing import (
+    CASE_SHA256,
+    ENDPOINT,
+    EXPECTED,
+    IMAGE,
+    LATENT,
+    analyze,
+    read_records,
+)
 from insight.provenance import digest
 
 
@@ -117,3 +125,25 @@ def test_paired_intervals_resample_shared_heterogeneous_templates():
     pair = result["comparisons"][0]
     assert pair["strict_difference"] == pytest.approx(1 / 6)
     np.testing.assert_allclose(pair["strict_ci"], [1 / 30, 9 / 30])
+
+
+def test_complete_replay_requires_scored_fits_and_pairs():
+    cases = {"template": np.repeat(np.arange(30), 4), "height": np.zeros((120, 4, 3, 2))}
+    cases["height"][:, 0, 0, 0] = 1
+    cases["height"][:, 3, 0, 0] = 1
+    heights = cases["height"]
+    records = {
+        fit: {IMAGE if fit.startswith(("h_", "p_")) else "original": heights} for fit in EXPECTED
+    }
+    for seed in (1, 2, 3):
+        records[f"h_{seed}"].update({LATENT: heights, ENDPOINT: heights})
+    gates = {fit: {"eligible": True} for fit in EXPECTED}
+    assert analyze(cases, records, gates, {})["replay_complete"]
+    gates["action_1"]["eligible"] = False
+    assert not analyze(cases, records, gates, {})["replay_complete"]
+    gates["action_1"]["eligible"] = True
+    del records["action_1"]["original"]
+    assert not analyze(cases, records, gates, {})["replay_complete"]
+    records["action_1"]["original"] = heights
+    del records["h_1"][LATENT]
+    assert not analyze(cases, records, gates, {})["replay_complete"]
