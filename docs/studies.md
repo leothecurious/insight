@@ -21,6 +21,8 @@ A coloured ground light uses the same strip and the same mask. `+nuisance=ground
 
 A faint tint covers the whole image instead. `+nuisance=tint_flicker` flips the sign of each episode's colour offset every frame, `+nuisance=tint_steady` holds it, and `+loss.forward.mask_tint_diff=true` removes it from the difference encoder's input alone.
 
+`dino_flicker` holds these three LeWM-Motion cells at seeds 2 and 3. Its `flicker_readout` result reads runner height, cactus position and the other drawn state at both embedding layers after 19,530 and 39,060 updates, on each model's own display and on the same scenes without the tint. Use ordinary 112 px `dino_train.h5`, `dino_val.h5` and `dino_probe.h5` in `<paths.data>/datasets/`.
+
 `dino_camera` trains LeWM-Motion (MotionJEPA's objective) on capped Dino with a textured sky (`+nuisance=[backdrop,camera_sway_still]`): the camera is held, swayed (`camera_sway`), or swayed in the frames and held in the difference encoder's input (`+data.frames.steady_difference={camera: {rate: 0}}`). It reads the [capped files](experiments.md#capped-dino-files) `dino_train.h5`, `dino_val.h5` and `dino_probe.h5`.
 
 ## Dino · Development graded action magnitude
