@@ -37,3 +37,16 @@ cells:
     intent: Take the differences with the camera held.
     overrides: ${conditions.stabilized}
     recipe: *motion
+
+results:
+  camera_competition:
+    preflight: {_target_: insight.metrics.camera_study.preflight, _partial_: true}
+    cells: [motion_dino_camera_still, motion_dino_camera_sway, motion_dino_camera_stabilized]
+    seeds: [1]
+    checkpoints: {step_5000: step_5000, step_19530: step_19530}
+    train_overrides: [num_workers=4]
+    training_inputs:
+      dino_train.h5: 7b60cecbde803d14721b1f423796706307e0d35471eb037b6fdbc686cb98e5e8
+      dino_val.h5: 96254aec39070267efdaeb66e8233d3105d41d185da0943cc512f11b2c33d22c
+    measurement: {_target_: insight.metrics.camera_study.measure, _partial_: true}
+    analysis: {_target_: insight.analysis.camera_study.analyze, _partial_: true}

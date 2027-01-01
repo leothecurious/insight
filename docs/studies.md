@@ -23,6 +23,18 @@ A faint tint covers the whole image instead. `+nuisance=tint_flicker` flips the 
 
 `dino_camera` trains LeWM-Motion (MotionJEPA's objective) on capped Dino with a textured sky (`+nuisance=[backdrop,camera_sway_still]`): the camera is held, swayed (`camera_sway`), or swayed in the frames and held in the difference encoder's input (`+data.frames.steady_difference={camera: {rate: 0}}`). It reads the [capped files](experiments.md#capped-dino-files) `dino_train.h5`, `dino_val.h5` and `dino_probe.h5`.
 
+## Dino · Development graded action magnitude
+
+`action_magnitude` compares four selected seed-1 latent-feedback recipes on 110 development histories and the nested 87 unchanged-heart histories. The fixed projector height readout must resolve the real-frame ceiling contrast before forecasts are reported. The two selected image-feedback recipes need decoder checkpoint binding before they can be added. The table includes all adjacent ceiling pairs and steps, with simulator, real and eligible forecast branch shifts. Eligibility uses the step-four middle-pair real-frame gate.
+
+```bash
+uv run scripts/study.py reproduce action_magnitude --dry-run
+uv run scripts/study.py measure action_magnitude --data-root /path/to/data --runs-root /path/to/runs --records /path/to/records
+uv run scripts/study.py analyze action_magnitude --records /path/to/records
+```
+
+Place the development graded cases at `prediction/cases.npz` and the lamp-off fitting and held files under `datasets/` in the data root. The command verifies their registered hashes. The selected historical fits lack the runner’s study training proofs; the PLDM fit also lacks segment provenance. They cannot currently be reused or replayed through this result. `measure` requires verified fits; `reproduce` trains missing fits and is a fresh-training command. Earlier development outputs need a verified archive manifest before `analyze` can consume them.
+
 ## Dino · Does tag motion change which physical features remain readable?
 
 `dino_tag_motion` compares LeWM, LeWM with inverse dynamics and MotionJEPA on the same ordinary Dino recordings. Each recipe sees either no tag, a stationary tag or a moving tag. A fourth MotionJEPA cell keeps the moving tag visible and removes its contribution to the signed image difference. Preview that contrast first:
@@ -62,6 +74,16 @@ The study's standard measurement uses development only. The H/P height and safe-
 
 Without `seed=<n>`, running a cell by hand uses the first listed seed, here 1. The development measurement also needs `dino_probe.h5` and `dino_bank.npz` in the configured datasets directory, alongside the validation file. The probe is fitted on the probe file and the development bank selects the reversal families.
 
+## Dino · Representation panel
+
+For `representation_panel`, place the capped development probe file as `datasets/dino_probe_capped.h5` and the training and validation files as `datasets/train_off.h5` and `datasets/val_off.h5`. Preview inputs and fit candidates with:
+
+```bash
+uv run scripts/study.py reproduce representation_panel --data-root "$DATA_ROOT" --runs-root "$RUNS_ROOT" --dry-run
+```
+
+The panel draws 3,464 probe episodes and tops up with 1,536 validation-file episodes; 1,000 further validation episodes are held out. Each layer uses 500 validation-selected residual-probe passes and computes diversity on the same 4,000 held frames. Fresh records require verified training proofs. Historical panel records are not supplied as an archive.
+
 ## Reproduce a result
 
 Named results select a comparison from study cells. For a verified local archive, run
@@ -75,8 +97,9 @@ and analysis.
 - [`inverse_loss_swap`](../configs/study/dino_lamp.yaml) — validation inverse-dynamics error with the trained lamp on screen and with the other one ([analysis](../insight/analysis/lamp_inverse_loss.py)).
 - [`sigreg_readout`](../configs/study/dino_lamp_extensions.yaml) — the same readouts at SIGReg weight 2.0 ([analysis](../insight/analysis/lamp_readout.py)).
 - [`grounded_gain`](../configs/study/dino_lamp_extensions.yaml) — grounded minus original IDM height R² under each lamp ([analysis](../insight/analysis/dino_grounded_gain.py)).
-- [`decision`](../configs/study/dino_decision.yaml) — MotionJEPA versus PLDM on matched choices, reported as correct, unsafe and tied counts ([analysis](../insight/analysis/decision.py)).
+- [`decision`](../configs/study/dino_decision.yaml) — MotionJEPA versus PLDM on matched choices, reported as correct, unsafe and tied counts, with per-factor response and switching and an exploratory, retrospective, oracle-assisted shared-offset classification in `decision-diagnostics.csv` ([analysis](../insight/analysis/decision.py)).
 - [`e5_effect`](../configs/study/dino_decision.yaml) — MotionJEPA versus PLDM press-effect forecasts and simulator outcomes, including height RMSE ([analysis](../insight/analysis/dino_effect.py)).
+- [`representation_panel`](../configs/study/dino_features.yaml) — principal six-model physical readouts and diversity on the same held frames ([analysis](../insight/analysis/representation_panel.py)). This fresh result does not include matched initialization or shuffled-label controls.
 - [`feature_panel`](../configs/study/dino_features.yaml) — five feature readouts across objectives. Four scores are R² and cloud position is mean cosine similarity ([analysis](../insight/analysis/dino_features.py)). The archived `hp_h` and `hp_p` cell IDs identify pixel-plus-latent and pixel-only fits.
 - [`dino_tag_pilot`](../configs/study/dino_tag_pilot.yaml) — moving-tag, static-tag, absent-tag and difference-masked MotionJEPA comparisons at initialization and 5,000 steps ([analysis](../insight/analysis/tag_motion.py)).
 
@@ -101,3 +124,16 @@ The [replay script](../scripts/replay_displacement.py) verifies the bundle check
 height R², paired gains and the joint episode-bootstrap interval against the archived comparison.
 
 To add a comparison, define its result in the study YAML with its cells, seeds, checkpoint selectors, pinned inputs, measurement and analysis targets. Place the table mapping in the analysis module as `write_tables(name, analysis, output)` and use the shared CSV writer; keep the analysis values and record identity unchanged.
+
+`feedback_switching` compares image and latent intermediate feedback on each H checkpoint,
+with the same decoded and re-encoded final image and ordinary heart classifier. Its original
+real-frame gate controls whether forecasts are reported; paired intervals resample the 39
+crossed-family development templates separately within each seed. The result needs `dev.npz`
+and `datasets/fit_off.h5` and `datasets/held_off.h5` in addition to its training inputs.
+
+```bash
+uv run scripts/study.py reproduce feedback_switching --dry-run
+```
+
+The decoder checkpoint and its configuration are included in result reuse checks. Historical
+records have not been converted to this result format; this command describes fresh runs.

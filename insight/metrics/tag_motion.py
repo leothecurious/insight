@@ -16,7 +16,7 @@ from insight.data.build import _load
 from insight.data.frames import Frames
 from insight.data.nuisance import MovingTag
 from insight.losses.motionjepa import _difference_embeddings
-from insight.metrics.data import Windows, sample_windows, window_rows
+from insight.metrics.data import Windows, sample_windows, side, window_rows
 from insight.metrics.probes import fit_probe
 from insight.provenance import digest, source_digest
 
@@ -51,7 +51,7 @@ def read_split(data, path, n_windows, sample_seed, color_seed):
     columns = ["state", data["ids"]["episode"], data["ids"]["step"]]
     ds = _load(data, name=str(path), num_steps=N_FRAMES, keys_to_load=columns, keys_to_cache=[])
     windows = sample_windows(
-        ds, np.arange(len(ds.lengths)), N_FRAMES, N_FRAMES, "any_start", n_windows, sample_seed
+        ds, side(ds)[1], N_FRAMES, N_FRAMES, "any_start", n_windows, sample_seed
     )
     check(len(windows) == n_windows, f"insufficient full windows in {path}")
     rows = window_rows(ds, windows, N_FRAMES)

@@ -1,0 +1,41 @@
+seeds: [1]
+conditions:
+  capped: &capped
+    - 'data.frames.kwargs.ceiling=[0.8,0.995]'
+    - '+data.frames.kwargs.ceiling_levels=[0.8,0.86,0.95,0.995]'
+    - data.dataset.name=train_off.h5
+    - data.split.val.name=val_off.h5
+    - num_workers=4
+cells:
+  lewm_dino_capoff:
+    experiment: dino/base
+    overrides: *capped
+    recipe: [loss=lewm]
+  lewm_dino_idm025offdev:
+    experiment: dino/lewm_idm
+    overrides: *capped
+    recipe: []
+    comparator: lewm_dino_capoff
+    intent: Add inverse dynamics.
+  motion_dino_capoff:
+    experiment: dino/base
+    overrides: *capped
+    recipe: [loss=motionjepa, loss.modules.diff_projector.output_dim=192, loss.modules.diff_predictor.diff_dim=192]
+  echo_off_025:
+    experiment: dino/pldm
+    overrides: *capped
+    recipe: [loss.forward.idm_weight=0.25]
+results:
+  action_magnitude:
+    preflight: {_target_: insight.metrics.action_magnitude.preflight, _partial_: true}
+    cells: [lewm_dino_capoff, lewm_dino_idm025offdev, motion_dino_capoff, echo_off_025]
+    checkpoints: {final: final}
+    training_inputs:
+      train_off.h5: 7b60cecbde803d14721b1f423796706307e0d35471eb037b6fdbc686cb98e5e8
+      val_off.h5: 96254aec39070267efdaeb66e8233d3105d41d185da0943cc512f11b2c33d22c
+    measurement:
+      _target_: insight.metrics.action_magnitude.measure
+      _partial_: true
+    analysis:
+      _target_: insight.analysis.action_magnitude.analyze
+      _partial_: true
