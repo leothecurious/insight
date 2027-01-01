@@ -11,6 +11,10 @@ from insight.provenance import digest
 
 
 def analyze(*, records):
+    return analyze_records(records, (1, 2, 3))
+
+
+def analyze_records(records, seeds):
     from sklearn.linear_model import LogisticRegression
     from sklearn.pipeline import make_pipeline
     from sklearn.preprocessing import StandardScaler
@@ -19,7 +23,7 @@ def analyze(*, records):
 
     rows = {}
     reference = None
-    for seed in (1, 2, 3):
+    for seed in seeds:
         record = records["dino_pixel_latent"][seed]["final"]
         paths = record["artifacts"]
         receipt = json.loads(Path(paths["receipt"]).read_text())
