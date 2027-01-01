@@ -51,6 +51,7 @@ def stamping(data, seed, tag_size, leaves=None):
         raise ValueError("pair and colour stamping does not support zscore_rows")
     spec = dict(data["frames"])
     run_tag = spec.pop("nuisance", {}).get("tag", {})
+    spec.pop("steady_difference", None)
     spec["leaves"] = {**spec["leaves"], **(leaves or {})}
     tag = CornerSquare(run_tag.get("size", tag_size), "episode", seed)
     return Frames(spec, data["ids"]), tag
