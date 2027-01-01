@@ -11,6 +11,12 @@ from insight.provenance import digest
 
 
 def analyze(*, records):
+    from sklearn.linear_model import LogisticRegression
+    from sklearn.pipeline import make_pipeline
+    from sklearn.preprocessing import StandardScaler
+
+    from insight.metrics.reversals import head_identity
+
     rows = {}
     reference = None
     for seed in (1, 2, 3):
@@ -24,6 +30,21 @@ def analyze(*, records):
             or receipt["weights"] != record["weights_sha256"]
         ):
             raise ValueError("feedback record identity mismatch")
+        with np.load(paths["classifier"], allow_pickle=False) as raw:
+            scaler = StandardScaler()
+            scaler.mean_, scaler.scale_ = raw["mean"], raw["scale"]
+            classifier = LogisticRegression()
+            classifier.coef_, classifier.intercept_, classifier.classes_ = (
+                raw["coef"],
+                raw["intercept"],
+                raw["classes"],
+            )
+            head = make_pipeline(scaler, classifier)
+            if (
+                head_identity(head) != str(raw["identity"])
+                or head_identity(head) != receipt["classifier"]
+            ):
+                raise ValueError("classifier identity mismatch")
         eligible = receipt["r2"] >= 0.5 and min(receipt["recall"]) >= 0.9
         if eligible != receipt["passes"]:
             raise ValueError("feedback gate mismatch")
@@ -86,9 +107,14 @@ def analyze(*, records):
                 delta = points["image"][metric] - points["latent"][metric]
                 sums = np.bincount(inverse, weights=delta, minlength=len(unique))
                 bootstrap = sums[draws].sum(axis=1) / sizes[draws].sum(axis=1)
+                template = sums / sizes
                 row["paired"][metric] = {
                     "difference": float(delta.mean()),
                     "ci95": np.quantile(bootstrap, [0.025, 0.975]).tolist(),
+                    "template_difference": float(template.mean()),
+                    "template_ci95": np.quantile(
+                        template[draws].mean(axis=1), [0.025, 0.975]
+                    ).tolist(),
                 }
         rows[str(seed)] = row
     return {"seeds": rows, "bootstrap": {"seed": 20261229, "draws": 10000, "templates": 39}}
@@ -109,6 +135,11 @@ def write_tables(name, analysis, output):
                     "image_minus_latent": paired["difference"] if paired else None,
                     "ci_low": paired["ci95"][0] if paired else None,
                     "ci_high": paired["ci95"][1] if paired else None,
+                    "template_image_minus_latent": paired["template_difference"]
+                    if paired
+                    else None,
+                    "template_ci_low": paired["template_ci95"][0] if paired else None,
+                    "template_ci_high": paired["template_ci95"][1] if paired else None,
                     "weights_sha256": result["weights"],
                     "decoder_sha256": result["decoder"],
                     "classifier_sha256": result["classifier"],

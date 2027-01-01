@@ -13,6 +13,31 @@ from insight.provenance import digest
 def test_feedback_switching_pairs_cases_and_withholds_failed_gate(tmp_path):
     hits = np.zeros((56, 4, 2), dtype=bool)
     hits[..., 0] = True
+    from sklearn.linear_model import LogisticRegression
+    from sklearn.pipeline import make_pipeline
+    from sklearn.preprocessing import StandardScaler
+
+    from insight.metrics.reversals import head_identity
+
+    scaler = StandardScaler()
+    scaler.mean_, scaler.scale_ = np.array([0.0]), np.array([1.0])
+    classifier = LogisticRegression()
+    classifier.coef_, classifier.intercept_, classifier.classes_ = (
+        np.array([[1.0]]),
+        np.array([0.0]),
+        np.array([0, 1]),
+    )
+    head_id = head_identity(make_pipeline(scaler, classifier))
+    classifier_path = tmp_path / "classifier.npz"
+    np.savez_compressed(
+        classifier_path,
+        mean=scaler.mean_,
+        scale=scaler.scale_,
+        coef=classifier.coef_,
+        intercept=classifier.intercept_,
+        classes=classifier.classes_,
+        identity=head_id,
+    )
     records = {"dino_pixel_latent": {}}
     for seed in (1, 2, 3):
         path = tmp_path / f"{seed}.npz"
@@ -37,7 +62,7 @@ def test_feedback_switching_pairs_cases_and_withholds_failed_gate(tmp_path):
                     "raw": digest(path),
                     "weights": str(seed),
                     "decoder": "decoder",
-                    "classifier": "head",
+                    "classifier": head_id,
                     "r2": 0.8 if seed < 3 else 0.4,
                     "recall": [1.0, 1.0],
                     "passes": seed < 3,
@@ -47,7 +72,11 @@ def test_feedback_switching_pairs_cases_and_withholds_failed_gate(tmp_path):
         records["dino_pixel_latent"][seed] = {
             "final": {
                 "weights_sha256": str(seed),
-                "artifacts": {"predictions": path, "receipt": receipt},
+                "artifacts": {
+                    "predictions": path,
+                    "receipt": receipt,
+                    "classifier": classifier_path,
+                },
             }
         }
     result = analyze(records=records)["seeds"]

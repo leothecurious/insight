@@ -79,6 +79,16 @@ def measure(*, run_dir, checkpoint, data_root, output_dir):
         gate_hits=hits,
         **{k: np.stack(v) for k, v in paths.items()} if passed else {},
     )
+    classifier_path = output_dir / "classifier.npz"
+    np.savez_compressed(
+        classifier_path,
+        mean=head[0].mean_,
+        scale=head[0].scale_,
+        coef=head[-1].coef_,
+        intercept=head[-1].intercept_,
+        classes=head[-1].classes_,
+        identity=reversals.head_identity(head),
+    )
     receipt = {
         "cases": CASE_HASH,
         "windows": WINDOW_HASH,
@@ -91,4 +101,10 @@ def measure(*, run_dir, checkpoint, data_root, output_dir):
         "raw": digest(path),
     }
     (output_dir / "receipt.json").write_text(json.dumps(receipt, indent=2, allow_nan=False) + "\n")
-    return {"artifacts": {"predictions": path.name, "receipt": "receipt.json"}}
+    return {
+        "artifacts": {
+            "predictions": path.name,
+            "receipt": "receipt.json",
+            "classifier": classifier_path.name,
+        }
+    }
