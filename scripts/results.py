@@ -123,10 +123,8 @@ def read_records(config, result, folder, *, allow_archive=False, pin=None, recip
                     expected_recipe = recipes[cell][str(seed)]
                     if proof["recipe"] != expected_recipe:
                         raise ValueError(f"training recipe mismatch: {cell} {seed}")
-                    names = (
-                        expected_recipe["data"]["dataset"]["name"],
-                        expected_recipe["data"]["split"]["val"]["name"],
-                    )
+                    files = dataset_files(expected_recipe["data"], None)
+                    names = list({path: name for name, path in files}.values())
                     if proof["inputs"] != [result.training_inputs[name] for name in names]:
                         raise ValueError(f"training inputs mismatch: {cell} {seed}")
                     if (

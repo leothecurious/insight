@@ -258,3 +258,51 @@ def test_missing_fit_never_trains_with_dirty_source_or_existing_records(tmp_path
     ):
         results.produce(config, result, args, train=True)
     assert not (tmp_path / "checkpoints").exists()
+
+
+def test_result_checks_both_inverse_view_inputs(tmp_path):
+    data = {
+        "dataset": {"name": "train.h5"},
+        "split": {"val": {"name": "val.h5"}},
+        "inverse_view": {"train": "view_train.h5", "val": "view_val.h5"},
+    }
+    recipe = {"data": data}
+    recipes = {"arm": {"2": recipe}}
+    config = OmegaConf.create({"seeds": [2]})
+    result = OmegaConf.create(
+        {
+            "cells": ["arm"],
+            "seeds": [2],
+            "checkpoints": {"final": "final"},
+            "training_inputs": {
+                name: str(i) * 64
+                for i, name in enumerate(("train.h5", "val.h5", "view_train.h5", "view_val.h5"), 1)
+            },
+        }
+    )
+    artifact = tmp_path / "readout.json"
+    artifact.write_text("{}")
+    proof = {
+        "recipe": recipe,
+        "inputs": list(result.training_inputs.values()),
+        "weights_sha256": "a" * 64,
+    }
+    entry = {
+        "artifacts": {"readouts": {"path": artifact.name, "sha256": digest(artifact)}},
+        "weights_sha256": "a" * 64,
+        "revision": "b" * 40,
+        "training_proof": proof,
+        "checkpoint_files": ["final"],
+    }
+    manifest = {
+        "identity": results.identity(config, result, recipes),
+        "measurement_source_sha256": "c" * 64,
+        "records": {"arm": {"2": {"final": entry}}},
+    }
+    path = tmp_path / "manifest.json"
+    path.write_text(json.dumps(manifest))
+    results.read_records(config, result, tmp_path, recipes=recipes)
+    proof["inputs"][-1] = "d" * 64
+    path.write_text(json.dumps(manifest))
+    with pytest.raises(ValueError, match="training inputs mismatch"):
+        results.read_records(config, result, tmp_path, recipes=recipes)
