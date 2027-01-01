@@ -23,6 +23,7 @@ from insight import envs  # noqa: F401  registers the toy environments
 def frame_columns(spec, ids, overlays):
     """Dataset columns needed to draw frames, including overlay identifiers when used."""
     columns = {leaf["column"] for leaf in spec["leaves"].values()}
+    columns.update((spec.get("variation_columns") or {}).values())
     if overlays:
         columns.update(ids.values())
     return sorted(columns)
@@ -119,7 +120,10 @@ class Frames(nn.Module):
             get_field(state, leaf).zero_()
         render = env.render_float if self.spec.get("float") else env.render
         overlays = self.nuisance if overlays is None else overlays
-        variation = {}
+        variation = {
+            leaf: batch[column].reshape(b * t, -1)
+            for leaf, column in (self.spec.get("variation_columns") or {}).items()
+        }
         for overlay in overlays:
             if hasattr(overlay, "variation"):
                 variation |= overlay.variation(batch[self.ids["episode"]])

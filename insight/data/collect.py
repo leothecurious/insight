@@ -34,6 +34,8 @@ def collect(path, frames, policy, sequences, steps, seed, first_episode, chunk, 
     env = snv.make(spec["env"], num_envs=chunk, device=device, **(spec.get("kwargs") or {}))
     # The env draws its start states from default_rng(seed); the policy needs a stream of its own.
     rng = np.random.default_rng([seed, 1])
+    variation_rng = np.random.default_rng([seed, 2])
+    variation_spec = spec.get("collect_variation") or {}
     length = steps + 1
     path.parent.mkdir(parents=True, exist_ok=True)
     with h5py.File(path, "x") as f:
@@ -45,6 +47,12 @@ def collect(path, frames, policy, sequences, steps, seed, first_episode, chunk, 
         f["ep_len"] = np.full(sequences, length, np.int32)
         f["ep_offset"] = np.arange(sequences, dtype=np.int64) * length
         for first in range(0, sequences, chunk):
+            variation = {}
+            for leaf, setting in variation_spec.items():
+                values = variation_rng.uniform(setting["low"], setting["high"], size=(chunk, 1))
+                variation[leaf] = np.repeat(values, setting["width"], axis=1).astype(np.float32)
+            if variation:
+                env.set_variation(variation)
             state = env.reset(seed=seed) if first == 0 else env.reset()
             actions = policy(chunk, steps, float(env.action_high), rng).to(env.device)
             states = state.unsqueeze(1)
@@ -56,6 +64,9 @@ def collect(path, frames, policy, sequences, steps, seed, first_episode, chunk, 
                 name: x.reshape(chunk, length, -1).cpu().numpy()
                 for name, x in frames.columns(states.reshape(-1)).items()
             }
+            for leaf, values in variation.items():
+                name = spec["variation_columns"][leaf]
+                columns[name] = np.repeat(values[:, None, :], length, axis=1)
             columns["action"] = np.concatenate(
                 [actions.cpu().numpy(), np.full((chunk, 1, actions.shape[-1]), np.nan, np.float32)],
                 1,
