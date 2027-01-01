@@ -2,10 +2,7 @@
 
 import numpy as np
 
-
-def _contrast(values):
-    effect = values[..., 0, :] - values[..., 1, :]
-    return effect[:, 2, 3] - effect[:, 1, 3]
+CAPS = (0.8, 0.86, 0.95, 0.995)
 
 
 def analyze(*, records):
@@ -28,7 +25,7 @@ def analyze(*, records):
             identity = (episodes, intact, truth)
             if reference is None:
                 reference = identity
-            elif any(not np.array_equal(a, b) for a, b in zip(reference, identity, strict=False)):
+            elif any(not np.array_equal(a, b) for a, b in zip(reference, identity, strict=True)):
                 raise ValueError("graded histories or simulator outcomes do not match")
             registered = _gate(real, truth, np.ones(110, dtype=bool))
             if registered != ("forecast" in fields):
@@ -38,52 +35,55 @@ def analyze(*, records):
             ):
                 raise ValueError("invalid graded forecast")
             for cohort, mask in (("registered", np.ones(110, dtype=bool)), ("intact", intact)):
-                expected, observed = _contrast(truth)[mask], _contrast(real)[mask]
                 eligible = _gate(real, truth, mask)
-                row = {
-                    "cell": cell,
-                    "seed": seed,
-                    "cohort": cohort,
-                    "histories": int(mask.sum()),
-                    "eligible": bool(eligible),
-                    "truth": float(expected.mean()),
-                    "real": float(observed.mean()),
-                    "real_rmse": float(np.sqrt(np.mean((observed - expected) ** 2))),
-                }
-                if eligible and registered:
-                    forecast = fields["forecast"]
-                    predicted = _contrast(forecast)[mask]
-                    row.update(
-                        forecast=float(predicted.mean()),
-                        forecast_rmse=float(np.sqrt(np.mean((predicted - expected) ** 2))),
-                    )
-                    for branch, label in ((0, "press"), (1, "wait")):
-                        delta = forecast[mask, 1:3, branch, 3] - truth[mask, 1:3, branch, 3]
-                        row[label + "_rmse"] = float(np.sqrt(np.mean(delta**2)))
-                        row[label + "_shift"] = float(
-                            (forecast[mask, 2, branch, 3] - forecast[mask, 1, branch, 3]).mean()
-                        )
-                rows.append(row)
+                for pair in range(3):
+                    for step in range(4):
+                        row = {
+                            "cell": cell,
+                            "seed": seed,
+                            "cohort": cohort,
+                            "histories": int(mask.sum()),
+                            "eligible": bool(eligible),
+                            "lower_cap": CAPS[pair],
+                            "upper_cap": CAPS[pair + 1],
+                            "step": step + 1,
+                        }
+                        values = {"truth": truth, "real": real}
+                        if eligible and registered:
+                            values["forecast"] = fields["forecast"]
+                        target = None
+                        for source, array in values.items():
+                            shifts = array[mask, pair + 1, :, step] - array[mask, pair, :, step]
+                            contrast = shifts[:, 0] - shifts[:, 1]
+                            row[source] = float(contrast.mean())
+                            row[source + "_press_shift"] = float(shifts[:, 0].mean())
+                            row[source + "_wait_shift"] = float(shifts[:, 1].mean())
+                            if target is None:
+                                target = contrast
+                            else:
+                                row[source + "_rmse"] = float(
+                                    np.sqrt(np.mean((contrast - target) ** 2))
+                                )
+                            if source == "forecast":
+                                delta = (
+                                    array[mask, pair : pair + 2, :, step]
+                                    - truth[mask, pair : pair + 2, :, step]
+                                )
+                                for branch, label in ((0, "press"), (1, "wait")):
+                                    row[label + "_rmse"] = float(
+                                        np.sqrt(np.mean(delta[..., branch] ** 2))
+                                    )
+                        rows.append(row)
     return {"rows": rows}
 
 
 def write_tables(name, analysis, output):
     from insight.analysis.tables import write
 
-    columns = [
-        "cell",
-        "seed",
-        "cohort",
-        "histories",
-        "eligible",
-        "truth",
-        "real",
-        "real_rmse",
-        "forecast",
-        "forecast_rmse",
-        "press_rmse",
-        "press_shift",
-        "wait_rmse",
-        "wait_shift",
-    ]
+    columns = ["cell", "seed", "cohort", "histories", "eligible", "lower_cap", "upper_cap", "step"]
+    for source in ("truth", "real", "forecast"):
+        columns.extend([source, source + "_press_shift", source + "_wait_shift"])
+        if source != "truth":
+            columns.append(source + "_rmse")
+    columns.extend(["press_rmse", "wait_rmse"])
     write(output / "action-magnitude.csv", columns, analysis["rows"])

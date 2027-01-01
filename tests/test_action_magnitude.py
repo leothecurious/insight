@@ -43,10 +43,14 @@ def test_graded_contrast_keeps_press_and_wait_separate(tmp_path):
         forecast=forecast,
     )
     records = {"motion": {1: {"final": {"artifacts": {"graded": path}}}}}
-    row = analyze(records=records)["rows"][0]
+    row = next(
+        r
+        for r in analyze(records=records)["rows"]
+        if r["cohort"] == "registered" and r["lower_cap"] == 0.86 and r["step"] == 4
+    )
     assert row["eligible"]
     assert row["truth"] == pytest.approx(0.1)
     assert row["forecast"] == pytest.approx(0.2)
     assert row["forecast_rmse"] == pytest.approx(0.1)
-    assert row["press_shift"] == pytest.approx(0.3)
-    assert row["wait_shift"] == pytest.approx(0.1)
+    assert row["forecast_press_shift"] == pytest.approx(0.3)
+    assert row["forecast_wait_shift"] == pytest.approx(0.1)

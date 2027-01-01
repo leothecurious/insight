@@ -23,6 +23,18 @@ A faint tint covers the whole image instead. `+nuisance=tint_flicker` flips the 
 
 `dino_camera` trains LeWM-Motion (MotionJEPA's objective) on capped Dino with a textured sky (`+nuisance=[backdrop,camera_sway_still]`): the camera is held, swayed (`camera_sway`), or swayed in the frames and held in the difference encoder's input (`+data.frames.steady_difference={camera: {rate: 0}}`). It reads the [capped files](experiments.md#capped-dino-files) `dino_train.h5`, `dino_val.h5` and `dino_probe.h5`.
 
+## Dino · Development graded action magnitude
+
+`action_magnitude` compares four selected seed-1 latent-feedback recipes on 110 development histories and the nested 87 unchanged-heart histories. The fixed projector height readout must resolve the real-frame ceiling contrast before forecasts are reported. The two selected image-feedback recipes need decoder checkpoint binding before they can be added. The table includes all adjacent ceiling pairs and steps, with simulator, real and eligible forecast branch shifts. Eligibility uses the step-four middle-pair real-frame gate.
+
+```bash
+uv run scripts/study.py reproduce action_magnitude --dry-run
+uv run scripts/study.py measure action_magnitude --data-root /path/to/data --runs-root /path/to/runs --records /path/to/records
+uv run scripts/study.py analyze action_magnitude --records /path/to/records
+```
+
+Place the development graded cases at `prediction/cases.npz` and the lamp-off fitting and held files under `datasets/` in the data root. The command verifies their registered hashes. The selected historical fits lack the runner’s study training proofs; the PLDM fit also lacks segment provenance. They cannot currently be reused or replayed through this result. `measure` requires verified fits; `reproduce` trains missing fits and is a fresh-training command. Earlier development outputs need a verified archive manifest before `analyze` can consume them.
+
 ## Dino · Does tag motion change which physical features remain readable?
 
 `dino_tag_motion` compares LeWM, LeWM with inverse dynamics and MotionJEPA on the same ordinary Dino recordings. Each recipe sees either no tag, a stationary tag or a moving tag. A fourth MotionJEPA cell keeps the moving tag visible and removes its contribution to the signed image difference. Preview that contrast first:
@@ -98,15 +110,3 @@ The [replay script](../scripts/replay_displacement.py) verifies the bundle check
 height R², paired gains and the joint episode-bootstrap interval against the archived comparison.
 
 To add a comparison, define its result in the study YAML with its cells, seeds, checkpoint selectors, pinned inputs, measurement and analysis targets. Place the table mapping in the analysis module as `write_tables(name, analysis, output)` and use the shared CSV writer; keep the analysis values and record identity unchanged.
-
-## Dino · Development graded action magnitude
-
-`action_magnitude` compares four selected seed-1 latent-feedback recipes on 110 development histories and the nested 87 unchanged-heart histories. The fixed projector height readout must resolve the real-frame ceiling contrast before forecasts are reported. The two selected image-feedback recipes need decoder checkpoint binding before they can be added. The table includes real-frame gates and press and wait errors alongside the contrast.
-
-```bash
-uv run scripts/study.py reproduce action_magnitude --dry-run
-uv run scripts/study.py reproduce action_magnitude --data-root /path/to/data --runs-root /path/to/runs --records /path/to/records
-uv run scripts/study.py analyze action_magnitude --records /path/to/records
-```
-
-Place the development graded cases at `prediction/cases.npz` and the lamp-off fitting and held files under `datasets/` in the data root. The command verifies their registered hashes. Earlier selected-panel development outputs use different record layouts and need a verified archive conversion before `analyze` can consume them.
