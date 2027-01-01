@@ -1,14 +1,7 @@
 seeds: [3072]
 cells:
-  motion_tworoom_fixed_door:
-    experiment: tworoom_random_door/motion
-    comparator: motion_tworoom_random_door
-    intent: Hold the door at its fixed default.
-    overrides: [data=tworoom, +data.frames.render_size=224]
-    recipe: []
   motion_tworoom_random_door:
     experiment: tworoom_random_door/motion
-    comparator: motion_tworoom_fixed_door
-    intent: Vary the door center between episodes.
+    intent: Test feasibility with episode-specific door centers.
     overrides: []
     recipe: []
