@@ -14,3 +14,15 @@ cells:
     intent: Remove latent prediction from the observation-grounded model.
     overrides: []
     recipe: [loss.forward.latent_weight=0.0]
+  dino_pixel_latent_sigreg0:
+    experiment: dino/latent_contribution
+    comparator: dino_pixel_only_sigreg0
+    intent: Add latent prediction to observation prediction without SIGReg.
+    overrides: []
+    recipe: [loss.forward.latent_weight=1.0, loss.forward.sigreg_weight=0.0]
+  dino_pixel_only_sigreg0:
+    experiment: dino/latent_contribution
+    comparator: dino_pixel_latent_sigreg0
+    intent: Remove latent prediction from observation prediction without SIGReg.
+    overrides: []
+    recipe: [loss.forward.latent_weight=0.0, loss.forward.sigreg_weight=0.0]

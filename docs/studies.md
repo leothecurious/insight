@@ -98,3 +98,16 @@ The [replay script](../scripts/replay_displacement.py) verifies the bundle check
 height R², paired gains and the joint episode-bootstrap interval against the archived comparison.
 
 To add a comparison, define its result in the study YAML with its cells, seeds, checkpoint selectors, pinned inputs, measurement and analysis targets. Place the table mapping in the analysis module as `write_tables(name, analysis, output)` and use the shared CSV writer; keep the analysis values and record identity unchanged.
+
+The `dino_latent_contribution` study also defines `dino_pixel_latent_sigreg0` and
+`dino_pixel_only_sigreg0`, a matched pair with SIGReg weight 0 and pixel weight 10.
+Preview either cell before running it:
+
+```bash
+uv run scripts/study.py run dino_latent_contribution cell=dino_pixel_latent_sigreg0 seed=1 --dry-run
+uv run scripts/study.py run dino_latent_contribution cell=dino_pixel_only_sigreg0 seed=1 --dry-run
+```
+
+These cells define training recipes. Reproducing the development feedback comparisons also requires
+verified development cases, frozen readouts, real-frame eligibility checks and aligned native and
+image-feedback endpoints. The historical runs do not contain the current runner's training proofs.
