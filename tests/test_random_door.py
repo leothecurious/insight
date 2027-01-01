@@ -22,11 +22,20 @@ def test_recorded_door_controls_render_and_eval(tmp_path):
     path = tmp_path / "doors.h5"
     collect(path, frames, VonMisesHeading(), 8, 8, 17, 0, 8)
     with h5py.File(path) as f:
-        doors = f["door_position"][:].reshape(8, 9, 3)
-        pos = f["pos_agent"][:].reshape(8, 9, 2)
-        actions = f["action"][:].reshape(8, 9, 2)
-    assert len(np.unique(doors[:, 0, 0])) == 8
-    np.testing.assert_array_equal(doors, np.broadcast_to(doors[:, :1], doors.shape))
+        lengths, offsets = f["ep_len"][:], f["ep_offset"][:]
+        all_doors, all_pos, all_actions = f["door_position"][:], f["pos_agent"][:], f["action"][:]
+    assert len(np.unique(all_doors[offsets, 0])) == 8
+    for offset, length in zip(offsets, lengths, strict=True):
+        np.testing.assert_array_equal(
+            all_doors[offset : offset + length],
+            np.broadcast_to(all_doors[offset], (length, 3)),
+        )
+        assert np.isnan(all_actions[offset + length - 1]).all()
+    full = offsets[lengths == 9][:2]
+    assert len(full) == 2
+    doors = np.stack([all_doors[offset : offset + 9] for offset in full])
+    pos = np.stack([all_pos[offset : offset + 9] for offset in full])
+    actions = np.stack([all_actions[offset : offset + 9] for offset in full])
 
     env = snv.TwoRoom(num_envs=1, device="cpu", simulation_backend="torch")
     variation = {"door.position": doors[0, 0:1]}
