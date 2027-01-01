@@ -3,7 +3,7 @@
 import numpy as np
 from scipy.stats import t
 
-from insight.analysis.feedback_switching import analyze_records
+from insight.analysis.feedback_switching import read_record
 
 CELLS = {
     ("0", "H"): "dino_pixel_latent_sigreg0",
@@ -29,23 +29,18 @@ def analyze(*, records):
     for (sigreg, model), cell in CELLS.items():
         if sorted(records[cell]) != seeds:
             raise ValueError("H/P records do not have matching seeds")
-        checked = analyze_records({"dino_pixel_latent": records[cell]}, seeds)["seeds"]
         for seed in seeds:
             record = records[cell][seed]["final"]
-            with np.load(record["artifacts"]["predictions"], allow_pickle=False) as data:
-                identity = {k: data[k].copy() for k in ("index", "family", "template", "hits")}
+            result, _, identity, points = read_record(record, ("image",))
             if reference is None:
                 reference = identity
             elif any(not np.array_equal(reference[k], v) for k, v in identity.items()):
                 raise ValueError("H/P decision cases do not align")
-            result = checked[str(seed)]
             rows.setdefault(str(seed), {}).setdefault(sigreg, {})[model] = {
                 "eligible": result["eligible"],
                 "r2": result["r2"],
                 "recall": result["recall"],
-                "strict_count": result["routes"]["image"]["counts"]["strict"]
-                if result["eligible"]
-                else None,
+                "strict_count": points["image"]["counts"]["strict"] if result["eligible"] else None,
                 "weights": result["weights"],
                 "decoder": result["decoder"],
                 "classifier": result["classifier"],
@@ -76,7 +71,14 @@ def analyze(*, records):
             },
         }
 
-    return {"rows": rows, "contrasts": contrasts, "blocks": blocks}
+    return {
+        "rows": rows,
+        "contrasts": contrasts,
+        "blocks": blocks,
+        "pairing": "Cross-setting pairing is not established by the result records.",
+        "measurement": "Fresh CPU measurement; equivalence to the frozen CUDA scorer is not established.",
+        "verified_match_sensitivity": "unavailable: cross-setting matches are not established",
+    }
 
 
 def write_tables(name, analysis, output):
@@ -107,7 +109,9 @@ def write_tables(name, analysis, output):
             summaries.append(
                 {
                     "block": block,
+                    "measurement": "fresh CPU; frozen scorer parity not established",
                     "seeds": ",".join(map(str, value["seeds"])),
+                    "pairing": "cross-setting pairing unverified",
                     "metric": metric,
                     "mean": interval["mean"],
                     "ci_low": ci[0] if ci else None,

@@ -154,5 +154,9 @@ uv run scripts/study.py run dino_latent_contribution cell=dino_pixel_only_sigreg
 ```
 
 Both named results require verified training and measurement records for every listed cell and
-seed. They reuse the feedback measurement's real-frame gate and decoded endpoint; the latent
+seed. Their CPU measurement is a fresh scoring procedure; gate and strict-count equivalence to
+the registered CUDA scorer has not been established. The historical SIGReg 0 seeds 2–3 used
+RTX scoring; the 0.09 archive used source-device parity and CPU analysis. Their cross-setting
+pairing remains unverified, and the pooled result is labelled accordingly. A verified-match
+sensitivity is unavailable until pairing evidence is supplied. They reuse the feedback measurement's real-frame gate and decoded endpoint; the latent
 route remains available in those records. Previewing a result does not verify historical fits.
