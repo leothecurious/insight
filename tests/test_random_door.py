@@ -57,6 +57,11 @@ def test_recorded_door_controls_render_and_eval(tmp_path):
     goal = {"goal_pos_agent": np.array([140, 49]), "goal_door_position": start["door_position"]}
     options = task.reset_options_from_dataset(start, goal)
     task.reset(options=options)
+    batch = {
+        "pos_agent": torch.tensor(start["pos_agent"], dtype=torch.float32)[None, None],
+        "door_position": torch.from_numpy(start["door_position"])[None, None],
+    }
+    np.testing.assert_array_equal(task.render(), frames.draw(batch)[0, 0].numpy())
     for _ in range(8):
         task.step(np.array([1, 0]))
     through = task._observation(task._state)["state"][0]
@@ -64,6 +69,11 @@ def test_recorded_door_controls_render_and_eval(tmp_path):
     goal["goal_door_position"] = start["door_position"]
     options = task.reset_options_from_dataset(start, goal)
     task.reset(options=options)
+    batch = {
+        "pos_agent": torch.tensor(start["pos_agent"], dtype=torch.float32)[None, None],
+        "door_position": torch.from_numpy(start["door_position"])[None, None],
+    }
+    np.testing.assert_array_equal(task.render(), frames.draw(batch)[0, 0].numpy())
     for _ in range(8):
         task.step(np.array([1, 0]))
     blocked = task._observation(task._state)["state"][0]
