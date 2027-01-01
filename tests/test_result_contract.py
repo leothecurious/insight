@@ -55,7 +55,8 @@ def test_decision_original_forecast_cannot_be_supplied_by_sensitivity(tmp_path):
     kind = np.ones(255, dtype=int)
     kind[:56] = 0
     hits = np.zeros((255, 4, 2), dtype=bool)
-    hits[..., 0] = True
+    # The winner reverses between worlds that differ in one factor.
+    hits[:, [0, 3], 1] = hits[:, [1, 2], 0] = True
     real = np.where(hits, 0.9, 0.1)
     model = np.where(hits, 0.8, 0.2)
     for cell, prefix in (("motion_dino_decision", "motion"), ("pldm_dino_decision", "pldm")):
