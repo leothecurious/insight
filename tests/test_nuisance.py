@@ -95,3 +95,26 @@ def test_wood_replaces_the_white_background_per_episode(tmp_path):
     assert (out[0, :, 0, 0] != out[1, :, 0, 0]).any()  # another episode draws another crop
     again = overlay(frames.flip(0), episode.flip(0), torch.tensor([[11, 17], [21, 23]]))
     assert (again == out.flip(0)).all()
+
+
+def test_delayed_ground_and_independent_target():
+    from insight.data.nuisance import DelayedGround
+
+    episode = torch.tensor([[4, 4, 4, 4], [9, 9, 9, 9]])
+    step = torch.tensor([[0, 1, 2, 3], [0, 1, 2, 3]])
+    frames = torch.full((2, 4, 112, 112, 3), 128, dtype=torch.uint8)
+    observed = DelayedGround(417)(frames.clone(), episode, step)
+    target = DelayedGround(417, independent_target=True)(frames.clone(), episode, step)
+    panels = observed[..., 104:, :, :].reshape(2, 4, 8, 8, 14, 3)
+    control = target[..., 104:, :, :].reshape(2, 4, 8, 8, 14, 3)
+    assert torch.equal(panels[:, 1:, :, :, 7:], panels[:, :-1, :, :, :7])
+    prehistory = DelayedGround(417)(frames[:, :1].clone(), episode[:, :1], step[:, :1] - 1)
+    assert torch.equal(
+        panels[:, 0, :, :, 7:],
+        prehistory[..., 104:, :, :].reshape(2, 1, 8, 8, 14, 3)[:, 0, :, :, :7],
+    )
+    assert torch.equal(panels[..., :7, :], control[..., :7, :])
+    assert (panels[..., 7:, :] != control[..., 7:, :]).any()
+    assert torch.equal(observed[..., :104, :, :], frames[..., :104, :, :])
+    assert torch.equal(observed[..., :104, :, :], target[..., :104, :, :])
+    assert set(observed[..., 104:, :, :].unique().tolist()) == {0, 255}

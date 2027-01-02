@@ -155,6 +155,8 @@ def build(cfg, seed, files=None):
     stats = fit_pixel_stats(cfg, dataset, mask) if "zscore_rows" in cfg else dataset_stats.ImageNet
     view = None if files else cfg.get("inverse_view")
     drawn = ["pixels"]
+    if cfg["frames"].get("pixel_target"):
+        drawn.append("target_pixels")
     if cfg["frames"].get("steady_difference"):
         drawn.append("difference_pixels")
     if view:

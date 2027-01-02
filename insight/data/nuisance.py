@@ -357,3 +357,33 @@ class WoodBackground:
         )
         mask = (frames >= self.threshold).all(-1)[..., None]
         return torch.where(mask, crops.to(frames), frames)
+
+
+class DelayedGround:
+    """Eight binary RGB panels, each followed by its previous colour."""
+
+    def __init__(self, seed, independent_target=False):
+        self.seed = seed
+        self.independent_target = independent_target
+
+    def __call__(self, frames, episode, step):
+        if frames.shape[-3:-1] != (112, 112):
+            raise ValueError("DelayedGround requires 112x112 frames")
+        panel = torch.arange(8, device=episode.device)[..., None]
+        channel = torch.arange(3, device=episode.device)
+        index = panel * 3 + channel
+        episode, step = episode.long()[..., None, None], step.long()[..., None, None]
+        left = (draw(self.seed, episode, step, index) & 1) * 255
+        right = (
+            draw(
+                self.seed,
+                episode,
+                step if self.independent_target else step - 1,
+                index + (24 if self.independent_target else 0),
+            )
+            & 1
+        ) * 255
+        strip = torch.stack((left, right), dim=-2).repeat_interleave(7, dim=-2)
+        strip = strip.reshape(*frames.shape[:-3], 112, 3)
+        frames[..., 104:112, :, :] = strip[..., None, :, :].to(frames.dtype)
+        return frames

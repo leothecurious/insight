@@ -351,6 +351,18 @@ def test_future_pixels_scores_each_prediction_against_the_frame_num_preds_later(
     assert (grad_rest[:, : history - 1].flatten(2).abs().sum(-1) > 0).all()
     assert grad_rest[:, history - 1 :].abs().sum() == 0
 
+    batch["target_pixels"] = batch["pixels"] + 1
+    independent = lewm_future_pixels(module, batch, "fit", latent_weight=0.4, **options)
+    independent_expected = torch.stack(
+        [
+            (module.decoder(pred[:, t]) - batch["target_pixels"][:, t + num_preds]).pow(2).mean()
+            for t in range(history)
+        ]
+    ).mean()
+    torch.testing.assert_close(independent["pixel_loss"], independent_expected)
+    torch.testing.assert_close(independent["pred_loss"], (pred - emb[:, num_preds:]).pow(2).mean())
+    del batch["target_pixels"]
+
     hybrid = lewm_future_pixels(module, batch, "fit", latent_weight=0.4, **options)
     expected_latent = (pred - emb[:, num_preds:]).pow(2).mean()
     torch.testing.assert_close(hybrid["loss"], 0.4 * expected_latent + 2.0 * expected)
