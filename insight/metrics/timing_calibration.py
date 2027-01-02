@@ -1,5 +1,7 @@
 """Independent real-frame calibration for the development timing readout."""
 
+import hashlib
+import json
 from pathlib import Path
 
 import h5py
@@ -9,13 +11,16 @@ from sklearn.metrics import r2_score
 
 from insight.data import reversals as bank
 from insight.envs import dino
-from insight.metrics.decision import DATA_HASHES
+from insight.metrics import probes
+from insight.metrics.decision import CEILINGS, DATA_HASHES, WINDOW_HASH, projector_inputs
+from insight.metrics.dino_readout import extract_windows
+from insight.metrics.suite import _frames, _split
 from insight.provenance import digest
 
 INDEX_HASH = "0cbb11f47bbf5d0348d3fbdc2dbb8fad085288dd088c6c0272bd77b948dabaa8"
 COUPLED_HASH = "b6570b401ed8b9812ce11dcbf234cec203db5721dc8a0f5256c7d2d74090ed2b"
 REPLAY_HASH = "51be4272e885abc7eed6df3fe7b514f59e4eeddd7d521ff4212f035545eb30b4"
-CAPS = (0.8, 0.86, 0.95, 0.995)
+SAMPLE_HASH = "e3f26c4de60fdd6757982242885c434f211daef77272fef47f06b2dd4726d1e3"
 
 
 def starts(indices, coupled, replay, readout_files):
@@ -94,7 +99,7 @@ def calibrate(roller, head, ordinary_r2, inputs):
     y = heights(head, roller.encode(branches))
     diff = y[:, 0] - y[:, 1]
     fixed = {}
-    for cap in CAPS:
+    for cap in CEILINGS:
         use = np.isclose(labels["ceiling"], cap, rtol=0, atol=1e-6)
         aa, ii = use & active, use & ~active
         if not aa.any() or not ii.any():
@@ -129,22 +134,8 @@ def calibrate(roller, head, ordinary_r2, inputs):
 
 def prepare(run_dir, checkpoint, data_root):
     """Fit the frozen height probe and verify its sampled windows and frames."""
-    import hashlib
-
-    from omegaconf import OmegaConf
-    from sklearn.metrics import r2_score
-
-    from insight.metrics import probes
-    from insight.metrics.decision import WINDOW_HASH
-    from insight.metrics.dino_readout import extract_windows
-    from insight.metrics.suite import _frames, _split
-
     run_dir, checkpoint, data_root = map(Path, (run_dir, checkpoint, data_root))
-    files = [data_root / "datasets" / f"{name}_off.h5" for name in ("fit", "held")]
-    if tuple(map(digest, files)) != DATA_HASHES:
-        raise ValueError("incorrect readout inputs")
-    cfg = OmegaConf.load(run_dir / "config.yaml")
-    kwargs = cfg.data.frames.kwargs
+    cfg, files = projector_inputs(run_dir, data_root)
     if cfg.run != run_dir.name or checkpoint.parent != run_dir:
         raise ValueError("checkpoint and configuration identity mismatch")
     training_files = (cfg.data.dataset.name, cfg.data.split.val.name)
@@ -153,16 +144,6 @@ def prepare(run_dir, checkpoint, data_root):
         "96254aec39070267efdaeb66e8233d3105d41d185da0943cc512f11b2c33d22c",
     ):
         raise ValueError("incorrect training normalization inputs")
-    if (
-        kwargs.lamp is not None
-        or cfg.wm.history_size != 3
-        or cfg.data.frames.size != 112
-        or cfg.data.frames.get("nuisance")
-        or kwargs.get("decoy")
-        or not np.allclose(kwargs.ceiling_levels, CAPS)
-    ):
-        raise ValueError("checkpoint does not use the registered capped lamp-off configuration")
-    cfg.data.dataset.cache_dir = str(data_root)
     lat, _, roller = extract_windows(
         cfg,
         run_dir,
@@ -186,11 +167,7 @@ def prepare(run_dir, checkpoint, data_root):
         fingerprint.update(str(a.dtype).encode())
         fingerprint.update(str(a.shape).encode())
         fingerprint.update(a.tobytes())
-    if (
-        fingerprint.hexdigest()
-        != "e3f26c4de60fdd6757982242885c434f211daef77272fef47f06b2dd4726d1e3"
-        or (len(tr), len(te)) != (20000, 4000)
-    ):
+    if fingerprint.hexdigest() != SAMPLE_HASH or (len(tr), len(te)) != (20000, 4000):
         raise ValueError("readout sample differs from registered cases")
     x = lat.z.numpy()[n, j].astype(np.float64)
     head = probes.fit_probe("linear", x[tr], y[tr], seed=0)
@@ -199,11 +176,6 @@ def prepare(run_dir, checkpoint, data_root):
 
 def frozen_head(features, receipt, *, weights, config, receipt_sha256):
     """Fit the registered height readout from a verified feature export."""
-    import json
-
-    from insight.metrics import probes
-    from insight.metrics.decision import WINDOW_HASH
-
     features, receipt = map(Path, (features, receipt))
     if digest(receipt) != receipt_sha256:
         raise ValueError("feature receipt checksum mismatch")
@@ -213,8 +185,7 @@ def frozen_head(features, receipt, *, weights, config, receipt_sha256):
         or meta["config_sha256"] != config
         or (meta["fit_sha256"], meta["held_sha256"]) != DATA_HASHES
         or meta["window_sha256"] != WINDOW_HASH
-        or meta["sample_sha256"]
-        != "e3f26c4de60fdd6757982242885c434f211daef77272fef47f06b2dd4726d1e3"
+        or meta["sample_sha256"] != SAMPLE_HASH
         or digest(features) != meta["features_sha256"]
     ):
         raise ValueError("feature export identity mismatch")
