@@ -14,9 +14,22 @@ from insight.metrics.latents import Latents, extract
 
 
 def extract_windows(
-    cfg, run_dir, checkpoint, files, *, device, batch_size, roller_batch, embedding, windows_sha256
+    cfg,
+    run_dir,
+    checkpoint,
+    files,
+    *,
+    device,
+    batch_size,
+    roller_batch,
+    embedding,
+    windows_sha256,
+    input_lamp=None,
 ):
-    train, val = build(cfg.data, cfg.seed, [str(path) for path in files])
+    frames = OmegaConf.to_container(cfg.data.frames, resolve=True)
+    if input_lamp is not None:
+        frames["kwargs"]["lamp"] = input_lamp
+    train, val = build(cfg.data, cfg.seed, [str(path) for path in files], file_frames=frames)
     window = OmegaConf.create(
         {
             "frames": 4,
