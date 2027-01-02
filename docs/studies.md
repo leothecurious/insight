@@ -45,6 +45,8 @@ uv run scripts/study.py analyze action_magnitude --records /path/to/records
 
 Place the development graded cases at `prediction/cases.npz` and the lamp-off fitting and held files under `datasets/` in the data root. The command verifies their registered hashes. The selected historical fits lack the runner’s study training proofs; the PLDM fit also lacks segment provenance. They cannot currently be reused or replayed through this result. `measure` requires verified fits; `reproduce` trains missing fits and is a fresh-training command. Earlier development outputs need a verified archive manifest before `analyze` can consume them.
 
+[TwoRoom frozen motion-head swaps](tworoom_motion_swaps.md) measure paired path and nuisance swaps.
+
 ## Dino · Does tag motion change which physical features remain readable?
 
 `dino_tag_motion` compares LeWM, LeWM with inverse dynamics and MotionJEPA on the same ordinary Dino recordings. Each recipe sees either no tag, a stationary tag or a moving tag. A fourth MotionJEPA cell keeps the moving tag visible and removes its contribution to the signed image difference. Preview that contrast first:
