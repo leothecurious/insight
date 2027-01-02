@@ -39,7 +39,10 @@ def test_recorded_door_controls_render_and_eval(tmp_path):
     env = snv.TwoRoom(num_envs=1, device="cpu", simulation_backend="torch")
     variation = {"door.position": doors[0, 0:1]}
     env.set_variation(variation)
-    env.reset(options={"state": pos[0, 0]})
+    # Without a goal the env draws one, and an episode that starts near it ends early.
+    goal = np.array([200.0, 20.0], np.float32)
+    assert np.linalg.norm(pos[0] - goal, axis=-1).min() > 50
+    env.reset(options={"state": pos[0, 0], "target_state": goal})
     out = env.step(torch.as_tensor(actions[0, :8])[None], frames=None)
     actual = snv.get_field(out["states"], "agent.position").numpy()[0]
     np.testing.assert_allclose(actual, pos[0, 1:], atol=1e-5)
