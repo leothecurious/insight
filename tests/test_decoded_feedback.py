@@ -4,6 +4,7 @@ import torch
 from stable_worldmodel.wm.lewm import LeWM
 
 from insight.metrics.decoded_feedback import decoded_feedback_rollout
+from insight.metrics.feedback_correction import corrected_rollout
 from insight.metrics.reversals import Roller
 
 
@@ -74,6 +75,25 @@ def test_decoded_feedback_is_sensitive_to_history_and_reencoding():
     swapped = candidates[:, [1, 0]]
     swapped_feedback = decoded_feedback_rollout(model, decoder, roller, context, own, swapped)[1]
     np.testing.assert_allclose(swapped_feedback, feedback[:, [1, 0]])
+
+
+def test_correction_changes_only_the_selected_prediction():
+    model, roller = _model_and_roller()
+    decoder = _OffsetDecoder()
+    context = torch.zeros(1, 3, 14)
+    context[0, :, 0] = torch.tensor([1.0, 2.0, 3.0])
+    own = np.array([[0.1, 0.2]], dtype=np.float32)
+    plans = torch.tensor([[[0.3, 0.4, 0.5, 0.6, 0.7]]])
+    native, feedback, _ = decoded_feedback_rollout(model, decoder, roller, context, own, plans)
+    run = lambda correct: corrected_rollout(model, decoder, roller, context, own, plans, correct)
+
+    np.testing.assert_allclose(run([False] * 5)[0], native[:, :, 3:], rtol=1e-6)
+    np.testing.assert_allclose(run([True] * 5)[0], feedback[:, :, 3:], rtol=1e-6)
+    predicted, entering = run([False, True, False, False, False])
+    change = (predicted - native[:, :, 3:])[0, 0, :, 0]
+    # The corrected state is offset by 0.5. Each later prediction sums the last three states.
+    np.testing.assert_allclose(change, [0, 0, 0.5, 1.0, 2.0], atol=1e-5)
+    np.testing.assert_allclose((entering - predicted)[0, 0, :, 0], [0, 0.5, 0, 0, 0], atol=1e-5)
 
 
 def test_choice_export_does_not_read_or_hash_press(tmp_path):
