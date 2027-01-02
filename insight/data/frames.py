@@ -151,7 +151,7 @@ class Frames(nn.Module):
     def forward(self, batch):
         batch["pixels"] = self._pixels(batch)
         if self.pixel_target is not None:
-            target = self.draw(batch)
+            target = rearrange(batch["pixels"].clone().mul_(255), "b t c h w -> b t h w c")
             target = self.pixel_target(target, batch[self.ids["episode"]], batch[self.ids["step"]])
             batch["target_pixels"] = rearrange(target, "b t h w c -> b t c h w").float().div_(255)
         if self.steady is not None:

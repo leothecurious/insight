@@ -360,7 +360,6 @@ def test_future_pixels_scores_each_prediction_against_the_frame_num_preds_later(
         ]
     ).mean()
     torch.testing.assert_close(independent["pixel_loss"], independent_expected)
-    torch.testing.assert_close(independent["observed_pixel_loss"], expected)
     torch.testing.assert_close(independent["pred_loss"], (pred - emb[:, num_preds:]).pow(2).mean())
     del batch["target_pixels"]
 

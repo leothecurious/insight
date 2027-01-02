@@ -3,7 +3,7 @@
 import numpy as np
 
 
-def screen(prediction, swapped, truth, original, donor, *, draws=10000, seed=25):
+def screen(prediction, swapped, truth, original, donor, mse=None, *, draws=10000, seed=25):
     arrays = [
         np.asarray(x, dtype=np.float64) for x in (prediction, swapped, truth, original, donor)
     ]
@@ -15,7 +15,9 @@ def screen(prediction, swapped, truth, original, donor, *, draws=10000, seed=25)
     if not np.array_equal(truth, original):
         raise ValueError("next delayed colours do not match current left colours")
     axes = (1, 2)
-    improvement = np.mean((0.5 - truth) ** 2 - (prediction - truth) ** 2, axis=axes)
+    improvement = np.mean((0.5 - truth) ** 2, axis=axes) - (
+        np.mean((prediction - truth) ** 2, axis=axes) if mse is None else np.asarray(mse)
+    )
     response = np.mean((swapped - prediction) * (donor - original), axis=axes)
     values = np.stack((improvement, response), axis=1)
     rng = np.random.default_rng(seed)
@@ -52,7 +54,10 @@ def analyze(*, records):
             elif any(not np.array_equal(a, b) for a, b in zip(identity, current, strict=True)):
                 raise ValueError("unmatched screen episodes or donors")
             scores[cell] = screen(
-                *(data[key] for key in ("prediction", "swapped", "truth", "original", "donor"))
+                *(
+                    data[key]
+                    for key in ("prediction", "swapped", "truth", "original", "donor", "mse")
+                )
             )
     return {"scores": scores}
 

@@ -27,3 +27,12 @@ def test_screen_uses_the_delayed_half_and_donor_response():
     torch.testing.assert_close(
         half(pixels, 7), torch.arange(8).float()[None, :, None].expand(1, 8, 3)
     )
+
+
+def test_spatial_error_is_scored_before_averaging():
+    original = np.zeros((4, 8, 3))
+    donor = np.ones_like(original)
+    prediction = np.full_like(original, 0.25)
+    result = screen(prediction, donor, original, original, donor, mse=np.full(4, 0.25), draws=200)
+    assert result["midpoint_improvement"]["mean"] == 0
+    assert not result["passes"]

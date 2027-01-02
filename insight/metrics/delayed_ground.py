@@ -65,7 +65,7 @@ def measure(*, run_dir, checkpoint, data_root, output_dir, n_episodes=1000):
         .cpu()
         .eval()
     )
-    predictions, swaps, truths, originals, donor_colours = [], [], [], [], []
+    predictions, swaps, truths, originals, donor_colours, errors = [], [], [], [], [], []
     for start in range(0, len(windows), 16):
         ix = np.arange(start, min(start + 16, len(windows)))
         source = {k: v[ix] for k, v in batch.items()}
@@ -83,7 +83,12 @@ def measure(*, run_dir, checkpoint, data_root, output_dir, n_episodes=1000):
         action = scaler(source["action"][:, :3])
         pred = forecast(model, decoder, norm(frames[:, :3]), action) * std + mean
         swap = forecast(model, decoder, norm(changed), action) * std + mean
-        predictions.append(half(pred.permute(0, 2, 3, 1), 7).numpy())
+        pred_rgb = pred.permute(0, 2, 3, 1)
+        target_rgb = frames[:, 3]
+        right_pred = pred_rgb[:, 104:112].reshape(-1, 8, 8, 14, 3)[..., 7:, :]
+        right_true = target_rgb[:, 104:112].reshape(-1, 8, 8, 14, 3)[..., 7:, :]
+        errors.append(((right_pred - right_true) ** 2).mean(dim=(1, 2, 3, 4)).numpy())
+        predictions.append(half(pred_rgb, 7).numpy())
         swaps.append(half(swap.permute(0, 2, 3, 1), 7).numpy())
         truths.append(half(frames[:, 3], 7).numpy())
         originals.append(half(frames[:, 2], 0).numpy())
@@ -96,6 +101,7 @@ def measure(*, run_dir, checkpoint, data_root, output_dir, n_episodes=1000):
         step=batch[ids["step"]][:, 0].numpy(),
         donors=donors,
         prediction=np.concatenate(predictions),
+        mse=np.concatenate(errors),
         swapped=np.concatenate(swaps),
         truth=np.concatenate(truths),
         original=np.concatenate(originals),
