@@ -1,0 +1,48 @@
+"""A mismatched display must not silently produce a paired interaction."""
+
+import json
+
+import pytest
+
+from insight.analysis.indicator_scoring import CELLS, LAYERS, TARGETS, analyze
+
+
+def test_paired_interactions_and_frame_alignment(tmp_path):
+    values = {"plain_replay": 0.1, "idm_replay": 0.7, "plain_coupled": 0.2, "idm_coupled": 0.5}
+    records = {}
+    for arm, cell in CELLS.items():
+        native = arm.split("_")[-1]
+        data = {
+            display: {
+                layer: {
+                    "pixels_sha256": native if display == "native" else "blank",
+                    "physical": {target: {"linear": values[arm], "mlp": 0.0} for target in TARGETS},
+                    "commands": [
+                        {
+                            "steps_back": 5 - j // 2,
+                            "axis": "xy"[j % 2],
+                            "linear": 0.0,
+                            "shuffled": 0.0,
+                        }
+                        for j in range(10)
+                    ],
+                }
+                for layer in LAYERS
+            }
+            for display in ("native", "blank")
+        }
+        path = tmp_path / f"{arm}.json"
+        path.write_text(json.dumps({"native": native, "rows_sha256": "same", "displays": data}))
+        records[cell] = {3072: {"final": {"artifacts": {"score": path}}}}
+    result = analyze(records=records)
+    assert len(result["physical"]) == 48
+    assert len(result["commands"]) == 160
+    assert len(result["interactions"]) == 6
+    assert result["interactions"][0]["interaction"] == pytest.approx(0.3)
+    cell = CELLS["idm_coupled"]
+    path = records[cell][3072]["final"]["artifacts"]["score"]
+    broken = json.loads(path.read_text())
+    broken["displays"]["blank"]["backbone_cls"]["pixels_sha256"] = "wrong"
+    path.write_text(json.dumps(broken))
+    with pytest.raises(ValueError, match="blank frames"):
+        analyze(records=records)

@@ -24,10 +24,16 @@ def analyze(*, records):
             raise ValueError("incorrect indicator display")
         scores[arm] = item
     ref = scores["plain_replay"]
-    for item in scores.values():
+    for arm, item in scores.items():
         if item["rows_sha256"] != ref["rows_sha256"]:
             raise ValueError("indicator rows differ")
         for layer in LAYERS:
+            native_ref = scores[f"plain_{arm.split('_')[-1]}"]
+            if (
+                item["displays"]["native"][layer]["pixels_sha256"]
+                != native_ref["displays"]["native"][layer]["pixels_sha256"]
+            ):
+                raise ValueError("native frames differ")
             if (
                 item["displays"]["blank"][layer]["pixels_sha256"]
                 != ref["displays"]["blank"][layer]["pixels_sha256"]
