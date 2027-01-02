@@ -55,3 +55,23 @@ def analyze(*, records):
                 *(data[key] for key in ("prediction", "swapped", "truth", "original", "donor"))
             )
     return {"scores": scores}
+
+
+def write_tables(name, analysis, output):
+    from insight.analysis.tables import write
+
+    rows = []
+    for cell, score in sorted(analysis["scores"].items()):
+        for metric in ("midpoint_improvement", "donor_response"):
+            value = score[metric]
+            rows.append(
+                {
+                    "cell": cell,
+                    "metric": metric,
+                    "mean": value["mean"],
+                    "lower_95": value["interval_95"][0],
+                    "upper_95": value["interval_95"][1],
+                    "passes": score["passes"],
+                }
+            )
+    write(output / "screen.csv", list(rows[0]), rows)
