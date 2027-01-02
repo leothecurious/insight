@@ -1,0 +1,84 @@
+"""Compare the frozen clean-door panel on common calibrated outcomes."""
+
+import json
+from pathlib import Path
+
+import numpy as np
+
+CELLS = (
+    "lewm_tworoom_random_door",
+    "lewm_tworoom_random_door_idm025",
+    "motion_tworoom_random_door",
+    "lewm_tworoom_random_door_pixels",
+)
+
+
+def analyze(*, records):
+    if set(records) != set(CELLS):
+        raise ValueError("clean-door panel cells differ")
+    scores, reference = {}, None
+    for cell in CELLS:
+        if set(records[cell]) != {3072} or set(records[cell][3072]) != {"final"}:
+            raise ValueError("clean-door seed or checkpoint differs")
+        artifacts = records[cell][3072]["final"]["artifacts"]
+        score = json.loads(Path(artifacts["score"]).read_text())
+        with np.load(artifacts["arrays"], allow_pickle=False) as arrays:
+            bank = {key: arrays[key].copy() for key in arrays.files if key.startswith("bank.")}
+        with np.load(artifacts["sample"], allow_pickle=False) as sample:
+            identity = {key: sample[key].copy() for key in sample.files}
+        if reference is None:
+            reference = (bank, identity, score["windows_sha256"])
+        elif (
+            set(bank) != set(reference[0])
+            or set(identity) != set(reference[1])
+            or any(not np.array_equal(v, reference[0][k]) for k, v in bank.items())
+            or any(not np.array_equal(v, reference[1][k]) for k, v in identity.items())
+            or score["windows_sha256"] != reference[2]
+        ):
+            raise ValueError("clean-door bank, sample or representation windows differ")
+        scores[cell] = score
+    comparisons = []
+    base = CELLS[0]
+    for cell in CELLS[1:]:
+        left, right = scores[cell]["fork"], scores[base]["fork"]
+        comparisons.append(
+            {
+                "cell": cell,
+                "comparator": base,
+                "decision_eligible": left["decision"]["eligible"] and right["decision"]["eligible"],
+                **{
+                    f"{outcome}_{h}_eligible": left[outcome][str(h)]["eligible"]
+                    and right[outcome][str(h)]["eligible"]
+                    for outcome in ("passage", "displacement")
+                    for h in (5, 10)
+                },
+            }
+        )
+    return {
+        "scores": scores,
+        "comparisons": comparisons,
+        "limitations": ["Development only: one seed and three physical families."],
+    }
+
+
+def write_tables(name, analysis, output):
+    from insight.analysis.tables import write
+
+    rows = []
+    for cell, score in analysis["scores"].items():
+        fork = score["fork"]
+        row = {
+            "cell": cell,
+            "decision_eligible": fork["decision"]["eligible"],
+            "decision_families": fork["decision"]["forecast"]["families"],
+            "door_blind_families": fork["decision"]["door_blind"]["families"],
+        }
+        for h in ("5", "10"):
+            row[f"passage_{h}_eligible"] = fork["passage"][h]["eligible"]
+            for key in ("eligible", "zero_mae", "real_mae", "fresh_mae", "autonomous_mae"):
+                row[f"displacement_{h}_{key}"] = fork["displacement"][h][key]
+        rows.append(row)
+    write(output / "door-scoring.csv", list(rows[0]), rows)
+    write(
+        output / "door-comparisons.csv", list(analysis["comparisons"][0]), analysis["comparisons"]
+    )

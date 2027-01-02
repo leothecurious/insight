@@ -23,3 +23,14 @@ cells:
     comparator: lewm_tworoom_random_door
     overrides: []
     recipe: [loss=lewm_future_pixels, loss.forward.sigreg_weight=0.0, loss.forward.beta=10, loss.forward.latent_weight=1.0]
+
+results:
+  door_scoring:
+    preflight: {_target_: insight.metrics.door_scoring.preflight, _partial_: true}
+    cells: [lewm_tworoom_random_door, lewm_tworoom_random_door_idm025, motion_tworoom_random_door, lewm_tworoom_random_door_pixels]
+    seeds: [3072]
+    checkpoints: {final: final}
+    training_inputs:
+      tworoom_random_door.h5: 6b106e2da328e3dab128c666b4114f4e45d56f2f027c6137c5f694f7b5ee94bd
+    measurement: {_target_: insight.metrics.door_scoring.measure, _partial_: true}
+    analysis: {_target_: insight.analysis.door_scoring.analyze, _partial_: true}
