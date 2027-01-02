@@ -128,12 +128,12 @@ def scalers(cfg, seed):
     return fit_scalers(cfg, dataset, mask)
 
 
-def build(cfg, seed, files=None):
+def build(cfg, seed, files=None, file_frames=None):
     """Return ``(train, val)`` for a ``data`` config; ``train.get_dim("action")`` is the action width.
 
     ``files`` names two other files of the same dataset that replace the two sides (the probe and test
     files of measure). They are drawn and normalised like the training data, with scalers fitted on the
-    training file.
+    training file. ``file_frames`` can specify the frame configuration of those files.
 
     ``inverse_view`` of the config names a training and a validation file that repeat the split's rows
     under another ``lamp``. Without ``files``, batches also hold those frames as ``inverse_pixels``.
@@ -141,7 +141,8 @@ def build(cfg, seed, files=None):
     cfg = OmegaConf.to_container(cfg, resolve=True)
     dataset, train, val, mask = _split(cfg, seed)
     if files:
-        train, val = (_load(cfg, name=name) for name in files)
+        file_cfg = {**cfg, "frames": file_frames} if file_frames is not None else cfg
+        train, val = (_load(file_cfg, name=name) for name in files)
         datasets = [train, val]
     else:
         datasets = [dataset] if isinstance(val, spt.data.Subset) else [dataset, val]

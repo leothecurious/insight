@@ -56,6 +56,7 @@ def measure(
             roller_batch=32,
             embedding=layer,
             windows_sha256=windows_sha256,
+            input_lamp=lamp,
         )
         lat.provenance = {"split_files": [inputs[lamp]["fit"], inputs[lamp]["held"]]}
         readouts += [
