@@ -44,7 +44,7 @@ def test_paired_interactions_and_frame_alignment(tmp_path):
     broken = json.loads(path.read_text())
     broken["displays"]["blank"]["backbone_cls"]["pixels_sha256"] = "wrong"
     path.write_text(json.dumps(broken))
-    with pytest.raises(ValueError, match="blank.*frames"):
+    with pytest.raises(ValueError, match=r"blank.*frames"):
         analyze(records=records)
 
 
