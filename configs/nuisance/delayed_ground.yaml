@@ -1,0 +1,4 @@
+# @package data.frames.nuisance
+ground:
+  _target_: insight.data.nuisance.DelayedGround
+  seed: 417

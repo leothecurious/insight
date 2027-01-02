@@ -250,8 +250,13 @@ def lewm_future_pixels(
         detach_target=detach_target,
     )
     output["pixel_loss"] = _pixel_mse_stepwise(
-        self.decoder, pred_emb, batch["pixels"][:, num_preds:]
+        self.decoder, pred_emb, batch.get("target_pixels", batch["pixels"])[:, num_preds:]
     )
+    if "target_pixels" in batch:
+        with torch.no_grad():
+            output["observed_pixel_loss"] = _pixel_mse_stepwise(
+                self.decoder, pred_emb, batch["pixels"][:, num_preds:]
+            )
     latent_term = latent_weight * output["pred_loss"]
     pixel_term = beta * output["pixel_loss"]
     output["loss"] = latent_term + sigreg_weight * output["sigreg_loss"] + pixel_term

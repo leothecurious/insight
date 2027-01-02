@@ -53,6 +53,8 @@ class Frames(nn.Module):
         overlays = {k: hydra.utils.instantiate(c) for k, c in (spec.get("nuisance") or {}).items()}
         self.nuisance = list(overlays.values())
         self.steady = self._steady(overlays)
+        target = spec.get("pixel_target")
+        self.pixel_target = hydra.utils.instantiate(target) if target else None
         self.leaves = [(v["leaf"], v["column"], *v["columns"]) for v in spec["leaves"].values()]
         self._env = self._template = None
         self._states = {}
@@ -148,6 +150,10 @@ class Frames(nn.Module):
 
     def forward(self, batch):
         batch["pixels"] = self._pixels(batch)
+        if self.pixel_target is not None:
+            target = self.draw(batch)
+            target = self.pixel_target(target, batch[self.ids["episode"]], batch[self.ids["step"]])
+            batch["target_pixels"] = rearrange(target, "b t h w c -> b t c h w").float().div_(255)
         if self.steady is not None:
             batch["difference_pixels"] = self._pixels(batch, self.steady)
         if "inverse_state" in batch:
