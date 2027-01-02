@@ -1,0 +1,46 @@
+# LeWM-Motion on ordinary 112 px Dino under one faint colour offset per episode, at most 6 of 255 levels.
+# The offset is held, changes sign every frame, or does so in the frames but not in the difference encoder's input.
+# The tint draw is paired across cells and independent of model initialization.
+
+seeds: [2, 3]
+
+recipe: &motion
+  - loss=motionjepa
+  - loss.modules.diff_projector.output_dim=192
+  - loss.modules.diff_predictor.diff_dim=192
+  - checkpoint.steps=[0,2500,5000,10000,19530,39060,58590,78120]
+  - +trainer.val_check_interval=19530
+  - +trainer.limit_val_batches=8
+
+cells:
+  motion_dino_tintsteady:
+    experiment: dino/base
+    comparator: motion_dino_tintflicker
+    intent: Hold each episode's colour offset.
+    overrides: [+nuisance=tint_steady, data.frames.nuisance.tint.seed=417]
+    recipe: *motion
+  motion_dino_tintflicker:
+    experiment: dino/base
+    comparator: motion_dino_tintsteady
+    intent: Flip the sign of the same offset every frame.
+    overrides: [+nuisance=tint_flicker, data.frames.nuisance.tint.seed=417]
+    recipe: *motion
+  motion_dino_tinthidden:
+    experiment: dino/base
+    comparator: motion_dino_tintflicker
+    intent: Remove the offset from the difference encoder's input alone.
+    overrides: [+nuisance=tint_flicker, data.frames.nuisance.tint.seed=417, +loss.forward.mask_tint_diff=true]
+    recipe: *motion
+
+results:
+  flicker_readout:
+    cells: [motion_dino_tintsteady, motion_dino_tintflicker, motion_dino_tinthidden]
+    seeds: [2, 3]
+    checkpoints: {step_19530: step_19530, step_39060: step_39060}
+    train_overrides: [num_workers=3]
+    preflight: {_target_: insight.metrics.tag_motion.preflight, _partial_: true}
+    training_inputs:
+      dino_train.h5: cb97dabacec0cfe3846ff2b8b7e82181938d08942ac66a3b66ad65fb4b486c29
+      dino_val.h5: 93a2eaa8a10d80c4d906ec242be0ef4d0182a99b168d5b68d6faab472a81a5ec
+    measurement: {_target_: insight.metrics.tint_readout.measure, _partial_: true}
+    analysis: {_target_: insight.analysis.tint_readout.analyze, _partial_: true}
