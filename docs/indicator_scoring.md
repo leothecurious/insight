@@ -9,3 +9,5 @@ uv run scripts/study.py analyze tworoom_indicator_scoring --records "$RECORDS"
 ```
 
 Measurement requires verified training proofs and checkpoints for all four fits. `reproduce` trains missing fits. Historical fits and outputs without compatible proofs cannot be reused by these commands. The comparison does not test forecasting or establish a causal mechanism.
+
+On the registered data, the coupled and replay command-block multisets match exactly when weighted by all training clip exposures, separately on the training and validation episode splits. In the sampled readout windows they differ: 10,934 of 12,767 training-frame blocks and 2,200 of 3,149 held-frame blocks are unmatched between displays. These windows are a sample of the training exposure and do not preserve its exact block distribution.
