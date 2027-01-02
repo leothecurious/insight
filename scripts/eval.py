@@ -34,6 +34,15 @@ def evaluate(cfg):
             f"{cfg.run} normalises its pixels with fitted statistics or float frames; "
             "eval plans uint8 frames with the ImageNet statistics"
         )
+    indicator = train.data.frames.get("command_indicator")
+    if indicator:
+        if cfg.command_indicator != "off":
+            raise ValueError(
+                "indicator planning needs command_indicator=off; active replay has no online source"
+            )
+        train.data.frames.command_indicator = "off"
+    elif cfg.command_indicator is not None:
+        raise ValueError("command_indicator override requires an indicator-trained model")
     history_len = train.wm.history_size if cfg.history_len is None else cfg.history_len
     plan = swm.PlanConfig(
         **cfg.plan_config,

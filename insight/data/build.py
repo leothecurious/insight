@@ -18,6 +18,7 @@ from stable_pretraining.data import dataset_stats, gpu_transforms, transforms
 from stable_worldmodel.data.formats.hdf5 import HDF5Dataset
 
 from insight.data.collect import KWARGS_ATTR
+from insight.data.command_indicator import CommandIndicator
 from insight.data.dino import PairedLamp, leave_out_capped_starts
 from insight.data.frames import Frames
 
@@ -158,8 +159,15 @@ def build(cfg, seed, files=None):
         drawn.append("difference_pixels")
     if view:
         drawn.append("inverse_pixels")
+    indicator = None
+    if cfg["frames"].get("command_indicator") == "off":
+        indicator = CommandIndicator()
+    elif cfg["frames"].get("command_indicator"):
+        if files or not isinstance(val, spt.data.Subset):
+            raise ValueError("command indicator requires an episode split of the training dataset")
+        indicator = CommandIndicator(dataset, mask, cfg["frames"]["command_indicator"])
     steps = [
-        Frames(cfg["frames"], cfg["ids"]),
+        Frames(cfg["frames"], cfg["ids"], indicator),
         *(gpu_transforms.GPUNormalize(**stats, source=key, target=key) for key in drawn),
     ]
     gpu_transform = spt.data.GPUCompose(steps, compile=False)

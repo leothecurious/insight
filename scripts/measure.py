@@ -391,6 +391,10 @@ def run(cfg):
         raise FileExistsError(cfg.decoded_feedback.output)
     train = load_config(cfg.paths.runs, cfg.run, cfg.paths.data)
     check_saved_validation(cfg, train)
+    if cfg.command_indicator is not None:
+        if cfg.command_indicator != "off" or not train.data.frames.get("command_indicator"):
+            raise ValueError("command_indicator=off requires an indicator-trained model")
+        train.data.frames.command_indicator = "off"
 
     export_only = bool(
         cfg.get("decoded_feedback")
@@ -549,7 +553,10 @@ def run(cfg):
                 {f"{cfg.summary}/{name}": value for name, value in metrics.items()}
             )
         else:
-            api_run.summary.update({f"measure/{stem}": metrics})
+            summary_key = f"measure/{stem}"
+            if cfg.command_indicator == "off":
+                summary_key += "_indicator_off"
+            api_run.summary.update({summary_key: metrics})
 
     # Written last, so a record in the file means the W&B summary was sent too.
     append_record(run_dir / cfg.results, record)

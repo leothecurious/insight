@@ -19,13 +19,14 @@ from torch import nn
 from torchvision.transforms import functional as TF
 
 from insight import envs  # noqa: F401  registers the toy environments
+from insight.data.command_indicator import CommandIndicator
 
 
 def frame_columns(spec, ids, overlays):
     """Dataset columns needed to draw frames, including overlay identifiers when used."""
     columns = {leaf["column"] for leaf in spec["leaves"].values()}
     columns.update((spec.get("variation_columns") or {}).values())
-    if overlays:
+    if overlays or spec.get("command_indicator"):
         columns.update(ids.values())
     return sorted(columns)
 
@@ -48,10 +49,18 @@ class Frames(nn.Module):
     override in the second drawing, such as ``{camera: {rate: 0}}``; a null entry leaves the overlay out.
     """
 
-    def __init__(self, spec, ids):
+    def __init__(self, spec, ids, command_indicator=None):
         super().__init__()
         self.spec = spec
         self.ids = ids
+        mode = spec.get("command_indicator")
+        if mode == "off" and command_indicator is None:
+            command_indicator = CommandIndicator()
+        if mode in ("coupled", "replay") and command_indicator is None:
+            raise ValueError("active command indicator requires a dataset-bound command source")
+        if mode and command_indicator is not None and command_indicator.mode != mode:
+            raise ValueError("command source does not match frame spec")
+        self.command_indicator = command_indicator
         overlays = {k: hydra.utils.instantiate(c) for k, c in (spec.get("nuisance") or {}).items()}
         self.nuisance = list(overlays.values())
         self.steady = self._steady(overlays)
@@ -139,6 +148,13 @@ class Frames(nn.Module):
         for overlay in overlays:
             if not hasattr(overlay, "variation"):
                 frames = overlay(frames, batch[self.ids["episode"]], batch[self.ids["step"]])
+        if self.command_indicator is not None:
+            if self.command_indicator.mode == "off":
+                frames = self.command_indicator(frames)
+            else:
+                frames = self.command_indicator(
+                    frames, batch[self.ids["episode"]], batch[self.ids["step"]]
+                )
         return frames
 
     def columns(self, state):

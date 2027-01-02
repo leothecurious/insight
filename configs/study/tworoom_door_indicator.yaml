@@ -1,0 +1,24 @@
+seeds: [3072]
+cells:
+  lewm_tworoom_indicator_replay:
+    experiment: tworoom_random_door/indicator
+    overrides: [data.frames.command_indicator=replay]
+    recipe: []
+  lewm_tworoom_indicator_coupled:
+    experiment: tworoom_random_door/indicator
+    overrides: []
+    recipe: []
+    comparator: lewm_tworoom_indicator_replay
+    intent: Couple the indicator to the preceding commands.
+  lewm_idm_tworoom_indicator_replay:
+    experiment: tworoom_random_door/indicator
+    overrides: [data.frames.command_indicator=replay]
+    recipe: [loss=inverse_dynamics, loss.forward.sigreg_weight=0.09, loss.forward.inverse_weight=0.25]
+    comparator: lewm_tworoom_indicator_replay
+    intent: Add inverse dynamics.
+  lewm_idm_tworoom_indicator_coupled:
+    experiment: tworoom_random_door/indicator
+    overrides: []
+    recipe: [loss=inverse_dynamics, loss.forward.sigreg_weight=0.09, loss.forward.inverse_weight=0.25]
+    comparator: lewm_tworoom_indicator_coupled
+    intent: Add inverse dynamics.
