@@ -109,7 +109,7 @@ def summarize(cases, height, draws=None):
     )
     result = {
         "strict": int(correct.all(1).sum()),
-        "rmse": float(balanced_rmse(*errors)),
+        "rmse": float(balanced_rmse(errors)),
         "mean_positive": float(guess[truth > 0].mean()),
         "mean_negative": float(guess[truth < 0].mean()),
         "positive_correct": int(correct[truth > 0].sum()),
@@ -118,7 +118,7 @@ def summarize(cases, height, draws=None):
     }
     result["below_zero_baseline"] = result["rmse"] < ZERO_RMSE
     if draws is not None:
-        bootstrap = {"strict": strict[draws].mean(1), "rmse": balanced_rmse(*errors[:, draws])}
+        bootstrap = {"strict": strict[draws].mean(1), "rmse": balanced_rmse(errors[:, draws])}
         for key, values in bootstrap.items():
             result[f"{key}_ci"] = np.quantile(values, [0.025, 0.975]).tolist()
         return result, bootstrap

@@ -39,9 +39,9 @@ def signed_errors(truth_height, height):
     return truth, guess, np.sign(guess) == np.sign(truth), (guess - truth) ** 2
 
 
-def balanced_rmse(positive, negative):
-    """Average the RMSE of the two interaction signs over the last axis."""
-    return np.mean([np.sqrt(positive.mean(axis=-1)), np.sqrt(negative.mean(axis=-1))], axis=0)
+def balanced_rmse(errors):
+    """Average the RMSE of the two signs: ``errors`` is ``(2, ..., samples)``."""
+    return np.sqrt(errors.mean(axis=-1)).mean(axis=0)
 
 
 def load_packet(path, fields=None):
@@ -180,7 +180,7 @@ def summarize(part, height):
     truth, _, correct, square = signed_errors(part["height"], height)
     return {
         "both": int(correct.all(axis=1).sum()),
-        "rmse": float(balanced_rmse(square[truth > 0], square[truth < 0])),
+        "rmse": float(balanced_rmse(np.stack([square[truth > 0], square[truth < 0]]))),
     }
 
 
