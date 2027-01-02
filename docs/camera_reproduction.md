@@ -1,6 +1,6 @@
 # TwoRoom camera planning
 
-`tworoom_camera_planning` repeats the wood-background camera comparison using the native planner. Three Motion arms (still, bob, bob with the difference input held still) use seeds 3072, 1 and 2. The Action still and bob arms use seed 3072. All use epoch 10, 250 matched starts, seed 42 and their own camera; offset 25 uses budget 50 and offset 50 uses budget 100. The latter is descriptive. CEM uses the repository's pinned defaults. The original 3072 recipe and its deviations are described in [experiments](experiments.md#tworoom).
+`tworoom_camera_planning` repeats the wood-background camera comparison using the native planner. Three Motion arms (still, bob, bob with the difference input held still) use seeds 3072, 1 and 2. The Action still and bob arms use seed 3072. All use epoch 10, 250 matched starts, seed 42 and their own camera; offset 25 uses budget 50 and offset 50 uses budget 100. The latter is descriptive. CEM uses the repository's pinned defaults. The [TwoRoom wood guide](experiments.md#tworoom-wood) gives the base presets and planning commands.
 
 Supply the original TwoRoom `datasets/tworoom.h5` (SHA-256 `94ad698c6c550c6ad4426da5bb8da66798c223b24cab83a3b3a8bd908b7ae726`). Obtain the user-provided `assets/wood_texture.png` from the [MotionJEPA release](https://github.com/vivoTechResearch/motionjepa) and verify SHA-256 `c09d7e1c36eb13877c4cc626410b2efc3401dfba3303e245812b7110e217c473`; set its path as `paths.wood_texture` in `configs/local/local.yaml`. The texture is not distributed here.
 
