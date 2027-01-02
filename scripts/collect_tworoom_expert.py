@@ -15,7 +15,9 @@ from insight.provenance import revision
 def collect(path, episodes, steps, seed, first_episode=0):
     if episodes <= 0 or steps <= 0 or first_episode < 0 or first_episode + episodes >= 2**31:
         raise ValueError("positive episodes and steps and int32 episode ids are required")
-    rng = np.random.default_rng(seed)
+    rng = np.random.default_rng([seed, 0])
+    door_rng = np.random.default_rng([seed, 1])
+    policy_rng = np.random.default_rng([seed, 2])
     env = gym.make("swm/TwoRoom-v1", disable_env_checker=True)
     try:
         with h5py.File(path, "x") as f:
@@ -39,8 +41,8 @@ def collect(path, episodes, steps, seed, first_episode=0):
                 start_x, goal_x = (left, right) if i % 2 == 0 else (right, left)
                 start = np.array([start_x, start_y], dtype=np.float32)
                 goal = np.array([goal_x, goal_y], dtype=np.float32)
-                door = np.array([rng.uniform(35, 189), 49, 49], dtype=np.float32)
-                episode_seed = int(rng.integers(0, 2**32, dtype=np.uint32))
+                door = np.array([door_rng.integers(35, 190), 49, 49], dtype=np.int64)
+                episode_seed = int(policy_rng.integers(0, 2**32, dtype=np.uint32))
                 options = {
                     "variation": [],
                     "variation_values": {"door.position": door},
