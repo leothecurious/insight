@@ -161,6 +161,19 @@ results:
       contrasts:
         replayed_inverse_view: {lewm_dino_idm025_coupled_viewreplay: 1, lewm_dino_idm025_coupled_viewcoupled: -1}
         second_command_pass: {lewm_dino_idm025_coupled_viewcoupled: 1, lewm_dino_idm025_coupled: -1}
+  inverse_view_matched:
+    cells: [lewm_dino_idm025_coupled_viewreplay, lewm_dino_idm025_coupled_viewcoupled]
+    seeds: [2, 3, 4]
+    checkpoints: {final: final}
+    train_overrides: [num_workers=4]
+    preflight: ${results.dino_idm_gain.preflight}
+    training_inputs: ${results.dino_idm_gain.training_inputs}
+    measurement: ${results.inverse_view.measurement}
+    analysis:
+      _target_: insight.analysis.lamp_readout.analyze
+      _partial_: true
+      contrasts:
+        replayed_inverse_view: {lewm_dino_idm025_coupled_viewreplay: 1, lewm_dino_idm025_coupled_viewcoupled: -1}
   inverse_loss_swap:
     cells: [lewm_dino_idm025_replay, lewm_dino_idm025_coupled]
     seeds: [2, 3, 4]
