@@ -7,45 +7,23 @@ from pathlib import Path
 import numpy as np
 
 from insight.analysis.tables import write
+from insight.metrics.action_timing import (
+    CASE_FIELDS,
+    CASE_SHA256,
+    ENDPOINT,
+    IMAGE,
+    LATENT,
+    balanced_rmse,
+    load_packet,
+    signed_errors,
+)
 from insight.provenance import digest
 
-CASE_SHA256 = "7be5c7bc2dcfc6065e1d2588130a3cf1bb715222f7b3b2accad8d18d2bda493b"
-CASE_FIELDS = ("family", "template", "step", "ceilings", "height")
-IMAGE = "decoded_feedback_pixel_endpoint_original"
-LATENT = "native_projector_original"
-ENDPOINT = "native_feedback_pixel_endpoint_original"
 EXPECTED = {
     f"{model}_{seed}" for model in ("action", "h", "motion", "p", "pldm") for seed in (1, 2, 3)
 } | {"noidm_2", "noidm_3"}
 GATED = {f"lewm_{seed}" for seed in (1, 2, 3)}
 ZERO_RMSE = 3 / 7
-
-
-def load_cases(path):
-    """Load the frozen fresh development cases without opening any other split."""
-    path = Path(path)
-    if digest(path) != CASE_SHA256:
-        raise ValueError("timing case packet checksum mismatch")
-    with np.load(path, allow_pickle=False) as data:
-        cases = {key: data[key] for key in CASE_FIELDS}
-    groups, counts = np.unique(cases["template"], return_counts=True)
-    if (
-        cases["height"].shape != (120, 4, 3, 2)
-        or len(np.unique(cases["family"])) != 120
-        or len(groups) != 30
-        or not np.all(counts == 4)
-        or not np.isfinite(cases["height"]).all()
-    ):
-        raise ValueError("invalid timing case packet")
-    truth = interaction(cases["height"])
-    if not np.all(truth[:, 0] * truth[:, 1] < 0):
-        raise ValueError("timing cases do not contain both signs")
-    return cases
-
-
-def interaction(height):
-    effect = height[..., 0, 0] - height[..., 0, 1]
-    return effect[:, ::2] - effect[:, 1::2]
 
 
 def read_records(root, cases):
@@ -118,24 +96,20 @@ def read_records(root, cases):
 
 
 def summarize(cases, height, draws=None):
-    truth = interaction(cases["height"])
     if height.shape != cases["height"].shape or not np.isfinite(height[:, :, 0]).all():
         return None
-    guess = interaction(height)
+    truth, guess, correct, square = signed_errors(cases["height"], height)
     _, group = np.unique(cases["template"], return_inverse=True)
-    correct = np.sign(guess) == np.sign(truth)
     strict = np.bincount(group, weights=correct.all(1), minlength=30) / 4
-    square = (guess - truth) ** 2
     errors = np.stack(
         [
             np.bincount(group, weights=np.where(side, square, 0).sum(1), minlength=30) / 4
             for side in (truth > 0, truth < 0)
         ]
     )
-    rmse = lambda x: np.sqrt(x.mean(axis=-1)).mean(axis=0)
     result = {
         "strict": int(correct.all(1).sum()),
-        "rmse": float(rmse(errors)),
+        "rmse": float(balanced_rmse(*errors)),
         "mean_positive": float(guess[truth > 0].mean()),
         "mean_negative": float(guess[truth < 0].mean()),
         "positive_correct": int(correct[truth > 0].sum()),
@@ -144,7 +118,7 @@ def summarize(cases, height, draws=None):
     }
     result["below_zero_baseline"] = result["rmse"] < ZERO_RMSE
     if draws is not None:
-        bootstrap = {"strict": strict[draws].mean(1), "rmse": rmse(errors[:, draws])}
+        bootstrap = {"strict": strict[draws].mean(1), "rmse": balanced_rmse(*errors[:, draws])}
         for key, values in bootstrap.items():
             result[f"{key}_ci"] = np.quantile(values, [0.025, 0.975]).tolist()
         return result, bootstrap
@@ -236,7 +210,7 @@ def main():
     parser.add_argument("records", type=Path)
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
-    cases = load_cases(args.cases)
+    cases = load_packet(args.cases, CASE_FIELDS)
     records, gates, identities = read_records(args.records, cases)
     result = analyze(cases, records, gates, identities)
     if any(

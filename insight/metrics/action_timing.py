@@ -1,25 +1,64 @@
 """Forecast signed press timing using aligned latent and decoded feedback paths."""
 
+from pathlib import Path
+
 import numpy as np
+import stable_worldmodel as swm
 import torch
 
+from insight.data import reversals as bank
 from insight.envs import dino
 from insight.metrics import reversals
-from insight.metrics.decoded_feedback import _decode, decoded_feedback_rollout
-from insight.metrics.timing_calibration import heights
+from insight.metrics import timing_calibration as calibration
+from insight.metrics.decoded_feedback import _decode, _encode, decoded_feedback_rollout
+from insight.provenance import digest
+
+CASE_SHA256 = "7be5c7bc2dcfc6065e1d2588130a3cf1bb715222f7b3b2accad8d18d2bda493b"
+CASE_FIELDS = ("family", "template", "step", "ceilings", "height")
+IMAGE = "decoded_feedback_pixel_endpoint_original"
+LATENT = "native_projector_original"
+ENDPOINT = "native_feedback_pixel_endpoint_original"
 
 
-def _encode_images(roller, images):
-    shape = images.shape[:-3]
-    pixels = torch.from_numpy(images.reshape(-1, 1, *images.shape[-3:]))
-    with torch.inference_mode():
-        encoded = np.concatenate(
-            [
-                roller.model.encode({"pixels": x})["emb"].float().cpu().numpy()
-                for x in pixels.split(8)
-            ]
-        )
-    return encoded.reshape(*shape, -1)
+def interaction(height):
+    effect = height[..., 0, 0] - height[..., 0, 1]
+    return effect[:, ::2] - effect[:, 1::2]
+
+
+def check_signs(height):
+    effect = interaction(height)
+    if not np.all(effect[:, 0] * effect[:, 1] < 0):
+        raise ValueError("timing cases do not contain both signs")
+
+
+def signed_errors(truth_height, height):
+    """Return true and forecast interactions, sign matches and squared errors."""
+    truth, guess = interaction(truth_height), interaction(height)
+    return truth, guess, np.sign(guess) == np.sign(truth), (guess - truth) ** 2
+
+
+def balanced_rmse(positive, negative):
+    """Average the RMSE of the two interaction signs over the last axis."""
+    return np.mean([np.sqrt(positive.mean(axis=-1)), np.sqrt(negative.mean(axis=-1))], axis=0)
+
+
+def load_packet(path, fields=None):
+    """Load and check the frozen fresh development cases without opening any other split."""
+    if digest(path) != CASE_SHA256:
+        raise ValueError("timing case packet checksum mismatch")
+    with np.load(path, allow_pickle=False) as data:
+        cases = {key: data[key] for key in fields or data.files}
+    groups, counts = np.unique(cases["template"], return_counts=True)
+    if (
+        cases["height"].shape != (120, 4, 3, 2)
+        or len(np.unique(cases["family"])) != 120
+        or len(groups) != 30
+        or not np.all(counts == 4)
+        or not np.isfinite(cases["height"]).all()
+    ):
+        raise ValueError("invalid timing case packet")
+    check_signs(cases["height"])
+    return cases
 
 
 @torch.inference_mode()
@@ -30,23 +69,13 @@ def forecasts(roller, decoder, head, part):
     """
     actual = reversals.real_press_rows(part, True)
     np.testing.assert_array_equal(actual[..., dino.DINO_Y], part["height"])
-    truth = part["height"][..., 0] - part["height"][..., 1]
-    interaction = truth[:, ::2, 0] - truth[:, 1::2, 0]
-    if not np.all(interaction[:, 0] * interaction[:, 1] < 0):
-        raise ValueError("timing cases must contain both interaction signs")
-    result = {"real": heights(head, roller.encode(actual))}
+    check_signs(part["height"])
+    result = {"real": calibration.heights(head, roller.encode(actual))}
     # Batch layout preserves the registered signed-interaction measurements.
     path_roller = reversals.Roller(
         roller.model, roller.transform, roller.normalize, roller.ids, roller.device, 2
     )
-    paths = {
-        name: []
-        for name in (
-            "native_projector_original",
-            "native_feedback_pixel_endpoint_original",
-            "decoded_feedback_pixel_endpoint_original",
-        )
-    }
+    paths = {name: [] for name in (LATENT, ENDPOINT, IMAGE)}
     for i in range(len(part["family"])):
         steps = part["step"][i].astype(int)
         jump = part["base"][i].copy()
@@ -63,13 +92,9 @@ def forecasts(roller, decoder, head, part):
         selected = np.stack([native[:, j, :, steps[j] + 2] for j in range(3)], axis=1)
         image = np.stack([decoded[:, j * 2 : j * 2 + 2, steps[j] - 1] for j in range(3)], axis=1)
         native_image = _decode(decoder, selected, "cpu", path_roller.batch_size)
-        paths["native_projector_original"].append(heights(head, selected))
-        paths["native_feedback_pixel_endpoint_original"].append(
-            heights(head, _encode_images(roller, native_image))
-        )
-        paths["decoded_feedback_pixel_endpoint_original"].append(
-            heights(head, _encode_images(roller, image))
-        )
+        paths[LATENT].append(calibration.heights(head, selected))
+        paths[ENDPOINT].append(calibration.heights(head, _encode(roller.model, native_image)))
+        paths[IMAGE].append(calibration.heights(head, _encode(roller.model, image)))
     result.update({k: np.stack(v) for k, v in paths.items()})
     if any(x.shape != part["height"].shape or not np.isfinite(x).all() for x in result.values()):
         raise ValueError("invalid timing forecasts")
@@ -78,18 +103,10 @@ def forecasts(roller, decoder, head, part):
 
 def load_cases(path):
     """Verify the frozen fresh-development packet and replay its simulator labels."""
-    from insight.data import reversals as bank
-    from insight.provenance import digest
-
-    if digest(path) != "7be5c7bc2dcfc6065e1d2588130a3cf1bb715222f7b3b2accad8d18d2bda493b":
-        raise ValueError("incorrect fresh development packet")
-    with np.load(path, allow_pickle=False) as raw:
-        part = dict(raw)
+    part = load_packet(path)
     ctx = part["ctx"]
     if ctx.shape != (120, 4, 3, 14) or ctx.dtype != np.float32 or not np.isfinite(ctx).all():
         raise ValueError("invalid timing contexts")
-    if len(np.unique(part["family"])) != 120 or len(np.unique(part["template"])) != 30:
-        raise ValueError("invalid timing families")
     env = bank.environment(True)
     x = torch.from_numpy(ctx)
     np.testing.assert_array_equal(
@@ -136,13 +153,12 @@ def load_cases(path):
             ).reshape(-1, 4, 2)
     np.testing.assert_array_equal(height, part["height"])
     diff = height[..., 0] - height[..., 1]
-    interaction = diff[:, ::2, :] - diff[:, 1::2, :]
+    effect = diff[:, ::2, :] - diff[:, 1::2, :]
     if not (
-        (interaction[:, 0, 0] * interaction[:, 1, 0] < 0).all()
-        and (interaction[:, :, 0].abs() > bank.ACTS / 2).all()
+        (effect[:, :, 0].abs() > bank.ACTS / 2).all()
         and (diff[:, :, 1] == 0).all()
         and (diff[:, :, 2] > 0).all()
-        and (interaction[:, :, 2] == 0).all()
+        and (effect[:, :, 2] == 0).all()
     ):
         raise ValueError("timing interaction signs or controls differ")
     for key, value in {"fresh": fresh.numpy(), "fresh_actions": actions.numpy()}.items():
@@ -152,19 +168,10 @@ def load_cases(path):
 
 def summarize(part, height):
     """Count both-sign families and calculate the registered balanced RMSE."""
-
-    def interaction(values):
-        effect = values[..., 0, 0] - values[..., 0, 1]
-        return effect[:, ::2] - effect[:, 1::2]
-
-    truth, prediction = interaction(part["height"]), interaction(height)
-    correct = np.sign(prediction) == np.sign(truth)
-    error = (prediction - truth) ** 2
+    truth, _, correct, square = signed_errors(part["height"], height)
     return {
         "both": int(correct.all(axis=1).sum()),
-        "rmse": float(
-            np.mean([np.sqrt(error[truth > 0].mean()), np.sqrt(error[truth < 0].mean())])
-        ),
+        "rmse": float(balanced_rmse(square[truth > 0], square[truth < 0])),
     }
 
 
@@ -187,13 +194,6 @@ def measure(
     The caller supplies the expected weight, decoder and configuration digests and
     persists the returned arrays with its own training-cell and run provenance.
     """
-    from pathlib import Path
-
-    import stable_worldmodel as swm
-
-    from insight.metrics import timing_calibration as calibration
-    from insight.provenance import digest
-
     run_dir, checkpoint = map(Path, (run_dir, checkpoint))
     decoder_path = run_dir / "decoder" / checkpoint.name
     if run_dir.parent.name != "checkpoints" or checkpoint.parent != run_dir:
