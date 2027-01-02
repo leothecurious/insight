@@ -1,23 +1,14 @@
 # TwoRoom · Frozen motion-head swaps
 
-For the historical epoch-10 bob and steady-difference checkpoints, use the saved training
-configuration and dataset paths, with the original `tworoom.h5` (SHA-256
-`94ad698c6c550c6ad4426da5bb8da66798c223b24cab83a3b3a8bd908b7ae726`). The runs predate
-study-runner training proofs; this command takes their directories explicitly and does not train.
-Supply seed 3072, 1 or 2 and use a fresh output path:
+Replays six swaps between paired validation windows through the saved epoch-10 bob and
+steady-difference checkpoints of seed 3072, 1 or 2. It does not train.
 
 ```bash
-uv run scripts/tworoom_motion_swaps.py --bob /path/to/bob --steady /path/to/steady --receipt /path/to/historical-receipt.json --seed 3072 --windows 128 --output /path/to/swaps
-uv run scripts/analyze_tworoom_motion_swaps.py /path/to/swaps.npz /path/to/analysis
+uv run scripts/tworoom_motion_swaps.py measure --bob /path/to/bob --steady /path/to/steady --receipt /path/to/historical-receipt.json --seed 3072 --windows 128 --output /path/to/swaps
+uv run scripts/tworoom_motion_swaps.py analyze /path/to/swaps.npz /path/to/analysis
 ```
 
-The measurement uses one sampled validation window per episode, adjacent bidirectional pairs,
-and frozen native targets. The six views include rematched-target error; intervals resample whole
-pairs. The saved JSON records configuration and checkpoint hashes; retain it with the arrays and
-analysis. The eight-window option is for a parity smoke and is not accepted by the paired analysis.
-
-The run directories must retain their recorded `motionjepa_tworoom_wood_<arm>10[x]_<seed>`
-names, `config.yaml`, epoch-10 weights and each model's `config.json` sidecar. Supply the saved
-measurement receipt for that seed. Seeds 1 and 2 also require their original `weights.sha256`,
-`final_checkpoint.txt` and planning completion markers. The saved configuration must resolve the
-released wood photograph; its configured checksum is verified when the texture loads.
+- The run directories hold `config.yaml`, the weights and their `config.json` files. The saved paths
+  must resolve the original `tworoom.h5` and wood photograph.
+- The receipt is the saved measurement JSON of that seed. Keep the new JSON with its arrays.
+- `--windows 8` is a parity smoke, which `analyze` does not accept.
