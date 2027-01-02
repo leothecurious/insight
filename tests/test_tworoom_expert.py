@@ -4,6 +4,7 @@ import h5py
 import numpy as np
 import stable_envs as snv
 import torch
+from stable_worldmodel.data.formats.hdf5 import HDF5Dataset
 
 from scripts.collect_tworoom_expert import collect
 
@@ -37,3 +38,7 @@ def test_expert_rows_replay_and_repeat(tmp_path):
                 assert bool(outcome["state_valid"].all())
                 actual = snv.get_field(outcome["states"], "agent.position")[0].numpy()
                 np.testing.assert_array_equal(actual, positions[1:])
+    dataset = HDF5Dataset(path=first)
+    row = dataset.get_row_data(8)
+    assert row["episode_seed"] == dataset.get_col_data("episode_seed")[8]
+    assert len(dataset[8]["episode_seed"]) == 1

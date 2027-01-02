@@ -12,8 +12,8 @@ from stable_worldmodel.envs.two_room import ExpertPolicy
 from insight.provenance import revision
 
 
-def collect(path, episodes, steps, seed, first_episode=0):
-    if episodes <= 0 or steps <= 0 or first_episode < 0 or first_episode + episodes >= 2**31:
+def collect(path, episodes, steps, seed):
+    if episodes <= 0 or steps <= 0 or episodes >= 2**31:
         raise ValueError("positive episodes and steps and int32 episode ids are required")
     rng = np.random.default_rng([seed, 0])
     door_rng = np.random.default_rng([seed, 1])
@@ -28,12 +28,12 @@ def collect(path, episodes, steps, seed, first_episode=0):
                 "action": ((2,), "f4"),
                 "ep_idx": ((), "i4"),
                 "step_idx": ((), "i4"),
+                "episode_seed": ((), "u4"),
             }
             for name, (shape, dtype) in columns.items():
                 f.create_dataset(name, shape=(0, *shape), maxshape=(None, *shape), dtype=dtype)
             f.create_dataset("ep_len", shape=(episodes,), dtype="i4")
             f.create_dataset("ep_offset", shape=(episodes,), dtype="i8")
-            f.create_dataset("episode_seed", shape=(episodes,), dtype="u4")
             offset = 0
             for i in range(episodes):
                 left, right = rng.uniform(28, 89), rng.uniform(135, 196)
@@ -67,17 +67,14 @@ def collect(path, episodes, steps, seed, first_episode=0):
                     "goal_pos_agent": np.broadcast_to(goal, (length, 2)),
                     "door_position": np.broadcast_to(door, (length, 3)),
                     "action": actions,
-                    "ep_idx": np.full(length, first_episode + i),
+                    "ep_idx": np.full(length, i),
                     "step_idx": np.arange(length),
+                    "episode_seed": np.full(length, episode_seed, dtype=np.uint32),
                 }
                 for name, values in data.items():
                     f[name].resize(offset + length, axis=0)
                     f[name][offset : offset + length] = values
-                f["ep_len"][i], f["ep_offset"][i], f["episode_seed"][i] = (
-                    length,
-                    offset,
-                    episode_seed,
-                )
+                f["ep_len"][i], f["ep_offset"][i] = length, offset
                 offset += length
     finally:
         env.close()
@@ -89,9 +86,8 @@ def main():
     parser.add_argument("--episodes", type=int, required=True)
     parser.add_argument("--steps", type=int, default=100)
     parser.add_argument("--seed", type=int, required=True)
-    parser.add_argument("--first-episode", type=int, default=0)
     args = parser.parse_args()
-    collect(args.path, args.episodes, args.steps, args.seed, args.first_episode)
+    collect(args.path, args.episodes, args.steps, args.seed)
     with args.path.with_suffix(".provenance.json").open("x") as f:
         json.dump(
             {
@@ -99,7 +95,6 @@ def main():
                 "episodes": args.episodes,
                 "steps": args.steps,
                 "seed": args.seed,
-                "first_episode": args.first_episode,
             },
             f,
             indent=2,

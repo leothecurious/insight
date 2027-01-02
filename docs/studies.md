@@ -27,6 +27,8 @@ A faint tint covers the whole image instead. `+nuisance=tint_flicker` flips the 
 
 `tworoom_random_door` uses the native 224 px physics and draws 112 px observations. Each episode holds one uniformly sampled door center; the default interior range is 35–189 in native coordinates and can be changed with `data.frames.collect_variation.door.position`. The normal fixed-door geometry, speed and size stay fixed. Collect an independent file with `scripts/collect.py data=tworoom_random_door`, setting `name`, `sequences`, `steps`, `seed`, `first_episode`, `chunk` and `policy` explicitly. Its open-loop heading policy differs from the released door-aware weak expert and avoids a door-dependent policy cue. Measure wall contact and door-dependent transitions before selecting a dataset budget.
 
+For door-aware data, `mkdir -p datasets` followed by `uv run scripts/collect_tworoom_expert.py datasets/tworoom_random_door.h5 --episodes 10000 --steps 100 --seed 3072` records the pinned stable-worldmodel expert in native Gym. Set `paths.data=.` when running the named study to select this file. It samples opposite-room starts and goals in both directions and an independent integer door center uniformly from 35 through 189 native pixels per episode, as supported by the native environment. The state-only rows include goals and episode seeds; the adjacent provenance file records the collection settings. This policy observes door geometry, so its actions may reveal that geometry.
+
 The pilot uses seed 3072, three observations, frameskip 5, 10 epochs, batch size 64, and the existing fixed-door 8-dimensional motion target with a 10% held-episode validation split. It probes agent coordinates and the active door center. The released fixed-door dataset is an external reference with different collection. Preview the pilot with `uv run scripts/study.py run tworoom_random_door cell=motion_tworoom_random_door --dry-run`. The source MotionJEPA game registry uses a 192-dimensional difference target; the pilot retains this repository's fixed-door setting.
 
 ## Dino · Development graded action magnitude
@@ -143,5 +145,3 @@ uv run scripts/study.py reproduce feedback_switching --dry-run
 
 The decoder checkpoint and its configuration are included in result reuse checks. Historical
 records have not been converted to this result format; this command describes fresh runs.
-
-For door-aware data, `uv run scripts/collect_tworoom_expert.py datasets/doors.h5 --episodes 10000 --steps 100 --seed 3072` records the pinned stable-worldmodel expert in native Gym. It samples opposite-room starts and goals in both directions and an independent integer door center uniformly from 35 through 189 native pixels per episode, as supported by the native environment. The state-only rows include goals and episode seeds; the adjacent provenance file records the collection settings. This policy observes door geometry, so its actions may reveal that geometry.
