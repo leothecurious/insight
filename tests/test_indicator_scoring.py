@@ -46,3 +46,20 @@ def test_paired_interactions_and_frame_alignment(tmp_path):
     path.write_text(json.dumps(broken))
     with pytest.raises(ValueError, match="blank frames"):
         analyze(records=records)
+
+
+def test_command_recovery_uses_preceding_block():
+    import numpy as np
+
+    from insight.metrics.indicator_scoring import score
+
+    rng = np.random.default_rng(7)
+    action = rng.normal(size=(60, 4, 10))
+    features = np.zeros_like(action)
+    features[:, 1:] = action[:, :-1]
+    targets = features[:, :, :3].copy()
+    valid = np.ones((60, 4), dtype=bool)
+    train = np.arange(60) < 45
+    result = score(features, targets, action, valid, train)
+    assert all(row["linear"] == pytest.approx(1.0) for row in result["commands"])
+    assert all(row["shuffled"] < 0.5 for row in result["commands"])
