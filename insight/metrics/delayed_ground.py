@@ -17,7 +17,7 @@ from insight.provenance import digest
 
 def half(pixels, start):
     """The eight panel colours from RGB frames, in their original units."""
-    strip = pixels[..., 104:112, :].reshape(*pixels.shape[:-3], 8, 8, 14, 3)
+    strip = pixels[..., 104:112, :, :].reshape(*pixels.shape[:-3], 8, 8, 14, 3)
     return strip[..., start : start + 7, :].mean(dim=(-4, -2))
 
 
