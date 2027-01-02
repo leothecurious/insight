@@ -42,9 +42,8 @@ def projector_inputs(run_dir, data_root):
     return cfg, files
 
 
-def prepare_projector(run_dir, checkpoint, data_root, *, batch_size=8, device="cpu"):
-    """Fit the registered lamp-off projector readouts."""
-    cfg, files = projector_inputs(run_dir, data_root)
+def projector_windows(cfg, run_dir, checkpoint, files, *, batch_size, roller_batch, device="cpu"):
+    """Extract the registered projector windows and their roller."""
     lat, _, roller = extract_windows(
         cfg,
         run_dir,
@@ -52,9 +51,18 @@ def prepare_projector(run_dir, checkpoint, data_root, *, batch_size=8, device="c
         files,
         device=device,
         batch_size=batch_size,
-        roller_batch=16,
+        roller_batch=roller_batch,
         embedding="projector",
         windows_sha256=WINDOW_HASH,
+    )
+    return lat, roller
+
+
+def prepare_projector(run_dir, checkpoint, data_root, *, batch_size=8, device="cpu"):
+    """Fit the registered lamp-off projector readouts."""
+    cfg, files = projector_inputs(run_dir, data_root)
+    lat, roller = projector_windows(
+        cfg, run_dir, checkpoint, files, batch_size=batch_size, roller_batch=16, device=device
     )
     heads, r2 = reversals.fit_readouts(lat, 2000, seed=0)
     return roller, heads, r2

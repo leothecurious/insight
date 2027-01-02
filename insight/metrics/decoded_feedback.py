@@ -27,11 +27,14 @@ def _decode(decoder, latent, device, batch_size):
     return np.concatenate(images, axis=0)
 
 
-def _encode_chunks(model, pixels):
+def _encode(model, images):
+    shape = images.shape[:-3]
+    pixels = torch.from_numpy(images.reshape(-1, 1, *images.shape[-3:]))
     with torch.inference_mode():
-        return np.concatenate(
+        encoded = np.concatenate(
             [model.encode({"pixels": x})["emb"].float().cpu().numpy() for x in pixels.split(8)]
         )
+    return encoded.reshape(*shape, -1)
 
 
 def _render(roller, rows):

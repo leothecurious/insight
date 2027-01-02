@@ -12,8 +12,13 @@ from sklearn.metrics import r2_score
 from insight.data import reversals as bank
 from insight.envs import dino
 from insight.metrics import probes
-from insight.metrics.decision import CEILINGS, DATA_HASHES, WINDOW_HASH, projector_inputs
-from insight.metrics.dino_readout import extract_windows
+from insight.metrics.decision import (
+    CEILINGS,
+    DATA_HASHES,
+    WINDOW_HASH,
+    projector_inputs,
+    projector_windows,
+)
 from insight.metrics.suite import _frames, _split
 from insight.provenance import digest
 
@@ -144,17 +149,7 @@ def prepare(run_dir, checkpoint, data_root):
         "96254aec39070267efdaeb66e8233d3105d41d185da0943cc512f11b2c33d22c",
     ):
         raise ValueError("incorrect training normalization inputs")
-    lat, _, roller = extract_windows(
-        cfg,
-        run_dir,
-        checkpoint,
-        files,
-        device="cpu",
-        batch_size=8,
-        roller_batch=8,
-        embedding="projector",
-        windows_sha256=WINDOW_HASH,
-    )
+    lat, roller = projector_windows(cfg, run_dir, checkpoint, files, batch_size=8, roller_batch=8)
     n, j, mask = _frames(lat)
     tr, te = _split(mask, 20000, 5000, 0)
     target = lat.target.numpy()
