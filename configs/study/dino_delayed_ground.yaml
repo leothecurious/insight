@@ -5,7 +5,6 @@ recipe: &pixels
   - loss.forward.sigreg_weight=0.0
   - loss.forward.beta=10
   - checkpoint.steps=[5000,19530]
-  - +trainer.max_steps=19530
   - +trainer.val_check_interval=5000
   - +trainer.limit_val_batches=8
   - num_workers=4
@@ -14,18 +13,30 @@ cells:
   lewm_dino_ground_clean:
     experiment: dino/base
     recipe: *pixels
-    overrides: []
+    overrides: [+trainer.max_steps=19530]
     comparator: lewm_dino_ground_delayed
     intent: Remove the delayed ground display.
   lewm_dino_ground_delayed:
     experiment: dino/base
     recipe: *pixels
-    overrides: [+nuisance=delayed_ground]
+    overrides: [+nuisance=delayed_ground, +trainer.max_steps=19530]
     comparator: lewm_dino_ground_independent
     intent: Predict the displayed previous colours.
   lewm_dino_ground_independent:
     experiment: dino/base
     recipe: *pixels
-    overrides: [+nuisance=delayed_ground, '+data.frames.pixel_target={_target_: insight.data.nuisance.DelayedGround, seed: 417, independent_target: true}']
+    overrides: [+nuisance=delayed_ground, '+data.frames.pixel_target={_target_: insight.data.nuisance.DelayedGround, seed: 417, independent_target: true}', +trainer.max_steps=19530]
     comparator: lewm_dino_ground_delayed
     intent: Replace the delayed colours in the decoder target with independent colours.
+  lewm_dino_ground_screen:
+    experiment: dino/base
+    recipe: *pixels
+    overrides: [+nuisance=delayed_ground, +trainer.max_steps=5000]
+    comparator: lewm_dino_ground_screen_independent
+    intent: Screen prediction of displayed previous colours at 5000 updates.
+  lewm_dino_ground_screen_independent:
+    experiment: dino/base
+    recipe: *pixels
+    overrides: [+nuisance=delayed_ground, '+data.frames.pixel_target={_target_: insight.data.nuisance.DelayedGround, seed: 417, independent_target: true}', +trainer.max_steps=5000]
+    comparator: lewm_dino_ground_screen
+    intent: Screen prediction with independent decoder targets at 5000 updates.
