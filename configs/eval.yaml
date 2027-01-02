@@ -9,6 +9,7 @@ defaults:
 # The run's folder holds <series>_epoch_N.pt, config.json and config.yaml. weights: random plans nothing.
 run: ???
 weights: ???
+command_indicator: null # set off for a blank panel on indicator-trained models
 
 paths:
   data: null # holds datasets/

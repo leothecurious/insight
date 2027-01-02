@@ -391,6 +391,10 @@ def run(cfg):
         raise FileExistsError(cfg.decoded_feedback.output)
     train = load_config(cfg.paths.runs, cfg.run, cfg.paths.data)
     check_saved_validation(cfg, train)
+    if cfg.command_indicator is not None:
+        if cfg.command_indicator != "off" or not train.data.frames.get("command_indicator"):
+            raise ValueError("command_indicator=off requires an indicator-trained model")
+        train.data.frames.command_indicator = "off"
 
     export_only = bool(
         cfg.get("decoded_feedback")

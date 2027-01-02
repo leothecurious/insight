@@ -19,6 +19,7 @@ from torch import nn
 from torchvision.transforms import functional as TF
 
 from insight import envs  # noqa: F401  registers the toy environments
+from insight.data.command_indicator import CommandIndicator
 
 
 def frame_columns(spec, ids, overlays):
@@ -52,6 +53,11 @@ class Frames(nn.Module):
         super().__init__()
         self.spec = spec
         self.ids = ids
+        mode = spec.get("command_indicator")
+        if mode == "off" and command_indicator is None:
+            command_indicator = CommandIndicator()
+        if mode in ("coupled", "replay") and command_indicator is None:
+            raise ValueError("active command indicator requires a dataset-bound command source")
         self.command_indicator = command_indicator
         overlays = {k: hydra.utils.instantiate(c) for k, c in (spec.get("nuisance") or {}).items()}
         self.nuisance = list(overlays.values())
@@ -141,9 +147,12 @@ class Frames(nn.Module):
             if not hasattr(overlay, "variation"):
                 frames = overlay(frames, batch[self.ids["episode"]], batch[self.ids["step"]])
         if self.command_indicator is not None:
-            frames = self.command_indicator(
-                frames, batch[self.ids["episode"]], batch[self.ids["step"]]
-            )
+            if self.command_indicator.mode == "off":
+                frames = self.command_indicator(frames)
+            else:
+                frames = self.command_indicator(
+                    frames, batch[self.ids["episode"]], batch[self.ids["step"]]
+                )
         return frames
 
     def columns(self, state):

@@ -53,3 +53,29 @@ def test_command_history_aligns_across_windows_and_split():
         assert torch.equal(pixels[:, 1:], frame.draw(single))
         ds.columns["action"][10] = [-1, -1]
         assert torch.equal(pixels[:, 1:], frame.draw(single))
+
+
+def test_off_panel_preserves_scene_and_active_spec_requires_source():
+    import pytest
+
+    with initialize_config_dir(str(CONFIGS), version_base=None):
+        cfg = compose("train", overrides=["data=tworoom_random_door", "img_size=112"])
+    spec = OmegaConf.to_container(cfg.data.frames, resolve=True)
+    ids = dict(cfg.data.ids)
+    rows = {
+        "pos_agent": torch.tensor([[[30.0, 30.0]]]),
+        "door_position": torch.full((1, 1, 3), 112.0),
+        "ep_idx": torch.tensor([[0]]),
+        "step_idx": torch.tensor([[5]]),
+    }
+    mask = np.array([True, True, False, False])
+    active = Frames(
+        {**spec, "command_indicator": "coupled"}, ids, CommandIndicator(Rows(), mask, "coupled")
+    )
+    off = Frames({**spec, "command_indicator": "off"}, ids)
+    active_frame, off_frame = active.draw(rows), off.draw(rows)
+    assert torch.equal(active_frame[..., :96, :96, :], off_frame[..., :96, :96, :])
+    assert torch.all(off_frame[..., 96:, :, :] == 30)
+    assert torch.all(off_frame[..., :, 96:, :] == 30)
+    with pytest.raises(ValueError, match="dataset-bound command source"):
+        Frames({**spec, "command_indicator": "replay"}, ids)

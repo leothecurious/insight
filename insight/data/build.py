@@ -160,7 +160,9 @@ def build(cfg, seed, files=None):
     if view:
         drawn.append("inverse_pixels")
     indicator = None
-    if cfg["frames"].get("command_indicator"):
+    if cfg["frames"].get("command_indicator") == "off":
+        indicator = CommandIndicator()
+    elif cfg["frames"].get("command_indicator"):
         if files or not isinstance(val, spt.data.Subset):
             raise ValueError("command indicator requires an episode split of the training dataset")
         indicator = CommandIndicator(dataset, mask, cfg["frames"]["command_indicator"])
