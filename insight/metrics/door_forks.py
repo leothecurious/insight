@@ -26,7 +26,7 @@ def _simulate(door, start, goal, commands):
 def development_bank():
     """Return paired histories, commands and paths with simulator-verified strict reversals.
 
-    The two layouts share physical histories and commands. Route order alternates by family. Each
+    The two layouts share physical histories and commands. Each physical family is evaluated in both route orders. Each
     route first approaches one door, crosses the wall, then turns toward the shared hidden goal.
     """
     doors = np.array([70.0, 150.0], dtype=np.float32)
@@ -38,7 +38,7 @@ def development_bank():
         routes[route, 10:24, 0] = 1
         routes[route, 25:33, 1] = -sign
     histories, paths, commands, winners = [], [], [], []
-    for index, x in enumerate((70.0, 75.0, 80.0)):
+    for index, x in enumerate((70.0, 70.0, 75.0, 75.0, 80.0, 80.0)):
         start = np.array([x, 110.0], dtype=np.float32)
         order = np.array([index % 2, 1 - index % 2])
         plans = routes[order]
@@ -64,13 +64,14 @@ def development_bank():
         commands.append(plans)
         winners.append(best)
     return {
+        "family": np.repeat(np.arange(3), 2),
         "doors": doors,
         "goal": goal,
         "history": np.asarray(histories),
         "history_commands": np.broadcast_to(
-            history_commands.reshape(2, BLOCK, 2), (3, 2, BLOCK, 2)
+            history_commands.reshape(2, BLOCK, 2), (6, 2, BLOCK, 2)
         ).copy(),
-        "commands": np.asarray(commands).reshape(3, 2, 7, BLOCK, 2),
+        "commands": np.asarray(commands).reshape(6, 2, 7, BLOCK, 2),
         "paths": np.asarray(paths),
         "winner": np.asarray(winners),
     }
@@ -140,7 +141,7 @@ def summarize_scores(bank, prediction, real):
         report[name] = {
             "distances": distances,
             "choice": choice,
-            "strict_paired": (choice == bank["winner"]).all(axis=1),
+            "strict_paired": (choice == bank["winner"]).all(axis=1).reshape(-1, 2).all(axis=1),
             "ties": choice == -1,
             "response": (
                 distances[:, 0, 1] - distances[:, 0, 0] - distances[:, 1, 1] + distances[:, 1, 0]
@@ -259,9 +260,9 @@ def evaluate(forecast, fit, held):
     door = np.broadcast_to(bank["doors"][None, :, None], endpoints.shape[:-1])
     real = read(forecast.encode(endpoints, door))
     predicted = np.empty_like(endpoints)
-    fresh = np.empty((3, 2, 2, 2, 2, 2), dtype=np.float64)
+    fresh = np.empty((len(bank["family"]), 2, 2, 2, 2, 2), dtype=np.float64)
     autonomous = np.empty_like(fresh)
-    for family in range(3):
+    for family in range(len(bank["family"])):
         plans = bank["commands"][family]
         for world in range(2):
             d = bank["doors"][world]
@@ -275,7 +276,20 @@ def evaluate(forecast, fit, held):
                 fresh_z = forecast.rollout(
                     effect["context"][family, world, route], d, prefix, future
                 )
-                fresh[family, world, route] = read(fresh_z[:, 3:])
+                fresh[family, world, route, :, 0] = read(fresh_z[:, 3])
+                for branch in range(2):
+                    real_context = np.concatenate(
+                        (
+                            effect["context"][family, world, route, 1:],
+                            effect["outcomes"][family, world, route, branch, 0, None],
+                        ),
+                        axis=0,
+                    )
+                    real_own = np.stack((prefix[1], future[branch, 0]))
+                    step = forecast.rollout(
+                        real_context, d, real_own, future[branch : branch + 1, 1:2]
+                    )
+                    fresh[family, world, route, branch, 1] = read(step[0, 3])
                 joined = np.concatenate(
                     (np.broadcast_to(prefix, (2, *prefix.shape)), future), axis=1
                 )
@@ -308,7 +322,7 @@ def evaluate(forecast, fit, held):
         effects[name] = {
             "displacement": displacement,
             "interaction": displacement[:, 0] - displacement[:, 1],
-            "passage": values[..., 0, -1, 0] >= FAR_FACE,
+            "passage": values[..., 0] >= FAR_FACE,
         }
     return {
         "effects": effects,

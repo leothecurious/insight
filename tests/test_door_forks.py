@@ -10,6 +10,8 @@ def test_matched_forks_reverse_strictly_and_align_effects():
     _, choices = rank_positions(bank["paths"][:, :, :, -1], bank["goal"])
     np.testing.assert_array_equal(choices, bank["winner"])
     assert np.all(choices[:, 0] != choices[:, 1])
+    np.testing.assert_array_equal(bank["family"], [0, 0, 1, 1, 2, 2])
+    np.testing.assert_array_equal(bank["commands"][::2, ::-1], bank["commands"][1::2])
     np.testing.assert_array_equal(bank["history"][:, 0], bank["history"][:, 1])
     cases = effect_cases(bank)
     np.testing.assert_array_equal(cases["context"][:, 0], cases["context"][:, 1])
