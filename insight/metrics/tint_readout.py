@@ -62,7 +62,8 @@ def windows(cfg, files):
         )
         for column in ("state", cfg.data.ids.episode, cfg.data.ids.step)
     }
-    columns = frame_columns(cfg.data.frames, cfg.data.ids, cfg.data.frames.nuisance)
+    # A display can add a nuisance the fit never saw, so the row ids are always loaded.
+    columns = frame_columns(cfg.data.frames, cfg.data.ids, True)
     sets = [data.Windows(ds, chosen, N_FRAMES, ["action", *columns]) for ds, chosen in parts]
     loader = torch.utils.data.DataLoader(torch.utils.data.ConcatDataset(sets), batch_size=250)
     return loader, labels, parts[1][0].gpu_transform
@@ -84,30 +85,27 @@ def encode(model, loader, transform, device):
     return {layer: torch.cat(parts) for layer, parts in features.items()}, pixels_hash.hexdigest()
 
 
-def measure(*, run_dir, checkpoint, data_root, output_dir, device="cuda"):
-    """Score both layers on the training display and on the same scenes without the tint.
+def read(run_dir, checkpoint, cfg, data_root, draw, device):
+    """Score both layers on every display of one fit.
 
-    The reader fits on 4,000 episodes, selects each target's pass on 1,000 and is scored on 1,000 others.
+    ``draw`` takes the fit's transform and the rows' episode and step ids, and returns the overlays of
+    each display and the nuisance colour on each frame, or None. The reader fits on 4,000 episodes,
+    selects each target's pass on 1,000 and is scored on 1,000 others.
     """
-    cfg = OmegaConf.load(run_dir / "config.yaml")
-    if set(cfg.data.frames.get("nuisance") or {}) != {"tint"}:
-        raise ValueError("expected a fit trained with the tint alone")
     preflight(data_root)
     cfg.data.dataset.cache_dir = str(data_root)
     files = [data_root / "datasets" / name for name in ("dino_probe.h5", "dino_val.h5")]
     loader, labels, transform = windows(cfg, files)
     state, episode, step = (labels[c] for c in ("state", cfg.data.ids.episode, cfg.data.ids.step))
-    tint = transform.transforms[0].nuisance[0]
-    shown = tint(torch.zeros(*state.shape[:2], 1, 1, 3, dtype=torch.uint8), episode, step)
-    target = torch.cat(
-        [
-            state[..., list(SCALARS.values())].float(),
-            state[..., list(PHASES.values())].float() * 2 * np.pi,
-            shown[:, :, 0, 0].float() - tint.levels,
-        ],
-        -1,
-    )
-    names = [*SCALARS, *PHASES, *OFFSET]
+    displays, colour = draw(transform, episode, step)
+    names = [*SCALARS, *PHASES]
+    target = [
+        state[..., list(SCALARS.values())].float(),
+        state[..., list(PHASES.values())].float() * 2 * np.pi,
+    ]
+    if colour is not None:
+        names, target = [*names, *OFFSET], [*target, colour]
+    target = torch.cat(target, -1)
     angle = [name in PHASES for name in names]
     train = torch.arange(len(state)) < 5000
     model = (
@@ -118,10 +116,10 @@ def measure(*, run_dir, checkpoint, data_root, output_dir, device="cuda"):
         .eval()
         .requires_grad_(False)
     )
-    removed = copy.deepcopy(transform)
-    removed.transforms[0].nuisance = [Limit(tint.levels)]
-    result = {"flicker": tint.flicker, "levels": tint.levels, "displays": {}}
-    for display, drawn in (("native", transform), ("tint_removed", removed)):
+    result = {}
+    for display, overlays in displays.items():
+        drawn = copy.deepcopy(transform)
+        drawn.transforms[0].nuisance = overlays
         features, pixels_sha256 = encode(model, loader, drawn.to(device), device)
         readouts = []
         for layer, z in features.items():
@@ -143,6 +141,24 @@ def measure(*, run_dir, checkpoint, data_root, output_dir, device="cuda"):
                 representation_probe(lat, passes=500, device=device, shuffled=shuffled)
                 for shuffled in (False, True)
             ]
-        result["displays"][display] = {"pixels_sha256": pixels_sha256, "readouts": readouts}
+        result[display] = {"pixels_sha256": pixels_sha256, "readouts": readouts}
+    return result
+
+
+def measure(*, run_dir, checkpoint, data_root, output_dir, device="cuda"):
+    """Score a tint-trained fit on its training display and on the same scenes without the tint."""
+    cfg = OmegaConf.load(run_dir / "config.yaml")
+    if set(cfg.data.frames.get("nuisance") or {}) != {"tint"}:
+        raise ValueError("expected a fit trained with the tint alone")
+    nuisance = cfg.data.frames.nuisance.tint
+
+    def draw(transform, episode, step):
+        tint = transform.transforms[0].nuisance[0]
+        shown = tint(torch.zeros(*episode.shape, 1, 1, 3, dtype=torch.uint8), episode, step)
+        displays = {"native": [tint], "tint_removed": [Limit(tint.levels)]}
+        return displays, shown[:, :, 0, 0].float() - tint.levels
+
+    views = read(run_dir, checkpoint, cfg, data_root, draw, device)
+    result = {"flicker": nuisance.flicker, "levels": nuisance.levels, "displays": views}
     (output_dir / "tint.json").write_text(json.dumps(result, allow_nan=False) + "\n")
     return {"artifacts": {"tint": "tint.json"}}

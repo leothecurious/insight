@@ -19,6 +19,8 @@ For MotionJEPA on scrolling terrain, add `+nuisance=terrain_scrolling +loss.forw
 
 A coloured ground light uses the same strip and the same mask. `+nuisance=ground_light_blinking` swaps each episode's colour with its complement every frame, `+nuisance=ground_light_steady` holds it, and `+loss.forward.mask_terrain_diff=true` hides it from the difference encoder alone.
 
+`dino_ground` holds the texture cells for LeWM, LeWM-Action, LeWM-Pixels and LeWM-Motion at seed 1 and the light cells for LeWM-Motion at seed 2. Its `terrain_readout` and `ground_light_readout` results read runner height, cactus position and the other drawn state at both embedding layers after 19,530 updates, with every model shown the ordinary ground and both versions of its nuisance. They use the same files as `dino_flicker` below.
+
 A faint tint covers the whole image instead. `+nuisance=tint_flicker` flips the sign of each episode's colour offset every frame, `+nuisance=tint_steady` holds it, and `+loss.forward.mask_tint_diff=true` removes it from the difference encoder's input alone.
 
 `dino_flicker` holds these three LeWM-Motion cells at seeds 2 and 3. Its `flicker_readout` result reads runner height, cactus position and the other drawn state at both embedding layers after 19,530 and 39,060 updates, on each model's own display and on the same scenes without the tint. Use ordinary 112 px `dino_train.h5`, `dino_val.h5` and `dino_probe.h5` in `<paths.data>/datasets/`.
