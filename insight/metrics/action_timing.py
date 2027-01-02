@@ -196,7 +196,15 @@ def measure(
 
     run_dir, checkpoint = map(Path, (run_dir, checkpoint))
     decoder_path = run_dir / "decoder" / checkpoint.name
-    files = {"weights": checkpoint, "decoder": decoder_path, "config": run_dir / "config.yaml"}
+    if run_dir.parent.name != "checkpoints" or checkpoint.parent != run_dir:
+        raise ValueError("checkpoint must be in the loader checkpoint layout")
+    files = {
+        "weights": checkpoint,
+        "decoder": decoder_path,
+        "config": run_dir / "config.yaml",
+        "model_sidecar": run_dir / "config.json",
+        "decoder_sidecar": run_dir / "decoder" / "config.json",
+    }
     identity = {key: digest(path) for key, path in files.items()}
     if set(expected) != set(identity) or identity != dict(expected):
         raise ValueError("checkpoint identity mismatch")
