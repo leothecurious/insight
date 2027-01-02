@@ -137,3 +137,5 @@ uv run scripts/study.py reproduce feedback_switching --dry-run
 
 The decoder checkpoint and its configuration are included in result reuse checks. Historical
 records have not been converted to this result format; this command describes fresh runs.
+
+The [fresh development timing measurement](timing_measurement.md) provides matched latent and image feedback paths as a standalone callable. It requires separately verified training-cell and tracking provenance for a result.

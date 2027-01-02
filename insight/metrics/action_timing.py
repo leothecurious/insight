@@ -1,0 +1,254 @@
+"""Forecast signed press timing using aligned latent and decoded feedback paths."""
+
+import numpy as np
+import torch
+
+from insight.envs import dino
+from insight.metrics import reversals
+from insight.metrics.decoded_feedback import _decode, decoded_feedback_rollout
+from insight.metrics.timing_calibration import heights
+
+
+def _encode_images(roller, images):
+    shape = images.shape[:-3]
+    pixels = torch.from_numpy(images.reshape(-1, 1, *images.shape[-3:]))
+    with torch.inference_mode():
+        encoded = np.concatenate(
+            [
+                roller.model.encode({"pixels": x})["emb"].float().cpu().numpy()
+                for x in pixels.split(8)
+            ]
+        )
+    return encoded.reshape(*shape, -1)
+
+
+@torch.inference_mode()
+def forecasts(roller, decoder, head, part):
+    """Return matched height forecasts for an already verified development packet.
+
+    Calibration and packet identity must be checked by the caller before scoring.
+    """
+    actual = reversals.real_press_rows(part, True)
+    np.testing.assert_array_equal(actual[..., dino.DINO_Y], part["height"])
+    truth = part["height"][..., 0] - part["height"][..., 1]
+    interaction = truth[:, ::2, 0] - truth[:, 1::2, 0]
+    if not np.all(interaction[:, 0] * interaction[:, 1] < 0):
+        raise ValueError("timing cases must contain both interaction signs")
+    result = {"real": heights(head, roller.encode(actual))}
+    # Batch layout preserves the registered signed-interaction measurements.
+    path_roller = reversals.Roller(
+        roller.model, roller.transform, roller.normalize, roller.ids, roller.device, 2
+    )
+    paths = {
+        name: []
+        for name in (
+            "native_projector_original",
+            "native_feedback_pixel_endpoint_original",
+            "decoded_feedback_pixel_endpoint_original",
+        )
+    }
+    for i in range(len(part["family"])):
+        steps = part["step"][i].astype(int)
+        jump = part["base"][i].copy()
+        jump[np.arange(3), steps - 1] = 1
+        schedules = np.stack((jump, part["base"][i]), axis=1)[:, :, : steps.max()]
+        own = np.repeat(part["ctx_actions"][i][None], 4, axis=0)
+        plans = np.broadcast_to(schedules.reshape(1, 6, -1), (4, 6, steps.max())).copy()
+        native, _, decoded = decoded_feedback_rollout(
+            roller.model, decoder, path_roller, part["ctx"][i], own, plans
+        )
+        first = _decode(decoder, native[:, :, 3], "cpu", path_roller.batch_size)
+        np.testing.assert_allclose(first, decoded[:, :, 0], atol=1e-5, rtol=0)
+        native = native.reshape(4, 3, 2, native.shape[2], -1)
+        selected = np.stack([native[:, j, :, steps[j] + 2] for j in range(3)], axis=1)
+        image = np.stack([decoded[:, j * 2 : j * 2 + 2, steps[j] - 1] for j in range(3)], axis=1)
+        native_image = _decode(decoder, selected, "cpu", path_roller.batch_size)
+        paths["native_projector_original"].append(heights(head, selected))
+        paths["native_feedback_pixel_endpoint_original"].append(
+            heights(head, _encode_images(roller, native_image))
+        )
+        paths["decoded_feedback_pixel_endpoint_original"].append(
+            heights(head, _encode_images(roller, image))
+        )
+    result.update({k: np.stack(v) for k, v in paths.items()})
+    if any(x.shape != part["height"].shape or not np.isfinite(x).all() for x in result.values()):
+        raise ValueError("invalid timing forecasts")
+    return result
+
+
+def load_cases(path):
+    """Verify the frozen fresh-development packet and replay its simulator labels."""
+    from insight.data import reversals as bank
+    from insight.provenance import digest
+
+    if digest(path) != "7be5c7bc2dcfc6065e1d2588130a3cf1bb715222f7b3b2accad8d18d2bda493b":
+        raise ValueError("incorrect fresh development packet")
+    with np.load(path, allow_pickle=False) as raw:
+        part = dict(raw)
+    ctx = part["ctx"]
+    if ctx.shape != (120, 4, 3, 14) or ctx.dtype != np.float32 or not np.isfinite(ctx).all():
+        raise ValueError("invalid timing contexts")
+    if len(np.unique(part["family"])) != 120 or len(np.unique(part["template"])) != 30:
+        raise ValueError("invalid timing families")
+    env = bank.environment(True)
+    x = torch.from_numpy(ctx)
+    np.testing.assert_array_equal(
+        ctx[..., dino.CEILING], np.broadcast_to(part["ceilings"][..., None], (120, 4, 3))
+    )
+    own = torch.from_numpy(part["ctx_actions"]).repeat_interleave(4, 0)
+    np.testing.assert_array_equal(
+        bank.context(env, x[:, :, 0].reshape(-1, 14), own), x.reshape(-1, 3, 14)
+    )
+    hearts = bank.hearts_of(x)
+    if not ((hearts == hearts[:, 0, 0, None, None]).all() and (hearts > 0).all()):
+        raise ValueError("invalid timing hearts")
+    fresh = torch.empty((120, 4, 3, 3, 14))
+    actions = torch.empty((120, 3, 2), dtype=torch.uint8)
+    height = torch.empty((120, 4, 3, 2))
+    for j in range(3):
+        for step in np.unique(part["step"][:, j]):
+            idx = np.flatnonzero(part["step"][:, j] == step)
+            base = torch.from_numpy(part["base"][idx, j, :step])
+            initial = x[idx].reshape(-1, 3, 14)
+            commands = base.repeat_interleave(4, 0)
+            wait = bank.simulate(env, initial[:, -1], commands)
+            commands[:, -1] = 1
+            press = bank.simulate(env, initial[:, -1], commands)
+            if not torch.equal(wait[:, :-1], press[:, :-1]):
+                raise ValueError("timing branches do not share a prefix")
+            if not (
+                (bank.hearts_of(wait) == bank.hearts_of(initial)[:, :1]).all()
+                and (bank.hearts_of(press) == bank.hearts_of(initial)[:, :1]).all()
+            ):
+                raise ValueError("timing branches change hearts")
+            history = torch.cat([initial, wait], 1)[:, step - 1 : step + 2]
+            a = torch.cat([torch.from_numpy(part["ctx_actions"][idx]), base], 1)[
+                :, step - 1 : step + 1
+            ]
+            if not torch.equal(
+                history, bank.context(env, history[:, 0], a.repeat_interleave(4, 0))
+            ):
+                raise ValueError("fresh timing history differs")
+            fresh[idx, :, j] = history.reshape(-1, 4, 3, 14)
+            actions[idx, j] = a
+            height[idx, :, j] = torch.stack(
+                [press[:, -1, dino.DINO_Y], wait[:, -1, dino.DINO_Y]], -1
+            ).reshape(-1, 4, 2)
+    np.testing.assert_array_equal(height, part["height"])
+    diff = height[..., 0] - height[..., 1]
+    interaction = diff[:, ::2, :] - diff[:, 1::2, :]
+    if not (
+        (interaction[:, 0, 0] * interaction[:, 1, 0] < 0).all()
+        and (interaction[:, :, 0].abs() > bank.ACTS / 2).all()
+        and (diff[:, :, 1] == 0).all()
+        and (diff[:, :, 2] > 0).all()
+        and (interaction[:, :, 2] == 0).all()
+    ):
+        raise ValueError("timing interaction signs or controls differ")
+    for key, value in {"fresh": fresh.numpy(), "fresh_actions": actions.numpy()}.items():
+        np.testing.assert_array_equal(part[key], value)
+    return part
+
+
+def summarize(part, height):
+    """Count both-sign families and calculate the registered balanced RMSE."""
+
+    def interaction(values):
+        effect = values[..., 0, 0] - values[..., 0, 1]
+        return effect[:, ::2] - effect[:, 1::2]
+
+    truth, prediction = interaction(part["height"]), interaction(height)
+    correct = np.sign(prediction) == np.sign(truth)
+    error = (prediction - truth) ** 2
+    return {
+        "both": int(correct.all(axis=1).sum()),
+        "rmse": float(
+            np.mean([np.sqrt(error[truth > 0].mean()), np.sqrt(error[truth < 0].mean())])
+        ),
+    }
+
+
+def measure(
+    *,
+    run_dir,
+    checkpoint,
+    data_root,
+    cases,
+    indices,
+    coupled,
+    replay,
+    expected,
+    features=None,
+    feature_receipt=None,
+    feature_receipt_sha256=None,
+):
+    """Measure a hash-identified checkpoint on the fixed fresh development packet.
+
+    The caller supplies the expected weight, decoder and configuration digests and
+    persists the returned arrays with its own training-cell and run provenance.
+    """
+    from pathlib import Path
+
+    import stable_worldmodel as swm
+
+    from insight.metrics import timing_calibration as calibration
+    from insight.provenance import digest
+
+    run_dir, checkpoint = map(Path, (run_dir, checkpoint))
+    decoder_path = run_dir / "decoder" / checkpoint.name
+    files = {"weights": checkpoint, "decoder": decoder_path, "config": run_dir / "config.yaml"}
+    identity = {key: digest(path) for key, path in files.items()}
+    if set(expected) != set(identity) or identity != dict(expected):
+        raise ValueError("checkpoint identity mismatch")
+    part = load_cases(cases)
+    roller, head, ordinary_r2, readout_files = calibration.prepare(run_dir, checkpoint, data_root)
+    supplied = (
+        features is not None,
+        feature_receipt is not None,
+        feature_receipt_sha256 is not None,
+    )
+    if any(supplied) and not all(supplied):
+        raise ValueError("feature export requires its receipt and expected checksum")
+    if all(supplied):
+        head, ordinary_r2 = calibration.frozen_head(
+            features,
+            feature_receipt,
+            weights=identity["weights"],
+            config=identity["config"],
+            receipt_sha256=feature_receipt_sha256,
+        )
+    inputs = calibration.starts(indices, coupled, replay, readout_files)
+    gate, calibration_arrays = calibration.calibrate(roller, head, ordinary_r2, inputs)
+    info = {
+        **identity,
+        "head": reversals.head_identity(head),
+        "inputs": {
+            "cases": digest(cases),
+            "indices": digest(indices),
+            "coupled": digest(coupled),
+            "replay": digest(replay),
+            "fit": digest(readout_files[0]),
+            "held": digest(readout_files[1]),
+        },
+        "gate": gate,
+        "scores": {},
+    }
+    if all(supplied):
+        info["inputs"].update(features=digest(features), feature_receipt=digest(feature_receipt))
+    if not gate["eligible"]:
+        return info, calibration_arrays, None
+    decoder = (
+        swm.wm.utils.load_pretrained(
+            f"{run_dir.name}/decoder/{checkpoint.name}", cache_dir=str(run_dir.parent.parent)
+        )
+        .cpu()
+        .eval()
+        .requires_grad_(False)
+    )
+    values = forecasts(roller, decoder, head, part)
+    info["scores"] = {key: summarize(part, value) for key, value in values.items()}
+    arrays = {
+        f"case_{key}": part[key] for key in ("family", "template", "step", "ceilings", "height")
+    }
+    arrays.update(values)
+    return info, calibration_arrays, arrays
