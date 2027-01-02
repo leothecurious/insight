@@ -102,6 +102,8 @@ and analysis.
 - [`dino_idm_gain`](../configs/study/dino_lamp.yaml) — inverse-dynamics gains in lamp-off height R² under replay versus command lamps ([analysis](../insight/analysis/dino_idm_gain.py)).
 - [`sigreg_sensitivity`](../configs/study/dino_lamp_extensions.yaml) — the same gain contrast at SIGReg weight 2.0, in R² ([analysis](../insight/analysis/dino_idm_gain.py)).
 - [`inverse_view`](../configs/study/dino_lamp.yaml) — lamp-off R² of five physical variables when only the inverse head sees the replayed lamp ([analysis](../insight/analysis/lamp_readout.py)).
+- [`inverse_view_matched`](../configs/study/dino_lamp.yaml) — matched second-pass inverse views alone; the earlier single-pass references remain in `inverse_view`.
+  Preview with `uv run scripts/study.py reproduce inverse_view_matched --dry-run`. To measure completed fits, run `uv run scripts/study.py measure inverse_view_matched --data-root DATA --runs-root RUNS --records RECORDS`; reuse requires compatible training proofs, checkpoints and inputs. Analysis replay requires a matching checksummed archive. `reproduce` trains missing fits.
 - [`inverse_loss_swap`](../configs/study/dino_lamp.yaml) — validation inverse-dynamics error with the trained lamp on screen and with the other one ([analysis](../insight/analysis/lamp_inverse_loss.py)).
 - [`sigreg_readout`](../configs/study/dino_lamp_extensions.yaml) — the same readouts at SIGReg weight 2.0 ([analysis](../insight/analysis/lamp_readout.py)).
 - [`grounded_gain`](../configs/study/dino_lamp_extensions.yaml) — grounded minus original IDM height R² under each lamp ([analysis](../insight/analysis/dino_grounded_gain.py)).
