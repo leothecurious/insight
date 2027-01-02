@@ -63,3 +63,21 @@ def test_command_recovery_uses_preceding_block():
     result = score(features, targets, action, valid, train)
     assert all(row["linear"] == pytest.approx(1.0) for row in result["commands"])
     assert all(row["shuffled"] < 0.5 for row in result["commands"])
+
+
+def test_synchronized_blank_layer_mismatch_is_rejected(tmp_path):
+    records = {}
+    for arm, cell in CELLS.items():
+        native = arm.split("_")[-1]
+        displays = {
+            display: {
+                layer: {"pixels_sha256": (layer if display == "blank" else native)}
+                for layer in LAYERS
+            }
+            for display in ("native", "blank")
+        }
+        path = tmp_path / f"{arm}.json"
+        path.write_text(json.dumps({"native": native, "rows_sha256": "same", "displays": displays}))
+        records[cell] = {3072: {"final": {"artifacts": {"score": path}}}}
+    with pytest.raises(ValueError, match="blank layer frames"):
+        analyze(records=records)

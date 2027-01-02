@@ -28,6 +28,11 @@ def analyze(*, records):
         if item["rows_sha256"] != ref["rows_sha256"]:
             raise ValueError("indicator rows differ")
         for layer in LAYERS:
+            if (
+                item["displays"]["blank"][layer]["pixels_sha256"]
+                != item["displays"]["blank"][LAYERS[0]]["pixels_sha256"]
+            ):
+                raise ValueError("blank layer frames differ")
             native_ref = scores[f"plain_{arm.split('_')[-1]}"]
             if (
                 item["displays"]["native"][layer]["pixels_sha256"]

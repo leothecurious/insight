@@ -104,7 +104,7 @@ def measure(*, run_dir, checkpoint, data_root, output_dir, device="cuda"):
         }
     )
     model = (
-        swm.wm.utils.load_pretrained(str(checkpoint), cache_dir=str(Path(run_dir).parent))
+        swm.wm.utils.load_pretrained(str(checkpoint), cache_dir=str(Path(run_dir).parent.parent))
         .to(device)
         .eval()
         .requires_grad_(False)
