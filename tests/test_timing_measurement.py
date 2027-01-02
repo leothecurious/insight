@@ -1,8 +1,10 @@
 """Protect signed interaction scoring against zero effects."""
 
 import numpy as np
+import pytest
 
-from insight.metrics.action_timing import summarize
+from insight.metrics.action_timing import measure, summarize
+from insight.provenance import digest
 
 
 def test_strict_sign_and_balanced_error():
@@ -16,11 +18,6 @@ def test_strict_sign_and_balanced_error():
 
 
 def test_checkpoint_sidecars_are_bound(tmp_path):
-    import pytest
-
-    from insight.metrics.action_timing import measure
-    from insight.provenance import digest
-
     run = tmp_path / "checkpoints" / "run"
     decoder = run / "decoder"
     decoder.mkdir(parents=True)
@@ -45,4 +42,7 @@ def test_checkpoint_sidecars_are_bound(tmp_path):
             coupled=tmp_path,
             replay=tmp_path,
             expected=expected,
+            output_dir=tmp_path / "record",
+            source="test",
+            script="test",
         )

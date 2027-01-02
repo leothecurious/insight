@@ -1,5 +1,7 @@
 """Forecast signed press timing using aligned latent and decoded feedback paths."""
 
+import argparse
+import json
 from pathlib import Path
 
 import numpy as np
@@ -175,6 +177,29 @@ def summarize(part, height):
     }
 
 
+def write_record(output_dir, info, source, script, calibration_arrays, arrays):
+    """Write one fit's development record; the folder name is the fit identifier."""
+    record = {
+        **info,
+        "fit": output_dir.name,
+        "split": "development",
+        "device": "cpu",
+        "source": source,
+        "script": script,
+        "cases": CASE_SHA256,
+        "packets": ["new"],
+        "families": 120,
+        "scores": {"new": info["scores"]},
+    }
+    output_dir.mkdir(parents=True)
+    (output_dir / "result.json").write_text(json.dumps(record, indent=2, allow_nan=False) + "\n")
+    np.savez_compressed(output_dir / "calibration.npz", **calibration_arrays)
+    if arrays is not None:
+        np.savez_compressed(output_dir / "new.npz", **arrays)
+    ledger = "".join(f"{digest(p)}  {p.name}\n" for p in sorted(output_dir.iterdir()))
+    (output_dir / "complete.sha256").write_text(ledger)
+
+
 def measure(
     *,
     run_dir,
@@ -185,6 +210,9 @@ def measure(
     coupled,
     replay,
     expected,
+    output_dir,
+    source,
+    script,
     features=None,
     feature_receipt=None,
     feature_receipt_sha256=None,
@@ -192,9 +220,9 @@ def measure(
     """Measure a hash-identified checkpoint on the fixed fresh development packet.
 
     The caller supplies the expected weight, decoder and configuration digests and
-    persists the returned arrays with its own training-cell and run provenance.
+    verifies the training cell, ``source`` revision and ``script`` identity.
     """
-    run_dir, checkpoint = map(Path, (run_dir, checkpoint))
+    run_dir, checkpoint, output_dir = map(Path, (run_dir, checkpoint, output_dir))
     decoder_path = run_dir / "decoder" / checkpoint.name
     if run_dir.parent.name != "checkpoints" or checkpoint.parent != run_dir:
         raise ValueError("checkpoint must be in the loader checkpoint layout")
@@ -208,6 +236,8 @@ def measure(
     identity = {key: digest(path) for key, path in files.items()}
     if set(expected) != set(identity) or identity != dict(expected):
         raise ValueError("checkpoint identity mismatch")
+    if output_dir.exists():
+        raise ValueError("timing record already exists")
     part = load_cases(cases)
     roller, head, ordinary_r2, readout_files = calibration.prepare(run_dir, checkpoint, data_root)
     supplied = (
@@ -243,20 +273,32 @@ def measure(
     }
     if all(supplied):
         info["inputs"].update(features=digest(features), feature_receipt=digest(feature_receipt))
-    if not gate["eligible"]:
-        return info, calibration_arrays, None
-    decoder = (
-        swm.wm.utils.load_pretrained(
-            f"{run_dir.name}/decoder/{checkpoint.name}", cache_dir=str(run_dir.parent.parent)
+    arrays = None
+    if gate["eligible"]:
+        decoder = (
+            swm.wm.utils.load_pretrained(
+                f"{run_dir.name}/decoder/{checkpoint.name}", cache_dir=str(run_dir.parent.parent)
+            )
+            .cpu()
+            .eval()
+            .requires_grad_(False)
         )
-        .cpu()
-        .eval()
-        .requires_grad_(False)
-    )
-    values = forecasts(roller, decoder, head, part)
-    info["scores"] = {key: summarize(part, value) for key, value in values.items()}
-    arrays = {
-        f"case_{key}": part[key] for key in ("family", "template", "step", "ceilings", "height")
-    }
-    arrays.update(values)
+        values = forecasts(roller, decoder, head, part)
+        info["scores"] = {key: summarize(part, value) for key, value in values.items()}
+        arrays = {f"case_{key}": part[key] for key in CASE_FIELDS}
+        arrays.update(values)
+    write_record(output_dir, info, source, script, calibration_arrays, arrays)
     return info, calibration_arrays, arrays
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("request", type=Path, help="JSON file of measure's arguments")
+    request = json.loads(parser.parse_args().request.read_text())
+    torch.set_num_threads(1)
+    torch.set_num_interop_threads(1)
+    measure(**request)
+
+
+if __name__ == "__main__":
+    main()
