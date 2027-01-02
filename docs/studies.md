@@ -210,5 +210,6 @@ is resized to reserve the panel, so it remains visible without overlaying the en
 Replay rotates episodes within the same split, observation step and training-clip multiplicity.
 This preserves the distribution of displayed blocks over training clips while keeping each row's
 view fixed across windows. The donor may change between consecutive blocks when membership of a
-group changes; successive independent commands remain independent under this selection. The
+group changes, so replay can change temporal continuity of correlated commands. If source commands
+are IID independently of episode lengths, successive displayed blocks remain independent. The
 original state rows and commands are unchanged.
