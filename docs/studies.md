@@ -198,3 +198,17 @@ LeWM-Motion and image-versus-latent comparisons, and input identities. Intervals
 receipts from failed gates, and `replay_complete` requires all 17 eligible fits to have
 scored rollout paths and all registered comparisons to be available.
 Full study measurement and training-cell binding are not available through this analysis.
+
+## TwoRoom command indicator
+
+`tworoom_door_indicator` crosses LeWM and paired inverse dynamics with coupled or replayed
+command indicators on the randomized-door pilot data. The five oldest-to-newest command pairs
+appear as two rows of grayscale patches below a 96-pixel scene; each coordinate maps −1 to 1
+onto intensities 1 to 255. Missing commands before the episode starts are black. The full scene
+is resized to reserve the panel, so it remains visible without overlaying the environment.
+
+Replay rotates episodes within the same split, observation step and training-clip multiplicity.
+This preserves the distribution of displayed blocks over training clips while keeping each row's
+view fixed across windows. The donor may change between consecutive blocks when membership of a
+group changes; successive independent commands remain independent under this selection. The
+original state rows and commands are unchanged.
