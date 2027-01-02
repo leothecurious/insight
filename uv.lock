@@ -797,7 +797,7 @@ requires-dist = [
     { name = "joblib", specifier = ">=1.6.0" },
     { name = "pillow", specifier = ">=12.3.0" },
     { name = "scikit-learn", specifier = ">=1.7" },
-    { name = "stable-envs", extras = ["pusht", "navigation"], git = "https://github.com/galilai-group/stable-envs?rev=e2715139fd5e581f57f20cd0d2393b539351d37d" },
+    { name = "stable-envs", extras = ["pusht", "navigation"], git = "https://github.com/galilai-group/stable-envs?rev=91d3f66db0eea7b90265d702951c604a9805f279" },
     { name = "stable-pretraining", specifier = "==0.1.8" },
     { name = "stable-worldmodel", extras = ["train", "format"], git = "https://github.com/galilai-group/stable-worldmodel?rev=21446f1ede6d5284e981bd7b47f432b994e6d812" },
     { name = "torch", specifier = "==2.11.0" },
@@ -2168,7 +2168,7 @@ wheels = [
 [[package]]
 name = "stable-envs"
 version = "0.1.0"
-source = { git = "https://github.com/galilai-group/stable-envs?rev=e2715139fd5e581f57f20cd0d2393b539351d37d#e2715139fd5e581f57f20cd0d2393b539351d37d" }
+source = { git = "https://github.com/galilai-group/stable-envs?rev=91d3f66db0eea7b90265d702951c604a9805f279#91d3f66db0eea7b90265d702951c604a9805f279" }
 dependencies = [
     { name = "gymnasium" },
     { name = "jax" },
