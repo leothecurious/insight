@@ -1,7 +1,6 @@
 """Frozen TwoRoom motion-head swaps on disjoint pairs of validation episodes."""
 
 import argparse
-import hashlib
 import json
 import resource
 import time
@@ -10,22 +9,17 @@ from pathlib import Path
 import numpy as np
 import torch
 from omegaconf import OmegaConf
-from stable_pretraining.data import dataset_stats, gpu_transforms
 from stable_worldmodel.wm.utils import load_pretrained
 
 from insight.data.build import build
 from insight.losses.motionjepa import _difference_embeddings
-from insight.provenance import dataset_hashes, revision, source_digest
-
-
-def digest(path):
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+from insight.provenance import dataset_hashes, digest, revision, source_digest
 
 
 def load(run, cfg):
     models, hashes = {}, {"config.yaml": digest(run / "config.yaml")}
     for name in ("model", "diff_encoder", "diff_projector", "diff_predictor"):
-        path = run / ("" if name == "model" else name) / f"{cfg.series}_epoch_10.pt"
+        path = (run / ("" if name == "model" else name) / f"{cfg.series}_epoch_10.pt").resolve()
         models[name] = load_pretrained(str(path), cache_dir=str(run.parent.parent)).eval()
         assert all(not module.training for module in models[name].modules())
         hashes[name] = digest(path)
@@ -57,11 +51,11 @@ def views(batch, transform, check):
     frames = transform.transforms[0]
     wood, bob = frames.nuisance
     _, steady = frames.steady
-    norm = gpu_transforms.GPUNormalize(**dataset_stats.ImageNet, source="pixels", target="pixels")
+    main_norm, steady_norm = transform.transforms[1:3]
 
-    def pixels(rgb):
+    def pixels(rgb, key, norm):
         x = rgb.permute(0, 1, 4, 2, 3).float().div_(255)
-        return norm({"pixels": x})["pixels"]
+        return norm({key: x})[key]
 
     scene = frames.draw(batch, overlays=[])
     ep, step = batch["ep_idx"], batch["step_idx"]
@@ -72,8 +66,8 @@ def views(batch, transform, check):
         ("both_nuisances", partner(ep), partner(ep), partner(step)),
     ):
         base = wood(scene, wood_ep, step)
-        main = pixels(bob(base, camera_ep, camera_step))
-        stable = pixels(steady(base, camera_ep, camera_step))
+        main = pixels(bob(base, camera_ep, camera_step), "pixels", main_norm)
+        stable = pixels(steady(base, camera_ep, camera_step), "difference_pixels", steady_norm)
         if check and name in ("native", "both_nuisances"):
             ref = dict(batch)
             if name == "both_nuisances":
@@ -103,6 +97,7 @@ def summarize(all_views):
     v = centered.square().mean()
     sv = torch.linalg.svdvals(centered.flatten(0, 1))
     p = sv.square() / sv.square().sum()
+    p = p[p > 0]
     out = {
         "target_variance": v.item(),
         "target_effective_rank": float((-(p * p.log()).sum()).exp()),
@@ -127,6 +122,7 @@ def main():
     parser = argparse.ArgumentParser()
     for k in ("bob", "steady", "output"):
         parser.add_argument("--" + k, type=Path, required=True)
+    parser.add_argument("--receipt", type=Path, required=True)
     parser.add_argument("--windows", type=int, choices=(8, 128), required=True)
     parser.add_argument("--seed", type=int, choices=(3072, 1, 2), required=True)
     args = parser.parse_args()
@@ -136,7 +132,10 @@ def main():
     torch.set_num_threads(1)
     torch.set_num_interop_threads(1)
     torch.manual_seed(20270101)
-    runs = {"bob": args.bob, "steady": args.steady}
+    runs = {"bob": args.bob.resolve(), "steady": args.steady.resolve()}
+    receipt = json.loads(args.receipt.read_text())
+    if receipt["seed"] != args.seed:
+        raise ValueError("receipt seed mismatch")
     cfg = {k: OmegaConf.load(v / "config.yaml") for k, v in runs.items()}
     assert cfg["bob"].seed == cfg["steady"].seed == args.seed
     for arm, c in cfg.items():
@@ -169,7 +168,31 @@ def main():
     }
     nets = {}
     for arm, path in runs.items():
+        if args.seed in (1, 2):
+            expected = f"{cfg[arm].series}_epoch_10.pt"
+            if (path / "final_checkpoint.txt").read_text().strip() != expected:
+                raise ValueError("final checkpoint mismatch")
+            if not all((path / marker).is_file() for marker in ("plan_25.ok", "plan_50.ok")):
+                raise ValueError("missing completion markers")
+            entries = [
+                line.split(maxsplit=1)
+                for line in (path / "weights.sha256").read_text().splitlines()
+            ]
+            names = {
+                expected,
+                *(
+                    f"{module}/{expected}"
+                    for module in ("diff_encoder", "diff_projector", "diff_predictor")
+                ),
+            }
+            if len(entries) != 4 or {name.lstrip("*") for _, name in entries} != names:
+                raise ValueError("checkpoint manifest mismatch")
+            for expected_hash, name in entries:
+                if digest(path / name.lstrip("*")) != expected_hash:
+                    raise ValueError("checkpoint hash mismatch")
         nets[arm], hashes = load(path, cfg[arm])
+        if receipt["runs"][arm]["sha256"] != hashes:
+            raise ValueError("historical receipt mismatch")
         info["runs"][arm] = {"name": path.name, "sha256": hashes}
     print("ready", round(time.monotonic() - t0, 2), flush=True)
     results = {k: {} for k in runs}

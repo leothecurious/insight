@@ -32,6 +32,10 @@ def analyze(raw):
             raise ValueError("joint donor mismatch")
         h, d = native[:, 0], native[:, 1]
         variance = d.var(axis=0).mean()
+        singular = np.linalg.svd((d - d.mean(axis=0)).reshape(-1, d.shape[-1]), compute_uv=False)
+        spectrum = singular**2 / (singular**2).sum()
+        spectrum = spectrum[spectrum > 0]
+        effective_rank = float(np.exp(-(spectrum * np.log(spectrum)).sum()))
         targets = d.reshape(pairs, 2, -1)
         boot_v = draws @ (targets**2).mean((1, 2)) - ((draws @ targets.mean(1)) ** 2).mean(1)
         if variance <= 0 or (boot_v <= 0).any():
@@ -52,6 +56,7 @@ def analyze(raw):
         contrast = errors["both_nuisances"] - errors["path"]
         result["runs"][arm] = {
             "target_variance": float(variance),
+            "target_effective_rank": effective_rank,
             "swaps": scores,
             "pairs_higher_error_swapping_nuisances_than_path": int((contrast > 0).sum()),
             "path_swap_skill_minus_nuisance_swap_skill": float(contrast.mean() / variance),
@@ -80,6 +85,7 @@ def write_tables(name, analysis, output):
             "arm": arm,
             "seed": analysis["measurement"]["seed"],
             "target_variance": run["target_variance"],
+            "target_effective_rank": run["target_effective_rank"],
             "pairs_higher_error_swapping_nuisances_than_path": run[
                 "pairs_higher_error_swapping_nuisances_than_path"
             ],

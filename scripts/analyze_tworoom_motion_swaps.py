@@ -1,13 +1,13 @@
 """Analyze the arrays emitted by tworoom_motion_swaps.py."""
 
 import argparse
-import hashlib
 import json
 from pathlib import Path
 
 import numpy as np
 
 from insight.analysis.tworoom_motion_swaps import analyze, write_tables
+from insight.provenance import digest
 
 
 def main():
@@ -17,7 +17,7 @@ def main():
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=False)
     receipt = json.loads(args.input.with_suffix(".json").read_text())
-    raw_sha256 = hashlib.sha256(args.input.read_bytes()).hexdigest()
+    raw_sha256 = digest(args.input)
     if receipt["raw_sha256"] != raw_sha256:
         raise ValueError("measurement array hash mismatch")
     with np.load(args.input, allow_pickle=False) as raw:
