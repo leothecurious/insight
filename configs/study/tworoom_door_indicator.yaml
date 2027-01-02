@@ -24,7 +24,7 @@ cells:
     intent: Add inverse dynamics.
 
 results:
-  tworoom_indicator_scoring:
+  tworoom_indicator_scoring: &indicator_scoring
     cells: [lewm_tworoom_indicator_replay, lewm_tworoom_indicator_coupled, lewm_idm_tworoom_indicator_replay, lewm_idm_tworoom_indicator_coupled]
     seeds: [3072]
     checkpoints: {final: final}
@@ -33,3 +33,7 @@ results:
     preflight: {_target_: insight.metrics.indicator_scoring.preflight, _partial_: true}
     measurement: {_target_: insight.metrics.indicator_scoring.measure, _partial_: true}
     analysis: {_target_: insight.analysis.indicator_scoring.analyze, _partial_: true}
+
+  tworoom_indicator_repeat:
+    <<: *indicator_scoring
+    seeds: [1]

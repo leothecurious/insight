@@ -17,7 +17,10 @@ from insight.metrics.probes import fit_probe
 from insight.provenance import digest
 
 DATA_SHA = "6b106e2da328e3dab128c666b4114f4e45d56f2f027c6137c5f694f7b5ee94bd"
-WINDOWS_SHA = "6d45ac3ce3573729b0a2f00222be7ffdd5330c09dbc2084af97f3271e2e788ad"
+WINDOWS_SHA = {
+    3072: "6d45ac3ce3573729b0a2f00222be7ffdd5330c09dbc2084af97f3271e2e788ad",
+    1: "307d1af6ff66a5a2abc5e5cc6ffa9df9cc9d81eb07b0c75fe63f83fea25ce5f9",
+}
 
 
 def preflight(data_root, *, preview=False):
@@ -86,7 +89,7 @@ def measure(*, run_dir, checkpoint, data_root, output_dir, device="cuda"):
     preflight(data_root)
     cfg = OmegaConf.load(Path(run_dir) / "config.yaml")
     native = cfg.data.frames.command_indicator
-    if native not in ("coupled", "replay") or cfg.seed != 3072:
+    if native not in ("coupled", "replay") or cfg.seed not in WINDOWS_SHA:
         raise ValueError("unexpected indicator fit")
     cfg.data.dataset.cache_dir = str(data_root)
     window = OmegaConf.create(
@@ -119,7 +122,7 @@ def measure(*, run_dir, checkpoint, data_root, output_dir, device="cuda"):
             train, val, columns, cfg.data.measure, window, 0
         )
         windows = [ds.windows for ds in loader.dataset.datasets]
-        if hashlib.sha256(json.dumps(windows).encode()).hexdigest() != WINDOWS_SHA:
+        if hashlib.sha256(json.dumps(windows).encode()).hexdigest() != WINDOWS_SHA[cfg.seed]:
             raise ValueError("window sampling differs from registration")
         data.split_identity(loader, cfg.data.ids.episode)
         for layer in ("projector", "backbone_cls"):

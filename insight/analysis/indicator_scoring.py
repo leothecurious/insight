@@ -15,11 +15,15 @@ TARGETS = ("agent_x", "agent_y", "door_center")
 def analyze(*, records):
     if set(records) != set(CELLS.values()):
         raise ValueError("expected four indicator cells")
+    seeds = set(records[next(iter(CELLS.values()))])
+    if len(seeds) != 1 or not seeds <= {1, 3072}:
+        raise ValueError("expected one supported seed")
+    seed = next(iter(seeds))
     scores = {}
     for arm, cell in CELLS.items():
-        if set(records[cell]) != {3072} or set(records[cell][3072]) != {"final"}:
-            raise ValueError("expected seed 3072 final checkpoint")
-        item = json.loads(Path(records[cell][3072]["final"]["artifacts"]["score"]).read_text())
+        if set(records[cell]) != {seed} or set(records[cell][seed]) != {"final"}:
+            raise ValueError("expected matching seed final checkpoints")
+        item = json.loads(Path(records[cell][seed]["final"]["artifacts"]["score"]).read_text())
         if item["native"] != arm.split("_")[-1] or set(item["displays"]) != {"native", "blank"}:
             raise ValueError("incorrect indicator display")
         scores[arm] = item
