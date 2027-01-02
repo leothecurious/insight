@@ -178,6 +178,22 @@ uv run scripts/study.py reproduce feedback_switching --dry-run
 The decoder checkpoint and its configuration are included in result reuse checks. Historical
 records have not been converted to this result format; this command describes fresh runs.
 
+## TwoRoom command indicator
+
+`tworoom_door_indicator` crosses LeWM and paired inverse dynamics with coupled or replayed
+command indicators on the randomized-door pilot data. The five oldest-to-newest command pairs
+appear as two rows of grayscale patches below a 96-pixel scene; each coordinate maps −1 to 1
+onto intensities 1 to 255. Missing commands before the episode starts are black. The full scene
+is resized to reserve the panel, so it remains visible without overlaying the environment.
+
+Replay pairs episodes by a seeded, split-local random derangement within equal episode lengths.
+For unmatched lengths, the donor can change by step to preserve the distribution of displayed blocks
+over training clips. Every row retains its view across windows. Replay can therefore change temporal
+continuity for those exceptional episodes. The original state rows and commands are unchanged.
+
+Set `command_indicator=off` in measurement or evaluation to keep the 96-pixel scene and render a
+blank panel. Planning requires this explicit setting; active indicators need a dataset command source.
+
 ## Dino · Fresh development timing records
 
 The saved fresh timing analysis accepts the frozen 120-family case packet and completed
@@ -198,19 +214,3 @@ LeWM-Motion and image-versus-latent comparisons, and input identities. Intervals
 receipts from failed gates, and `replay_complete` requires all 17 eligible fits to have
 scored rollout paths and all registered comparisons to be available.
 Full study measurement and training-cell binding are not available through this analysis.
-
-## TwoRoom command indicator
-
-`tworoom_door_indicator` crosses LeWM and paired inverse dynamics with coupled or replayed
-command indicators on the randomized-door pilot data. The five oldest-to-newest command pairs
-appear as two rows of grayscale patches below a 96-pixel scene; each coordinate maps −1 to 1
-onto intensities 1 to 255. Missing commands before the episode starts are black. The full scene
-is resized to reserve the panel, so it remains visible without overlaying the environment.
-
-Replay pairs episodes by a seeded, split-local random derangement within equal episode lengths.
-For unmatched lengths, the donor can change by step to preserve the distribution of displayed blocks
-over training clips. Every row retains its view across windows. Replay can therefore change temporal
-continuity for those exceptional episodes. The original state rows and commands are unchanged.
-
-Set `command_indicator=off` in measurement or evaluation to keep the 96-pixel scene and render a
-blank panel. Planning requires this explicit setting; active indicators need a dataset command source.

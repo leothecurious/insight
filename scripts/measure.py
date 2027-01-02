@@ -553,7 +553,10 @@ def run(cfg):
                 {f"{cfg.summary}/{name}": value for name, value in metrics.items()}
             )
         else:
-            api_run.summary.update({f"measure/{stem}": metrics})
+            summary_key = f"measure/{stem}"
+            if cfg.command_indicator == "off":
+                summary_key += "_indicator_off"
+            api_run.summary.update({summary_key: metrics})
 
     # Written last, so a record in the file means the W&B summary was sent too.
     append_record(run_dir / cfg.results, record)
