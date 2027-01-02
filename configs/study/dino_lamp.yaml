@@ -166,9 +166,17 @@ results:
     seeds: [2, 3, 4]
     checkpoints: {final: final}
     train_overrides: [num_workers=4]
-    preflight: ${results.dino_idm_gain.preflight}
+    preflight:
+      _target_: insight.metrics.dino_idm_gain.preflight
+      _partial_: true
+      inputs: ${..measurement.inputs}
     training_inputs: ${results.dino_idm_gain.training_inputs}
-    measurement: ${results.inverse_view.measurement}
+    measurement:
+      _target_: insight.metrics.lamp_readout.measure
+      _partial_: true
+      inputs: {replay: '${results.dino_idm_gain.measurement.inputs.replay}'}
+      input_lamp: replay
+      windows_sha256: ${results.dino_idm_gain.measurement.windows_sha256}
     analysis:
       _target_: insight.analysis.lamp_readout.analyze
       _partial_: true

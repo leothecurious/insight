@@ -21,14 +21,24 @@ TARGETS = [
 ]
 
 
-def measure(*, run_dir, checkpoint, data_root, output_dir, inputs, windows_sha256, device="cuda"):
+def measure(
+    *,
+    run_dir,
+    checkpoint,
+    data_root,
+    output_dir,
+    inputs,
+    windows_sha256,
+    input_lamp=None,
+    device="cuda",
+):
     """Score both embedding layers with real and shuffled labels.
 
     ``inputs`` maps each training lamp to the SHA-256 of its fit and held files. The reader fits on
     4,000 episodes, selects each target's pass on 1,000 and is scored on 1,000 others.
     """
     cfg = OmegaConf.load(run_dir / "config.yaml")
-    lamp = cfg.data.frames.kwargs.lamp
+    lamp = input_lamp or cfg.data.frames.kwargs.lamp
     if lamp not in inputs:
         raise ValueError(f"unsupported training lamp: {lamp}")
     preflight(data_root, inputs={lamp: inputs[lamp]})
