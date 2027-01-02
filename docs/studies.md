@@ -198,3 +198,11 @@ LeWM-Motion and image-versus-latent comparisons, and input identities. Intervals
 receipts from failed gates, and `replay_complete` requires all 17 eligible fits to have
 scored rollout paths and all registered comparisons to be available.
 Full study measurement and training-cell binding are not available through this analysis.
+
+## TwoRoom · Randomized doorway objectives
+
+`tworoom_random_door` compares the Motion pilot with selected LeWM, LeWM-Action and LeWM-Pixels recipes on the same recorded trajectories and seed 3072. LeWM uses SIGReg weight 0.09; LeWM-Action adds paired standardized inverse dynamics at weight 0.25. LeWM-Pixels uses SIGReg weight 0, latent weight 1 and pixel weight 10. Preview a recipe with:
+
+```bash
+uv run scripts/study.py run tworoom_random_door cell=lewm_tworoom_random_door_idm025 --dry-run
+```

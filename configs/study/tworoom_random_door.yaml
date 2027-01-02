@@ -5,3 +5,21 @@ cells:
     intent: Test feasibility with episode-specific door centers.
     overrides: []
     recipe: []
+  lewm_tworoom_random_door:
+    experiment: tworoom_random_door/motion
+    intent: Compare the selected LeWM recipe with the Motion pilot.
+    comparator: motion_tworoom_random_door
+    overrides: []
+    recipe: [loss=lewm]
+  lewm_tworoom_random_door_idm025:
+    experiment: tworoom_random_door/motion
+    intent: Add paired inverse dynamics to LeWM.
+    comparator: lewm_tworoom_random_door
+    overrides: []
+    recipe: [loss=inverse_dynamics, loss.forward.sigreg_weight=0.09, loss.forward.inverse_weight=0.25]
+  lewm_tworoom_random_door_pixels:
+    experiment: tworoom_random_door/motion
+    intent: Compare the selected observation-grounded recipe with LeWM.
+    comparator: lewm_tworoom_random_door
+    overrides: []
+    recipe: [loss=lewm_future_pixels, loss.forward.sigreg_weight=0.0, loss.forward.beta=10, loss.forward.latent_weight=1.0]
