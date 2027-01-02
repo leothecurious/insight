@@ -143,3 +143,5 @@ uv run scripts/study.py reproduce feedback_switching --dry-run
 
 The decoder checkpoint and its configuration are included in result reuse checks. Historical
 records have not been converted to this result format; this command describes fresh runs.
+
+For door-aware data, `uv run scripts/collect_tworoom_expert.py datasets/doors.h5 --episodes 10000 --steps 100 --seed 3072` records the pinned stable-worldmodel expert in native Gym. It samples opposite-room starts and goals in both directions and an independent door center per episode. The state-only rows include goals and episode seeds; the adjacent provenance file records the collection settings. This policy observes door geometry, so its actions may reveal that geometry.
