@@ -12,7 +12,7 @@ from insight.data import reversals as bank
 from insight.envs import dino
 from insight.metrics import reversals
 from insight.metrics import timing_calibration as calibration
-from insight.metrics.decoded_feedback import _decode, _encode, decoded_feedback_rollout
+from insight.metrics.decoded_feedback import _decode, _encode_chunks, decoded_feedback_rollout
 from insight.provenance import digest
 
 CASE_SHA256 = "7be5c7bc2dcfc6065e1d2588130a3cf1bb715222f7b3b2accad8d18d2bda493b"
@@ -63,6 +63,11 @@ def load_packet(path, fields=None):
     return cases
 
 
+def _encode_images(model, images):
+    pixels = torch.from_numpy(images.reshape(-1, 1, *images.shape[-3:]))
+    return _encode_chunks(model, pixels).reshape(*images.shape[:-3], -1)
+
+
 @torch.inference_mode()
 def forecasts(roller, decoder, head, part):
     """Return matched height forecasts for an already verified development packet.
@@ -95,8 +100,10 @@ def forecasts(roller, decoder, head, part):
         image = np.stack([decoded[:, j * 2 : j * 2 + 2, steps[j] - 1] for j in range(3)], axis=1)
         native_image = _decode(decoder, selected, "cpu", path_roller.batch_size)
         paths[LATENT].append(calibration.heights(head, selected))
-        paths[ENDPOINT].append(calibration.heights(head, _encode(roller.model, native_image)))
-        paths[IMAGE].append(calibration.heights(head, _encode(roller.model, image)))
+        paths[ENDPOINT].append(
+            calibration.heights(head, _encode_images(roller.model, native_image))
+        )
+        paths[IMAGE].append(calibration.heights(head, _encode_images(roller.model, image)))
     result.update({k: np.stack(v) for k, v in paths.items()})
     if any(x.shape != part["height"].shape or not np.isfinite(x).all() for x in result.values()):
         raise ValueError("invalid timing forecasts")
