@@ -1,0 +1,11 @@
+# @package _global_
+# The Dino training recipe, stopped with its learning-rate schedule after 19,530 updates.
+defaults:
+  - /experiment/dino/base
+
+trainer:
+  max_steps: 19530
+  val_check_interval: 19530
+  limit_val_batches: 8
+checkpoint:
+  steps: [0, 19530]

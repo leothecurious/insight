@@ -1,0 +1,169 @@
+# Dino at 112 px with a changed ground strip: a texture that stays or scrolls, or a light that stays or blinks.
+# Each episode draws its own texture or colour, paired across cells and independent of model initialization.
+# Whole recipes are compared across objectives; each cell differs from its comparator in the strip alone.
+
+seeds: [1]
+
+conditions:
+  clean: []
+  static: [+nuisance=terrain_static, data.frames.nuisance.terrain.seed=417]
+  scrolling: [+nuisance=terrain_scrolling, data.frames.nuisance.terrain.seed=417]
+  steady: [+nuisance=ground_light_steady, data.frames.nuisance.ground_light.seed=417]
+  blinking: [+nuisance=ground_light_blinking, data.frames.nuisance.ground_light.seed=417]
+
+recipes:
+  lewm: &lewm [loss=lewm, loss.forward.sigreg_weight=2.0]
+  action: &action [loss=inverse_dynamics, loss.forward.sigreg_weight=0.09, loss.forward.inverse_weight=0.25]
+  pixels: &pixels [loss=lewm_future_pixels, loss.forward.sigreg_weight=0.0, loss.forward.beta=10]
+  motion: &motion [loss=motionjepa, loss.modules.diff_projector.output_dim=192, loss.modules.diff_predictor.diff_dim=192]
+  # The light follows the full schedule and is read at the same update.
+  motion_light: &motion_light
+    - loss=motionjepa
+    - loss.modules.diff_projector.output_dim=192
+    - loss.modules.diff_predictor.diff_dim=192
+    - checkpoint.steps=[0,2500,5000,10000,19530,39060,58590,78120]
+    - +trainer.val_check_interval=19530
+    - +trainer.limit_val_batches=8
+
+cells:
+  lewm_dino_terraincleansig2:
+    experiment: dino/screen
+    comparator: lewm_dino_terrainstaticsig2
+    intent: Keep the ordinary ground.
+    overrides: ${conditions.clean}
+    recipe: *lewm
+  lewm_dino_terrainstaticsig2:
+    experiment: dino/screen
+    comparator: lewm_dino_terraincleansig2
+    intent: Give each episode a still ground texture.
+    overrides: ${conditions.static}
+    recipe: *lewm
+  lewm_dino_terrainscrollingsig2:
+    experiment: dino/screen
+    comparator: lewm_dino_terrainstaticsig2
+    intent: Scroll the same texture two pixels per frame.
+    overrides: ${conditions.scrolling}
+    recipe: *lewm
+  lewm_dino_terraincleanaction:
+    experiment: dino/screen
+    comparator: lewm_dino_terrainstaticaction
+    intent: Keep the ordinary ground.
+    overrides: ${conditions.clean}
+    recipe: *action
+  lewm_dino_terrainstaticaction:
+    experiment: dino/screen
+    comparator: lewm_dino_terraincleanaction
+    intent: Give each episode a still ground texture.
+    overrides: ${conditions.static}
+    recipe: *action
+  lewm_dino_terrainscrollingaction:
+    experiment: dino/screen
+    comparator: lewm_dino_terrainstaticaction
+    intent: Scroll the same texture two pixels per frame.
+    overrides: ${conditions.scrolling}
+    recipe: *action
+  lewm_dino_terraincleanpixelsreg0p0:
+    experiment: dino/screen
+    comparator: lewm_dino_terrainstaticpixelsreg0p0
+    intent: Keep the ordinary ground.
+    overrides: ${conditions.clean}
+    recipe: *pixels
+  lewm_dino_terrainstaticpixelsreg0p0:
+    experiment: dino/screen
+    comparator: lewm_dino_terraincleanpixelsreg0p0
+    intent: Give each episode a still ground texture.
+    overrides: ${conditions.static}
+    recipe: *pixels
+  lewm_dino_terrainscrollingpixelsreg0p0:
+    experiment: dino/screen
+    comparator: lewm_dino_terrainstaticpixelsreg0p0
+    intent: Scroll the same texture two pixels per frame.
+    overrides: ${conditions.scrolling}
+    recipe: *pixels
+  motion_dino_terrainstatic:
+    experiment: dino/screen
+    comparator: motion_dino_terrainscrolling
+    intent: Give each episode a still ground texture.
+    overrides: ${conditions.static}
+    recipe: *motion
+  motion_dino_terrainscrolling:
+    experiment: dino/screen
+    comparator: motion_dino_terrainstatic
+    intent: Scroll the same texture two pixels per frame.
+    overrides: ${conditions.scrolling}
+    recipe: *motion
+  motion_dino_terrainmasked:
+    experiment: dino/screen
+    comparator: motion_dino_terrainscrolling
+    intent: Hide the strip from the difference encoder's input alone.
+    overrides: [+nuisance=terrain_scrolling, data.frames.nuisance.terrain.seed=417, +loss.forward.mask_terrain_diff=true]
+    recipe: *motion
+  motion_dino_groundlightsteady:
+    experiment: dino/base
+    comparator: motion_dino_groundlightblinking
+    intent: Hold each episode's ground colour.
+    overrides: ${conditions.steady}
+    recipe: *motion_light
+    seeds: [2]
+  motion_dino_groundlightblinking:
+    experiment: dino/base
+    comparator: motion_dino_groundlightsteady
+    intent: Swap the colour with its complement every frame.
+    overrides: ${conditions.blinking}
+    recipe: *motion_light
+    seeds: [2]
+  motion_dino_groundlightmasked:
+    experiment: dino/base
+    comparator: motion_dino_groundlightblinking
+    intent: Hide the strip from the difference encoder's input alone.
+    overrides: [+nuisance=ground_light_blinking, data.frames.nuisance.ground_light.seed=417, +loss.forward.mask_terrain_diff=true]
+    recipe: *motion_light
+    seeds: [2]
+
+results:
+  terrain_readout:
+    cells:
+      - lewm_dino_terraincleansig2
+      - lewm_dino_terrainstaticsig2
+      - lewm_dino_terrainscrollingsig2
+      - lewm_dino_terraincleanaction
+      - lewm_dino_terrainstaticaction
+      - lewm_dino_terrainscrollingaction
+      - lewm_dino_terraincleanpixelsreg0p0
+      - lewm_dino_terrainstaticpixelsreg0p0
+      - lewm_dino_terrainscrollingpixelsreg0p0
+      - motion_dino_terrainstatic
+      - motion_dino_terrainscrolling
+      - motion_dino_terrainmasked
+    seeds: [1]
+    checkpoints: {step_19530: step_19530}
+    train_overrides: [num_workers=4]
+    preflight: &preflight {_target_: insight.metrics.tag_motion.preflight, _partial_: true}
+    training_inputs: &inputs
+      dino_train.h5: cb97dabacec0cfe3846ff2b8b7e82181938d08942ac66a3b66ad65fb4b486c29
+      dino_val.h5: 93a2eaa8a10d80c4d906ec242be0ef4d0182a99b168d5b68d6faab472a81a5ec
+    measurement:
+      _target_: insight.metrics.ground_readout.measure
+      _partial_: true
+      _convert_: all
+      displays:
+        ordinary: null
+        static: {_target_: insight.data.nuisance.GroundTexture, scrolling: false, seed: 417}
+        scrolling: {_target_: insight.data.nuisance.GroundTexture, scrolling: true, seed: 417}
+    analysis: &analysis {_target_: insight.analysis.tint_readout.analyze, _partial_: true, artifact: ground}
+  ground_light_readout:
+    cells: [motion_dino_groundlightsteady, motion_dino_groundlightblinking, motion_dino_groundlightmasked]
+    seeds: [2]
+    checkpoints: {step_19530: step_19530}
+    train_overrides: [num_workers=3]
+    preflight: *preflight
+    training_inputs: *inputs
+    measurement:
+      _target_: insight.metrics.ground_readout.measure
+      _partial_: true
+      _convert_: all
+      displays:
+        ordinary: null
+        steady: {_target_: insight.data.nuisance.GroundLight, blinking: false, seed: 417}
+        blinking: {_target_: insight.data.nuisance.GroundLight, blinking: true, seed: 417}
+    analysis: *analysis

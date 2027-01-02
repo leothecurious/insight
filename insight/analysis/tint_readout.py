@@ -1,17 +1,17 @@
-"""Tabulate state readouts of the tint-trained models on both displays."""
+"""Tabulate state readouts of nuisance-trained models on each display."""
 
 import json
 
 
-def analyze(*, records):
+def analyze(*, records, artifact="tint"):
     rows, pixels = [], {}
     for cell, seeds in sorted(records.items()):
         for seed, checkpoints in sorted(seeds.items()):
             for checkpoint, record in sorted(checkpoints.items()):
-                data = json.loads(record["artifacts"]["tint"].read_text())
+                data = json.loads(record["artifacts"][artifact].read_text())
                 for display, view in data["displays"].items():
                     # Fits that see the same display must be read on the same frames.
-                    shown = (display, data["flicker"] and display == "native")
+                    shown = (display, data.get("flicker") and display == "native")
                     if pixels.setdefault(shown, view["pixels_sha256"]) != view["pixels_sha256"]:
                         raise ValueError(f"{display} frames differ between fits")
                     rows += [
