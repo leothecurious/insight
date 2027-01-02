@@ -1,7 +1,7 @@
 """Forecast signed press timing using aligned latent and decoded feedback paths."""
 
-import argparse
 import json
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -177,29 +177,6 @@ def summarize(part, height):
     }
 
 
-def write_record(output_dir, info, source, script, calibration_arrays, arrays):
-    """Write one fit's development record; the folder name is the fit identifier."""
-    record = {
-        **info,
-        "fit": output_dir.name,
-        "split": "development",
-        "device": "cpu",
-        "source": source,
-        "script": script,
-        "cases": CASE_SHA256,
-        "packets": ["new"],
-        "families": 120,
-        "scores": {"new": info["scores"]},
-    }
-    output_dir.mkdir(parents=True)
-    (output_dir / "result.json").write_text(json.dumps(record, indent=2, allow_nan=False) + "\n")
-    np.savez_compressed(output_dir / "calibration.npz", **calibration_arrays)
-    if arrays is not None:
-        np.savez_compressed(output_dir / "new.npz", **arrays)
-    ledger = "".join(f"{digest(p)}  {p.name}\n" for p in sorted(output_dir.iterdir()))
-    (output_dir / "complete.sha256").write_text(ledger)
-
-
 def measure(
     *,
     run_dir,
@@ -219,8 +196,8 @@ def measure(
 ):
     """Measure a hash-identified checkpoint on the fixed fresh development packet.
 
-    The caller supplies the expected weight, decoder and configuration digests and
-    verifies the training cell, ``source`` revision and ``script`` identity.
+    The record is written to ``output_dir``, named after the fit. The caller supplies
+    the expected digests and verifies the training cell, ``source`` and ``script``.
     """
     run_dir, checkpoint, output_dir = map(Path, (run_dir, checkpoint, output_dir))
     decoder_path = run_dir / "decoder" / checkpoint.name
@@ -287,18 +264,29 @@ def measure(
         info["scores"] = {key: summarize(part, value) for key, value in values.items()}
         arrays = {f"case_{key}": part[key] for key in CASE_FIELDS}
         arrays.update(values)
-    write_record(output_dir, info, source, script, calibration_arrays, arrays)
+    record = {
+        **info,
+        "fit": output_dir.name,
+        "split": "development",
+        "device": "cpu",
+        "source": source,
+        "script": script,
+        "cases": CASE_SHA256,
+        "packets": ["new"],
+        "families": 120,
+        "scores": {"new": info["scores"]},
+    }
+    output_dir.mkdir(parents=True)
+    (output_dir / "result.json").write_text(json.dumps(record, indent=2, allow_nan=False) + "\n")
+    np.savez_compressed(output_dir / "calibration.npz", **calibration_arrays)
+    if arrays is not None:
+        np.savez_compressed(output_dir / "new.npz", **arrays)
+    ledger = "".join(f"{digest(p)}  {p.name}\n" for p in sorted(output_dir.iterdir()))
+    (output_dir / "complete.sha256").write_text(ledger)
     return info, calibration_arrays, arrays
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("request", type=Path, help="JSON file of measure's arguments")
-    request = json.loads(parser.parse_args().request.read_text())
+if __name__ == "__main__":
     torch.set_num_threads(1)
     torch.set_num_interop_threads(1)
-    measure(**request)
-
-
-if __name__ == "__main__":
-    main()
+    measure(**json.loads(Path(sys.argv[1]).read_text()))
