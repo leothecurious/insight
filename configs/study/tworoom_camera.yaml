@@ -1,0 +1,48 @@
+seeds: [3072, 1, 2]
+
+conditions:
+  still: ['nuisance=[wood_episode,camera_still]']
+  bob: ['nuisance=[wood_episode,camera_bob]']
+  steady: ['nuisance=[wood_episode,camera_bob]', '+data.frames.steady_difference={camera: {rate: 0}}', 'pairs=null']
+
+recipe: &recipe ['trainer.max_epochs=10', 'checkpoint.epochs=[10]', '+measure.val=tworoom_random_door/measure']
+action_recipe: &action_recipe ['loss=inverse_dynamics', 'loss.forward.sigreg_weight=0.09', 'loss.forward.inverse_weight=0.25', 'trainer.max_epochs=10', 'checkpoint.epochs=[10]', '+measure.val=tworoom_random_door/measure']
+
+cells:
+  motion_tworoom_camera_still:
+    experiment: tworoom_wood/motionjepa
+    comparator: motion_tworoom_camera_bob
+    overrides: ${conditions.still}
+    recipe: *recipe
+  motion_tworoom_camera_bob:
+    experiment: tworoom_wood/motionjepa
+    comparator: motion_tworoom_camera_still
+    overrides: ${conditions.bob}
+    recipe: *recipe
+  motion_tworoom_camera_steady:
+    experiment: tworoom_wood/motionjepa
+    comparator: motion_tworoom_camera_bob
+    overrides: ${conditions.steady}
+    recipe: *recipe
+  action_tworoom_camera_still:
+    seeds: [3072]
+    experiment: tworoom_wood/lewm
+    comparator: action_tworoom_camera_bob
+    overrides: ${conditions.still}
+    recipe: *action_recipe
+  action_tworoom_camera_bob:
+    seeds: [3072]
+    experiment: tworoom_wood/lewm
+    comparator: action_tworoom_camera_still
+    overrides: ${conditions.bob}
+    recipe: *action_recipe
+
+results:
+  tworoom_camera_planning:
+    cells: [motion_tworoom_camera_still, motion_tworoom_camera_bob, motion_tworoom_camera_steady, action_tworoom_camera_still, action_tworoom_camera_bob]
+    checkpoints: {final: final}
+    train_overrides: [num_workers=4, wandb.enabled=true, +wandb.config.group=tworoom-camera]
+    training_inputs:
+      tworoom.h5: 94ad698c6c550c6ad4426da5bb8da66798c223b24cab83a3b3a8bd908b7ae726
+    measurement: {_target_: insight.metrics.tworoom_camera.measure, _partial_: true}
+    analysis: {_target_: insight.analysis.tworoom_camera.analyze, _partial_: true}

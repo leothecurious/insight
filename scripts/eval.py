@@ -24,7 +24,7 @@ from insight.planning.task import ENV_ID
 from insight.provenance import append_record, dataset_hashes, digest, input_hash, revision
 
 
-def evaluate(cfg):
+def evaluate(cfg, *, output_path=None):
     run_dir = checkpoint_dir(cfg.paths.runs, cfg.run)
     train = load_config(cfg.paths.runs, cfg.run, cfg.paths.data)
     # Eval plans uint8 frames normalised with the ImageNet statistics. A run whose pixels are
@@ -157,7 +157,7 @@ def evaluate(cfg):
         "plan": dataclasses.asdict(plan),
         "config": OmegaConf.to_container(cfg, resolve=True),
     }
-    append_record(run_dir / "eval_results.jsonl", result)
+    append_record(output_path or run_dir / "eval_results.jsonl", result)
 
 
 @hydra.main(version_base=None, config_path="../configs", config_name="eval")
