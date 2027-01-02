@@ -185,7 +185,10 @@ def main():
                     for module in ("diff_encoder", "diff_projector", "diff_predictor")
                 ),
             }
-            if len(entries) != 4 or {name.lstrip("*") for _, name in entries} != names:
+            if (
+                len(entries) != 4
+                or {Path(name.lstrip("*")).as_posix() for _, name in entries} != names
+            ):
                 raise ValueError("checkpoint manifest mismatch")
             for expected_hash, name in entries:
                 if digest(path / name.lstrip("*")) != expected_hash:
