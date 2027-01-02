@@ -137,3 +137,21 @@ uv run scripts/study.py reproduce feedback_switching --dry-run
 
 The decoder checkpoint and its configuration are included in result reuse checks. Historical
 records have not been converted to this result format; this command describes fresh runs.
+
+## TwoRoom · Frozen motion-head swaps
+
+For the historical epoch-10 bob and steady-difference checkpoints, use the saved training
+configuration and dataset paths, with the original `tworoom.h5` (SHA-256
+`94ad698c6c550c6ad4426da5bb8da66798c223b24cab83a3b3a8bd908b7ae726`). The runs predate
+study-runner training proofs; this command takes their directories explicitly and does not train.
+Supply seed 3072, 1 or 2 and use a fresh output path:
+
+```bash
+uv run scripts/tworoom_motion_swaps.py --bob /path/to/bob --steady /path/to/steady --seed 3072 --windows 128 --output /path/to/swaps
+uv run scripts/analyze_tworoom_motion_swaps.py /path/to/swaps.npz /path/to/analysis
+```
+
+The measurement uses one sampled validation window per episode, adjacent bidirectional pairs,
+and frozen native targets. The six views include rematched-target error; intervals resample whole
+pairs. The saved JSON records configuration and checkpoint hashes; retain it with the arrays and
+analysis. The eight-window option is for a parity smoke and is not accepted by the paired analysis.
