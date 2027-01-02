@@ -137,3 +137,24 @@ uv run scripts/study.py reproduce feedback_switching --dry-run
 
 The decoder checkpoint and its configuration are included in result reuse checks. Historical
 records have not been converted to this result format; this command describes fresh runs.
+
+## Dino · Fresh development timing records
+
+The saved fresh timing analysis accepts the frozen 120-family case packet and completed
+per-fit development records. The case packet has SHA-256
+`7be5c7bc2dcfc6065e1d2588130a3cf1bb715222f7b3b2accad8d18d2bda493b`.
+Place each fit's `result.json`, `new.npz`, `calibration.npz` and `complete.sha256` in its own
+directory under the records directory. The analysis verifies the listed checksums and case
+alignment, retains failed readout gates, and reports signed timing errors and paired template
+intervals. The packet and records are separate inputs; this command does not measure models.
+
+```bash
+uv run -m insight.analysis.action_timing /path/to/cases.npz /path/to/records /path/to/new-output
+```
+
+The output includes the individual paths, the registered PLDM-without-IDM versus
+LeWM-Motion and image-versus-latent comparisons, and input identities. Intervals resample
+30 templates conditional on the fitted models. The coverage table distinguishes missing
+receipts from failed gates, and `replay_complete` requires all 17 eligible fits to have
+scored rollout paths and all registered comparisons to be available.
+Full study measurement and training-cell binding are not available through this analysis.
