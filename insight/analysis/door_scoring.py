@@ -36,6 +36,12 @@ def analyze(*, records):
         score = json.loads(Path(artifacts["score"]).read_text())
         from insight.metrics.door_scoring import summarize
 
+        if (
+            score["windows_sha256"]
+            != "6d45ac3ce3573729b0a2f00222be7ffdd5330c09dbc2084af97f3271e2e788ad"
+        ):
+            raise ValueError("clean-door representation windows differ")
+
         with np.load(artifacts["arrays"], allow_pickle=False) as arrays:
             bank = {key: arrays[key].copy() for key in arrays.files if key.startswith("bank.")}
             tree = {}
