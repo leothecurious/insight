@@ -225,6 +225,10 @@ def measure(*, run_dir, checkpoint, data_root, output_dir):
         "probes": probes,
         "windows_sha256": windows_hash,
         "sample_sha256": digest(output_dir / "sample.npz"),
+        "scaler": {
+            "mean": np.asarray(scaler.mean).ravel().tolist(),
+            "std": np.asarray(scaler.std).ravel().tolist(),
+        },
     }
     (output_dir / "door.json").write_text(
         json.dumps(report, indent=2, allow_nan=False, default=float) + "\n"
