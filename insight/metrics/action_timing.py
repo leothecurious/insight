@@ -63,6 +63,16 @@ def load_packet(path, fields=None):
     return cases
 
 
+def schedules(part, i):
+    """Return a family's press steps, executed actions and six aligned press and wait plans."""
+    steps = part["step"][i].astype(int)
+    jump = part["base"][i].copy()
+    jump[np.arange(3), steps - 1] = 1
+    plans = np.stack((jump, part["base"][i]), axis=1)[:, :, : steps.max()]
+    own = np.repeat(part["ctx_actions"][i][None], 4, axis=0)
+    return steps, own, np.broadcast_to(plans.reshape(1, 6, -1), (4, 6, steps.max())).copy()
+
+
 @torch.inference_mode()
 def forecasts(roller, decoder, head, part):
     """Return matched height forecasts for an already verified development packet.
@@ -79,12 +89,7 @@ def forecasts(roller, decoder, head, part):
     )
     paths = {name: [] for name in (LATENT, ENDPOINT, IMAGE)}
     for i in range(len(part["family"])):
-        steps = part["step"][i].astype(int)
-        jump = part["base"][i].copy()
-        jump[np.arange(3), steps - 1] = 1
-        schedules = np.stack((jump, part["base"][i]), axis=1)[:, :, : steps.max()]
-        own = np.repeat(part["ctx_actions"][i][None], 4, axis=0)
-        plans = np.broadcast_to(schedules.reshape(1, 6, -1), (4, 6, steps.max())).copy()
+        steps, own, plans = schedules(part, i)
         native, _, decoded = decoded_feedback_rollout(
             roller.model, decoder, path_roller, part["ctx"][i], own, plans
         )
@@ -193,10 +198,12 @@ def measure(
     features=None,
     feature_receipt=None,
     feature_receipt_sha256=None,
+    forecast=forecasts,
 ):
     """Measure a hash-identified checkpoint on the fixed fresh development packet.
 
-    The record is written to ``output_dir``, named after the fit. The caller supplies
+    The record is written to ``output_dir``, named after the fit. ``forecast`` returns heights,
+    scored when shaped like the packet's, and any diagnostics to save. The caller supplies
     the expected digests and verifies the training cell, ``source`` and ``script``.
     """
     run_dir, checkpoint, output_dir = map(Path, (run_dir, checkpoint, output_dir))
@@ -256,8 +263,12 @@ def measure(
             .eval()
             .requires_grad_(False)
         )
-        values = forecasts(roller, decoder, head, part)
-        info["scores"] = {key: summarize(part, value) for key, value in values.items()}
+        values = forecast(roller, decoder, head, part)
+        info["scores"] = {
+            key: summarize(part, value)
+            for key, value in values.items()
+            if value.shape == part["height"].shape
+        }
         arrays = {f"case_{key}": part[key] for key in CASE_FIELDS}
         arrays.update(values)
     record = {

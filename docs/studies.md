@@ -215,6 +215,23 @@ receipts from failed gates, and `replay_complete` requires all 17 eligible fits 
 scored rollout paths and all registered comparisons to be available.
 Full study measurement and training-cell binding are not available through this analysis.
 
+## Dino · One correction before the press
+
+On the same packet, `insight.metrics.feedback_correction` compares latent feedback, one decoded and
+re-encoded prediction just before the decisive press, and image feedback at every step. All arms
+decode and re-encode the last prediction. It takes the [timing request](timing_measurement.md), runs
+on CPU and writes the same record folder, adding the height error and the distance to the true frame's
+encoding of the state entering each step.
+
+```bash
+uv run -m insight.metrics.feedback_correction request.json
+uv run -m insight.analysis.feedback_correction /path/to/cases.npz /path/to/records /path/to/new-output
+```
+
+The analysis reports each fit separately with paired intervals over the 30 templates. Forecast effects
+near zero can change sign between devices, so report signed error beside the counts. Older predictions
+in the history stay uncorrected in the single arm.
+
 ## TwoRoom · Randomized doorway objectives
 
 `tworoom_random_door` compares the Motion pilot with selected LeWM, LeWM-Action and LeWM-Pixels recipes on the same recorded trajectories and seed 3072. LeWM uses SIGReg weight 0.09; LeWM-Action adds paired standardized inverse dynamics at weight 0.25. LeWM-Pixels uses SIGReg weight 0, latent weight 1 and pixel weight 10. Preview a recipe with:
