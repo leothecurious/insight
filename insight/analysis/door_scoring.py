@@ -1,5 +1,6 @@
 """Compare the frozen clean-door panel on common calibrated outcomes."""
 
+import hashlib
 import json
 from pathlib import Path
 
@@ -24,6 +25,14 @@ def analyze(*, records):
         score = json.loads(Path(artifacts["score"]).read_text())
         with np.load(artifacts["arrays"], allow_pickle=False) as arrays:
             bank = {key: arrays[key].copy() for key in arrays.files if key.startswith("bank.")}
+        digest = hashlib.sha256()
+        for key, value in sorted(bank.items()):
+            digest.update(key.encode())
+            digest.update(str(value.dtype).encode())
+            digest.update(str(value.shape).encode())
+            digest.update(value.tobytes())
+        if digest.hexdigest() != "2eaa6281c1dfdbf9cd09a8cd93f1816cf0ff89a5d218f3cc3ca6ca6354ad7843":
+            raise ValueError("clean-door bank differs from frozen bank")
         with np.load(artifacts["sample"], allow_pickle=False) as sample:
             identity = {key: sample[key].copy() for key in sample.files}
         if reference is None:

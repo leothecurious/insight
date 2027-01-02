@@ -1,7 +1,4 @@
-"""Score one trained fork model by the frozen rules in scoring-proposal.md.
-
-usage: score.py RUN_DIR OUT_DIR [--quiet]
-"""
+"""Measure the frozen randomized-door development panel."""
 
 import hashlib
 import json
@@ -229,5 +226,7 @@ def measure(*, run_dir, checkpoint, data_root, output_dir):
         "windows_sha256": windows_hash,
         "sample_sha256": digest(output_dir / "sample.npz"),
     }
-    (output_dir / "door.json").write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
+    (output_dir / "door.json").write_text(
+        json.dumps(report, indent=2, allow_nan=False, default=float) + "\n"
+    )
     return {"artifacts": {"score": "door.json", "arrays": "arrays.npz", "sample": "sample.npz"}}
