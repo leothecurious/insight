@@ -19,10 +19,11 @@ DATA_HASHES = (
     "5c29977adcae67daaaacad937b75990d7c2e408425b408644402b87b7b937fef",
     "e7cad088f637faf09ee3ebb9b41ccd39e50c6af326b6c124b3b8506e7344e0a8",
 )
+CEILINGS = (0.8, 0.86, 0.95, 0.995)
 
 
-def prepare_projector(run_dir, checkpoint, data_root, *, batch_size=8, device="cpu"):
-    """Fit the registered lamp-off projector readouts."""
+def projector_inputs(run_dir, data_root):
+    """Verify the readout data and the capped lamp-off configuration."""
     files = [data_root / "datasets" / f"{name}_off.h5" for name in ("fit", "held")]
     if tuple(map(digest, files)) != DATA_HASHES:
         raise ValueError("incorrect calibration inputs")
@@ -34,10 +35,15 @@ def prepare_projector(run_dir, checkpoint, data_root, *, batch_size=8, device="c
         or cfg.data.frames.size != 112
         or cfg.data.frames.get("nuisance")
         or kwargs.get("decoy")
-        or not np.allclose(kwargs.ceiling_levels, [0.8, 0.86, 0.95, 0.995])
+        or not np.allclose(kwargs.ceiling_levels, CEILINGS)
     ):
         raise ValueError("checkpoint does not use the registered capped lamp-off configuration")
     cfg.data.dataset.cache_dir = str(data_root)
+    return cfg, files
+
+
+def projector_windows(cfg, run_dir, checkpoint, files, *, batch_size, roller_batch, device="cpu"):
+    """Extract the registered projector windows and their roller."""
     lat, _, roller = extract_windows(
         cfg,
         run_dir,
@@ -45,9 +51,18 @@ def prepare_projector(run_dir, checkpoint, data_root, *, batch_size=8, device="c
         files,
         device=device,
         batch_size=batch_size,
-        roller_batch=16,
+        roller_batch=roller_batch,
         embedding="projector",
         windows_sha256=WINDOW_HASH,
+    )
+    return lat, roller
+
+
+def prepare_projector(run_dir, checkpoint, data_root, *, batch_size=8, device="cpu"):
+    """Fit the registered lamp-off projector readouts."""
+    cfg, files = projector_inputs(run_dir, data_root)
+    lat, roller = projector_windows(
+        cfg, run_dir, checkpoint, files, batch_size=batch_size, roller_batch=16, device=device
     )
     heads, r2 = reversals.fit_readouts(lat, 2000, seed=0)
     return roller, heads, r2

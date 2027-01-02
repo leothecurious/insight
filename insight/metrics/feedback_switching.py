@@ -10,7 +10,7 @@ import torch
 from insight.data import reversals as bank
 from insight.metrics import reversals
 from insight.metrics.decision import CASE_HASH, WINDOW_HASH, preflight, prepare_projector
-from insight.metrics.decoded_feedback import _decode, decoded_feedback_rollout
+from insight.metrics.decoded_feedback import _decode, _encode, decoded_feedback_rollout
 from insight.provenance import digest
 
 
@@ -63,15 +63,7 @@ def measure(*, run_dir, checkpoint, data_root, output_dir, routes=("latent", "im
                 )
             for name in routes:
                 image = endpoints[name]
-                shape = image.shape[:-3]
-                pixels = torch.from_numpy(image.reshape(-1, 1, *image.shape[-3:]))
-                with torch.inference_mode():
-                    z = np.concatenate(
-                        [
-                            roller.model.encode({"pixels": chunk})["emb"].float().cpu().numpy()
-                            for chunk in pixels.split(8)
-                        ]
-                    ).reshape(*shape, -1)
+                z = _encode(roller.model, image)
                 paths[name].append(reversals.loss_probability(head, z, start[i]))
     output_dir.mkdir(parents=True, exist_ok=True)
     path = output_dir / "predictions.npz"
