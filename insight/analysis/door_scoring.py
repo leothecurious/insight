@@ -6,6 +6,17 @@ from pathlib import Path
 
 import numpy as np
 
+
+def array_digest(arrays):
+    digest = hashlib.sha256()
+    for key, value in sorted(arrays.items()):
+        digest.update(key.encode())
+        digest.update(str(value.dtype).encode())
+        digest.update(str(value.shape).encode())
+        digest.update(value.tobytes())
+    return digest.hexdigest()
+
+
 CELLS = (
     "lewm_tworoom_random_door",
     "lewm_tworoom_random_door_idm025",
@@ -23,18 +34,29 @@ def analyze(*, records):
             raise ValueError("clean-door seed or checkpoint differs")
         artifacts = records[cell][3072]["final"]["artifacts"]
         score = json.loads(Path(artifacts["score"]).read_text())
+        from insight.metrics.door_scoring import summarize
+
         with np.load(artifacts["arrays"], allow_pickle=False) as arrays:
             bank = {key: arrays[key].copy() for key in arrays.files if key.startswith("bank.")}
-        digest = hashlib.sha256()
-        for key, value in sorted(bank.items()):
-            digest.update(key.encode())
-            digest.update(str(value.dtype).encode())
-            digest.update(str(value.shape).encode())
-            digest.update(value.tobytes())
-        if digest.hexdigest() != "2eaa6281c1dfdbf9cd09a8cd93f1816cf0ff89a5d218f3cc3ca6ca6354ad7843":
+            tree = {}
+            for key in arrays.files:
+                parts = key.split(".")
+                node = tree
+                for part in parts[:-1]:
+                    node = node.setdefault(part, {})
+                node[parts[-1]] = arrays[key]
+            calculated = json.loads(json.dumps(summarize(tree), default=float))
+        if calculated != score["fork"]:
+            raise ValueError("clean-door summary differs from raw arrays")
+        if array_digest(bank) != "2eaa6281c1dfdbf9cd09a8cd93f1816cf0ff89a5d218f3cc3ca6ca6354ad7843":
             raise ValueError("clean-door bank differs from frozen bank")
         with np.load(artifacts["sample"], allow_pickle=False) as sample:
             identity = {key: sample[key].copy() for key in sample.files}
+        if (
+            array_digest(identity)
+            != "76fef7b21f499374e4e8a1bc634b5866b42c4201bf5ceb67b9190f67a1200103"
+        ):
+            raise ValueError("clean-door sample differs from frozen sample")
         if reference is None:
             reference = (bank, identity, score["windows_sha256"])
         elif (
