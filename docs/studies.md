@@ -21,7 +21,17 @@ A coloured ground light uses the same strip and the same mask. `+nuisance=ground
 
 A faint tint covers the whole image instead. `+nuisance=tint_flicker` flips the sign of each episode's colour offset every frame, `+nuisance=tint_steady` holds it, and `+loss.forward.mask_tint_diff=true` removes it from the difference encoder's input alone.
 
+`dino_flicker` holds these three LeWM-Motion cells at seeds 2 and 3. Its `flicker_readout` result reads runner height, cactus position and the other drawn state at both embedding layers after 19,530 and 39,060 updates, on each model's own display and on the same scenes without the tint. Use ordinary 112 px `dino_train.h5`, `dino_val.h5` and `dino_probe.h5` in `<paths.data>/datasets/`.
+
 `dino_camera` trains LeWM-Motion (MotionJEPA's objective) on capped Dino with a textured sky (`+nuisance=[backdrop,camera_sway_still]`): the camera is held, swayed (`camera_sway`), or swayed in the frames and held in the difference encoder's input (`+data.frames.steady_difference={camera: {rate: 0}}`). It reads the [capped files](experiments.md#capped-dino-files) `dino_train.h5`, `dino_val.h5` and `dino_probe.h5`.
+
+## TwoRoom · Randomized door feasibility
+
+`tworoom_random_door` uses the native 224 px physics and draws 112 px observations. Each episode holds one uniformly sampled door center; the default interior range is 35–189 in native coordinates and can be changed with `data.frames.collect_variation.door.position`. The normal fixed-door geometry, speed and size stay fixed. Collect an independent file with `scripts/collect.py data=tworoom_random_door`, setting `name`, `sequences`, `steps`, `seed`, `first_episode`, `chunk` and `policy` explicitly. Its open-loop heading policy differs from the released door-aware weak expert and avoids a door-dependent policy cue. Measure wall contact and door-dependent transitions before selecting a dataset budget.
+
+For door-aware data, `mkdir -p datasets` followed by `uv run scripts/collect_tworoom_expert.py datasets/tworoom_random_door.h5 --episodes 10000 --steps 100 --seed 3072` records the pinned stable-worldmodel expert in native Gym. Set `paths.data=.` when running the named study to select this file. It samples opposite-room starts and goals in both directions and an independent integer door center uniformly from 35 through 189 native pixels per episode, as supported by the native environment. The state-only rows include goals and episode seeds; the adjacent provenance file records the collection settings. This policy observes door geometry, so its actions may reveal that geometry.
+
+The pilot uses seed 3072, three observations, frameskip 5, 10 epochs, batch size 64, and the existing fixed-door 8-dimensional motion target with a 10% held-episode validation split. It probes agent coordinates and the active door center. The released fixed-door dataset is an external reference with different collection. Preview the pilot with `uv run scripts/study.py run tworoom_random_door cell=motion_tworoom_random_door --dry-run`. The source MotionJEPA game registry uses a 192-dimensional difference target; the pilot retains this repository's fixed-door setting.
 
 ## Dino · Development graded action magnitude
 
@@ -34,6 +44,8 @@ uv run scripts/study.py analyze action_magnitude --records /path/to/records
 ```
 
 Place the development graded cases at `prediction/cases.npz` and the lamp-off fitting and held files under `datasets/` in the data root. The command verifies their registered hashes. The selected historical fits lack the runner’s study training proofs; the PLDM fit also lacks segment provenance. They cannot currently be reused or replayed through this result. `measure` requires verified fits; `reproduce` trains missing fits and is a fresh-training command. Earlier development outputs need a verified archive manifest before `analyze` can consume them.
+
+[TwoRoom frozen motion-head swaps](tworoom_motion_swaps.md) measure paired path and nuisance swaps.
 
 ## Dino · Does tag motion change which physical features remain readable?
 
@@ -74,6 +86,32 @@ The study's standard measurement uses development only. The H/P height and safe-
 
 Without `seed=<n>`, running a cell by hand uses the first listed seed, here 1. The development measurement also needs `dino_probe.h5` and `dino_bank.npz` in the configured datasets directory, alongside the validation file. The probe is fitted on the probe file and the development bank selects the reversal families.
 
+`latent_contribution_development` compares H minus P on the strict Decision endpoint at
+SIGReg 0 and 0.09 for seeds 1–3. `latent_contribution_extension` adds seeds 4–6 and reports
+both blocks and their interaction, `(H−P at 0) − (H−P at 0.09)`, with t intervals over
+complete eligible seeds. The registered criterion tests whether the interval excludes zero and
+whether the new-seed mean agrees in sign. Failed gates remain visible and are
+excluded from the intervals. These are the same development cases across seeds, not independent
+test sets. Historical cross-setting pairing for seeds 2–3 has not been established; matching seed
+numbers alone does not establish it. Historical archives are not converted by these commands.
+
+```bash
+uv run scripts/study.py reproduce latent_contribution_development --dry-run
+uv run scripts/study.py reproduce latent_contribution_extension --dry-run
+uv run scripts/study.py run dino_latent_contribution cell=dino_pixel_latent_sigreg0 seed=2 --dry-run
+uv run scripts/study.py run dino_latent_contribution cell=dino_pixel_only_sigreg0 seed=2 --dry-run
+uv run scripts/study.py run dino_latent_contribution cell=dino_pixel_latent_sigreg0 seed=3 --dry-run
+uv run scripts/study.py run dino_latent_contribution cell=dino_pixel_only_sigreg0 seed=3 --dry-run
+```
+
+Both named results require verified training and measurement records for every listed cell and
+seed. Their CPU measurement is a fresh scoring procedure; gate and strict-count equivalence to
+the registered CUDA scorer has not been established. The historical SIGReg 0 seeds 2–3 used
+RTX scoring; the 0.09 archive used source-device parity and CPU analysis. Their cross-setting
+pairing remains unverified, and the pooled result is labelled accordingly. A verified-match
+sensitivity is unavailable until pairing evidence is supplied. They reuse the feedback measurement's real-frame gate and decoded endpoint; the latent
+route is measured by `feedback_switching` separately. Previewing a result does not verify historical fits.
+
 ## Dino · Representation panel
 
 For `representation_panel`, place the capped development probe file as `datasets/dino_probe_capped.h5` and the training and validation files as `datasets/train_off.h5` and `datasets/val_off.h5`. Preview inputs and fit candidates with:
@@ -94,6 +132,8 @@ and analysis.
 - [`dino_idm_gain`](../configs/study/dino_lamp.yaml) — inverse-dynamics gains in lamp-off height R² under replay versus command lamps ([analysis](../insight/analysis/dino_idm_gain.py)).
 - [`sigreg_sensitivity`](../configs/study/dino_lamp_extensions.yaml) — the same gain contrast at SIGReg weight 2.0, in R² ([analysis](../insight/analysis/dino_idm_gain.py)).
 - [`inverse_view`](../configs/study/dino_lamp.yaml) — lamp-off R² of five physical variables when only the inverse head sees the replayed lamp ([analysis](../insight/analysis/lamp_readout.py)).
+- [`inverse_view_matched`](../configs/study/dino_lamp.yaml) — matched second-pass inverse views alone; the earlier single-pass references remain in `inverse_view`.
+  Preview with `uv run scripts/study.py reproduce inverse_view_matched --dry-run`. To measure completed fits, run `uv run scripts/study.py measure inverse_view_matched --data-root DATA --runs-root RUNS --records RECORDS`; reuse requires compatible training proofs, checkpoints and inputs. Analysis replay requires a matching checksummed archive. `reproduce` trains missing fits.
 - [`inverse_loss_swap`](../configs/study/dino_lamp.yaml) — validation inverse-dynamics error with the trained lamp on screen and with the other one ([analysis](../insight/analysis/lamp_inverse_loss.py)).
 - [`sigreg_readout`](../configs/study/dino_lamp_extensions.yaml) — the same readouts at SIGReg weight 2.0 ([analysis](../insight/analysis/lamp_readout.py)).
 - [`grounded_gain`](../configs/study/dino_lamp_extensions.yaml) — grounded minus original IDM height R² under each lamp ([analysis](../insight/analysis/dino_grounded_gain.py)).

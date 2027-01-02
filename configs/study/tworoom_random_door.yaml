@@ -1,0 +1,7 @@
+seeds: [3072]
+cells:
+  motion_tworoom_random_door:
+    experiment: tworoom_random_door/motion
+    intent: Test feasibility with episode-specific door centers.
+    overrides: []
+    recipe: []

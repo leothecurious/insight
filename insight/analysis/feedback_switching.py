@@ -10,90 +10,96 @@ from insight.metrics.decision import CASE_HASH, WINDOW_HASH
 from insight.provenance import digest
 
 
-def analyze(*, records):
+def read_record(record, routes):
     from sklearn.linear_model import LogisticRegression
     from sklearn.pipeline import make_pipeline
     from sklearn.preprocessing import StandardScaler
 
     from insight.metrics.reversals import head_identity
 
+    paths = record["artifacts"]
+    receipt = json.loads(Path(paths["receipt"]).read_text())
+    if (
+        receipt["cases"] != CASE_HASH
+        or receipt["windows"] != WINDOW_HASH
+        or receipt["raw"] != digest(paths["predictions"])
+        or receipt["weights"] != record["weights_sha256"]
+    ):
+        raise ValueError("feedback record identity mismatch")
+    with np.load(paths["classifier"], allow_pickle=False) as raw:
+        scaler = StandardScaler()
+        scaler.mean_, scaler.scale_ = raw["mean"], raw["scale"]
+        classifier = LogisticRegression()
+        classifier.coef_, classifier.intercept_, classifier.classes_ = (
+            raw["coef"],
+            raw["intercept"],
+            raw["classes"],
+        )
+        head = make_pipeline(scaler, classifier)
+        if (
+            head_identity(head) != str(raw["identity"])
+            or head_identity(head) != receipt["classifier"]
+        ):
+            raise ValueError("classifier identity mismatch")
+    eligible = receipt["r2"] >= 0.5 and min(receipt["recall"]) >= 0.9
+    if eligible != receipt["passes"]:
+        raise ValueError("feedback gate mismatch")
+    with np.load(paths["predictions"], allow_pickle=False) as raw:
+        data = dict(raw)
+    gate_real, gate_hits = data["gate_real"], data["gate_hits"].astype(bool)
+    if (
+        gate_real.shape != (255, 4, 2)
+        or gate_hits.shape != gate_real.shape
+        or not np.isfinite(gate_real).all()
+    ):
+        raise ValueError("invalid gate predictions")
+    recall = [
+        float((gate_real[gate_hits] > 0.5).mean()),
+        float((gate_real[~gate_hits] <= 0.5).mean()),
+    ]
+    if not np.allclose(recall, receipt["recall"], atol=1e-12, rtol=0):
+        raise ValueError("feedback recall mismatch")
+    if (
+        data["hits"].shape != (56, 4, 2)
+        or len(np.unique(data["template"])) != 39
+        or not np.all(data["hits"].sum(axis=-1) == 1)
+    ):
+        raise ValueError("invalid crossed feedback cases")
+    row = {
+        "eligible": eligible,
+        "r2": receipt["r2"],
+        "recall": receipt["recall"],
+        "weights": receipt["weights"],
+        "decoder": receipt["decoder"],
+        "classifier": receipt["classifier"],
+    }
+    identity = {key: data[key] for key in ("index", "family", "template", "hits")}
+    points = {}
+    if eligible:
+        for route in routes:
+            if data[route].shape != (56, 4, 2) or not np.isfinite(data[route]).all():
+                raise ValueError("invalid feedback forecast")
+            points[route] = _points(data["hits"], data[route])
+    return row, data, identity, points
+
+
+def analyze(*, records):
     rows = {}
     reference = None
     for seed in (1, 2, 3):
         record = records["dino_pixel_latent"][seed]["final"]
-        paths = record["artifacts"]
-        receipt = json.loads(Path(paths["receipt"]).read_text())
-        if (
-            receipt["cases"] != CASE_HASH
-            or receipt["windows"] != WINDOW_HASH
-            or receipt["raw"] != digest(paths["predictions"])
-            or receipt["weights"] != record["weights_sha256"]
-        ):
-            raise ValueError("feedback record identity mismatch")
-        with np.load(paths["classifier"], allow_pickle=False) as raw:
-            scaler = StandardScaler()
-            scaler.mean_, scaler.scale_ = raw["mean"], raw["scale"]
-            classifier = LogisticRegression()
-            classifier.coef_, classifier.intercept_, classifier.classes_ = (
-                raw["coef"],
-                raw["intercept"],
-                raw["classes"],
-            )
-            head = make_pipeline(scaler, classifier)
-            if (
-                head_identity(head) != str(raw["identity"])
-                or head_identity(head) != receipt["classifier"]
-            ):
-                raise ValueError("classifier identity mismatch")
-        eligible = receipt["r2"] >= 0.5 and min(receipt["recall"]) >= 0.9
-        if eligible != receipt["passes"]:
-            raise ValueError("feedback gate mismatch")
-        with np.load(paths["predictions"], allow_pickle=False) as raw:
-            data = dict(raw)
-        gate_real, gate_hits = data["gate_real"], data["gate_hits"].astype(bool)
-        if (
-            gate_real.shape != (255, 4, 2)
-            or gate_hits.shape != gate_real.shape
-            or not np.isfinite(gate_real).all()
-        ):
-            raise ValueError("invalid gate predictions")
-        recall = [
-            float((gate_real[gate_hits] > 0.5).mean()),
-            float((gate_real[~gate_hits] <= 0.5).mean()),
-        ]
-        if not np.allclose(recall, receipt["recall"], atol=1e-12, rtol=0):
-            raise ValueError("feedback recall mismatch")
-        identity = {key: data[key] for key in ("index", "family", "template", "hits")}
+        row, data, identity, points = read_record(record, ("latent", "image"))
         if reference is None:
             reference = identity
         elif any(not np.array_equal(reference[key], value) for key, value in identity.items()):
             raise ValueError("feedback cases do not align")
-        if (
-            data["hits"].shape != (56, 4, 2)
-            or len(np.unique(data["template"])) != 39
-            or not np.all(data["hits"].sum(axis=-1) == 1)
-        ):
-            raise ValueError("invalid crossed feedback cases")
-        row = {
-            "eligible": eligible,
-            "r2": receipt["r2"],
-            "recall": receipt["recall"],
-            "weights": receipt["weights"],
-            "decoder": receipt["decoder"],
-            "classifier": receipt["classifier"],
-        }
-        if eligible:
+        if row["eligible"]:
             unique, inverse, sizes = np.unique(
                 data["template"], return_inverse=True, return_counts=True
             )
             draws = np.random.default_rng(20261229).integers(
                 0, len(unique), size=(10000, len(unique))
             )
-            points = {}
-            for route in ("latent", "image"):
-                if data[route].shape != (56, 4, 2) or not np.isfinite(data[route]).all():
-                    raise ValueError("invalid feedback forecast")
-                points[route] = _points(data["hits"], data[route])
             row["routes"] = {
                 route: {
                     "counts": point["counts"],

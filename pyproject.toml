@@ -35,7 +35,7 @@ include = ["insight*"]
 [tool.uv.sources]
 # Exact commits: State field paths and the LeWM module change between releases.
 stable-worldmodel = { git = "https://github.com/galilai-group/stable-worldmodel", rev = "21446f1ede6d5284e981bd7b47f432b994e6d812" }
-stable-envs = { git = "https://github.com/galilai-group/stable-envs", rev = "e2715139fd5e581f57f20cd0d2393b539351d37d" }
+stable-envs = { git = "https://github.com/galilai-group/stable-envs", rev = "91d3f66db0eea7b90265d702951c604a9805f279" }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
