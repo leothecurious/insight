@@ -49,6 +49,8 @@ def test_command_history_aligns_across_windows_and_split():
             [[pixels[0, 0, 99 + a * 8, 5 + j * 19, 0].item() for a in range(2)] for j in range(5)]
         )
         np.testing.assert_allclose((recovered - 1) / 127 - 1, expected, atol=1 / 127)
+        later_y = np.array([pixels[0, 1, 107, 5 + j * 19, 0].item() for j in range(5)])
+        np.testing.assert_allclose((later_y - 1) / 127 - 1, donor / 4, atol=1 / 127)
         single = {key: value[:, 1:] for key, value in rows.items()}
         assert torch.equal(pixels[:, 1:], frame.draw(single))
         ds.columns["action"][10] = [-1, -1]
