@@ -160,4 +160,4 @@ The run directories must retain their recorded `motionjepa_tworoom_wood_<arm>10[
 names, `config.yaml`, epoch-10 weights and each model's `config.json` sidecar. Supply the saved
 measurement receipt for that seed. Seeds 1 and 2 also require their original `weights.sha256`,
 `final_checkpoint.txt` and planning completion markers. The saved configuration must resolve the
-original licensed wood photograph; its configured checksum is verified when the texture loads.
+released wood photograph; its configured checksum is verified when the texture loads.
