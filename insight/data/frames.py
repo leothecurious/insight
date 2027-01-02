@@ -58,6 +58,8 @@ class Frames(nn.Module):
             command_indicator = CommandIndicator()
         if mode in ("coupled", "replay") and command_indicator is None:
             raise ValueError("active command indicator requires a dataset-bound command source")
+        if mode and command_indicator is not None and command_indicator.mode != mode:
+            raise ValueError("command source does not match frame spec")
         self.command_indicator = command_indicator
         overlays = {k: hydra.utils.instantiate(c) for k, c in (spec.get("nuisance") or {}).items()}
         self.nuisance = list(overlays.values())

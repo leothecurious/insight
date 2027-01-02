@@ -79,3 +79,7 @@ def test_off_panel_preserves_scene_and_active_spec_requires_source():
     assert torch.all(off_frame[..., :, 96:, :] == 30)
     with pytest.raises(ValueError, match="dataset-bound command source"):
         Frames({**spec, "command_indicator": "replay"}, ids)
+    with pytest.raises(ValueError, match="does not match frame spec"):
+        Frames(
+            {**spec, "command_indicator": "replay"}, ids, CommandIndicator(Rows(), mask, "coupled")
+        )

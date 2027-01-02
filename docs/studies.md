@@ -207,9 +207,10 @@ appear as two rows of grayscale patches below a 96-pixel scene; each coordinate 
 onto intensities 1 to 255. Missing commands before the episode starts are black. The full scene
 is resized to reserve the panel, so it remains visible without overlaying the environment.
 
-Replay rotates episodes within the same split, observation step and training-clip multiplicity.
-This preserves the distribution of displayed blocks over training clips while keeping each row's
-view fixed across windows. The donor may change between consecutive blocks when membership of a
-group changes, so replay can change temporal continuity of correlated commands. If source commands
-are IID independently of episode lengths, successive displayed blocks remain independent. The
-original state rows and commands are unchanged.
+Replay pairs episodes by a seeded, split-local random derangement within equal episode lengths.
+For unmatched lengths, the donor can change by step to preserve the distribution of displayed blocks
+over training clips. Every row retains its view across windows. Replay can therefore change temporal
+continuity for those exceptional episodes. The original state rows and commands are unchanged.
+
+Set `command_indicator=off` in measurement or evaluation to keep the 96-pixel scene and render a
+blank panel. Planning requires this explicit setting; active indicators need a dataset command source.
