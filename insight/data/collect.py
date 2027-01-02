@@ -22,7 +22,7 @@ KWARGS_ATTR = "env_kwargs"
 
 
 def collect(path, frames, policy, sequences, steps, seed, first_episode, chunk, device="cpu"):
-    """Write ``sequences`` episodes of ``steps + 1`` rows to ``path``.
+    """Write ``sequences`` episodes of up to ``steps + 1`` rows to ``path``.
 
     Row ``t`` of an episode holds the State before action ``t``; the last row's action leaves no next
     row and is NaN. Episodes are numbered from ``first_episode`` in the ``frames.ids`` columns. Noise overlays
@@ -34,6 +34,8 @@ def collect(path, frames, policy, sequences, steps, seed, first_episode, chunk, 
     env = snv.make(spec["env"], num_envs=chunk, device=device, **(spec.get("kwargs") or {}))
     # The env draws its start states from default_rng(seed); the policy needs a stream of its own.
     rng = np.random.default_rng([seed, 1])
+    variation_rng = np.random.default_rng([seed, 2])
+    variation_spec = spec.get("collect_variation") or {}
     length = steps + 1
     path.parent.mkdir(parents=True, exist_ok=True)
     with h5py.File(path, "x") as f:
@@ -42,29 +44,55 @@ def collect(path, frames, policy, sequences, steps, seed, first_episode, chunk, 
             f.attrs[KWARGS_ATTR] = json.dumps(
                 OmegaConf.to_container(OmegaConf.create(spec["kwargs"])), sort_keys=True
             )
-        f["ep_len"] = np.full(sequences, length, np.int32)
-        f["ep_offset"] = np.arange(sequences, dtype=np.int64) * length
+        f["ep_len"] = np.zeros(sequences, np.int32)
+        f["ep_offset"] = np.zeros(sequences, np.int64)
+        offset = 0
         for first in range(0, sequences, chunk):
+            variation = {}
+            for leaf, setting in variation_spec.items():
+                values = variation_rng.uniform(setting["low"], setting["high"], size=(chunk, 1))
+                variation[leaf] = np.repeat(values, setting["width"], axis=1).astype(np.float32)
+            if variation:
+                env.set_variation(variation)
             state = env.reset(seed=seed) if first == 0 else env.reset()
             actions = policy(chunk, steps, float(env.action_high), rng).to(env.device)
             states = state.unsqueeze(1)
+            valid = torch.ones((chunk, 1), dtype=torch.bool, device=env.device)
             if steps:
-                states = torch.cat(
-                    [states, env.step(actions, frames=None, state=False)["states"]], 1
+                out = env.step(actions, frames=None, state=False)
+                states = torch.cat([states, out["states"]], 1)
+                state_valid = (
+                    out["state_valid"] if variation_spec else torch.ones_like(out["state_valid"])
                 )
+                valid = torch.cat([valid, state_valid], 1)
+            valid = valid.cpu().numpy()
+            lengths = valid.sum(axis=1).astype(np.int32)
+            f["ep_len"][first : first + chunk] = lengths
+            f["ep_offset"][first : first + chunk] = offset + np.r_[0, np.cumsum(lengths[:-1])]
             columns = {
                 name: x.reshape(chunk, length, -1).cpu().numpy()
                 for name, x in frames.columns(states.reshape(-1)).items()
             }
+            for leaf, values in variation.items():
+                name = spec["variation_columns"][leaf]
+                columns[name] = np.repeat(values[:, None, :], length, axis=1)
             columns["action"] = np.concatenate(
                 [actions.cpu().numpy(), np.full((chunk, 1, actions.shape[-1]), np.nan, np.float32)],
                 1,
             )
+            columns["action"][np.arange(chunk), lengths - 1] = np.nan
             episode = first_episode + first + np.arange(chunk, dtype=np.int32)
             columns[frames.ids["episode"]] = np.repeat(episode[:, None], length, 1)
             columns[frames.ids["step"]] = np.tile(np.arange(length, dtype=np.int32), (chunk, 1))
             for name, x in columns.items():
                 if name not in f:
-                    f.create_dataset(name, shape=(sequences * length, *x.shape[2:]), dtype=x.dtype)
-                f[name][first * length : (first + chunk) * length] = x.reshape(-1, *x.shape[2:])
+                    options = {"maxshape": (None, *x.shape[2:])} if variation_spec else {}
+                    f.create_dataset(
+                        name, shape=(sequences * length, *x.shape[2:]), dtype=x.dtype, **options
+                    )
+                f[name][offset : offset + lengths.sum()] = x[valid]
+            offset += int(lengths.sum())
+        if variation_spec:
+            for name in columns:
+                f[name].resize(offset, axis=0)
     env.close()

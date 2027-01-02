@@ -58,6 +58,16 @@ class Task(gym.Env):
             leaf["column"]: goal_row[f"goal_{leaf['column']}"]
             for leaf in self.frames.spec["leaves"].values()
         }
+        self._variation = {
+            leaf: np.asarray(init_row[column], np.float32).reshape(1, -1)
+            for leaf, column in (self.frames.spec.get("variation_columns") or {}).items()
+        }
+        self._goal_columns.update(
+            {
+                column: goal_row[f"goal_{column}"]
+                for column in (self.frames.spec.get("variation_columns") or {}).values()
+            }
+        )
         # Only overlays read these, and only their datasets need to hold the id columns.
         self._episode = self._start = self._goal_step = 0
         if self.frames.nuisance:
@@ -97,6 +107,8 @@ class Task(gym.Env):
 
     def reset(self, seed=None, options=None):
         super().reset(seed=seed)
+        if self._variation:
+            self.env.set_variation(self._variation)
         self._state = self.env.reset(seed=seed, options=options)
         goal = {
             k: torch.as_tensor(v, dtype=torch.float32)[None, None]
@@ -118,7 +130,14 @@ class Task(gym.Env):
         return self._observation(self._state), reward, terminated, truncated, self._info()
 
     def render(self):
-        return self._draw(self.frames.columns(self._state), self._start + self._steps)
+        columns = self.frames.columns(self._state)
+        columns.update(
+            {
+                column: torch.as_tensor(self._variation[leaf])[:, None]
+                for leaf, column in (self.frames.spec.get("variation_columns") or {}).items()
+            }
+        )
+        return self._draw(columns, self._start + self._steps)
 
     def close(self):
         self.env.close()
