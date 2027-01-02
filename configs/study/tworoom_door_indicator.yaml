@@ -33,3 +33,13 @@ results:
     preflight: {_target_: insight.metrics.indicator_scoring.preflight, _partial_: true}
     measurement: {_target_: insight.metrics.indicator_scoring.measure, _partial_: true}
     analysis: {_target_: insight.analysis.indicator_scoring.analyze, _partial_: true}
+
+  tworoom_indicator_repeat:
+    cells: [lewm_tworoom_indicator_replay, lewm_tworoom_indicator_coupled, lewm_idm_tworoom_indicator_replay, lewm_idm_tworoom_indicator_coupled]
+    seeds: [1]
+    checkpoints: {final: final}
+    training_inputs:
+      tworoom_random_door.h5: 6b106e2da328e3dab128c666b4114f4e45d56f2f027c6137c5f694f7b5ee94bd
+    preflight: {_target_: insight.metrics.indicator_scoring.preflight, _partial_: true}
+    measurement: {_target_: insight.metrics.indicator_scoring.measure, _partial_: true}
+    analysis: {_target_: insight.analysis.indicator_scoring.analyze, _partial_: true}
